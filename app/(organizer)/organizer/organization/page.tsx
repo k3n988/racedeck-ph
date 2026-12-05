@@ -2,6 +2,7 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import Image from 'next/image';
 import { ORGANIZATION_COUNTRY_CODES, ORGANIZATION_TIMEZONES } from '@/lib/organization/countries';
 
@@ -43,6 +44,7 @@ const labelClass = 'block text-sm font-semibold text-slate-800';
 
 export default function OrganizationPage() {
   const [form, setForm] = useState<OrganizationForm>(emptyForm);
+  const [savedForm, setSavedForm] = useState<OrganizationForm>(emptyForm);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -57,14 +59,16 @@ export default function OrganizationPage() {
       const response = await fetch('/api/organizer/organization', { signal, cache: 'no-store' });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Organization details could not be loaded.');
-      setForm({
+      const organizationForm: OrganizationForm = {
         name: body.name ?? '', logo_url: body.logo_url ?? '', website: body.website ?? '', facebook_url: body.facebook_url ?? '',
         is_nonprofit: Boolean(body.is_nonprofit), address: body.address ?? '', country_code: body.country_code ?? 'PH',
         state_province: body.state_province ?? '', city: body.city ?? '', postal_code: body.postal_code ?? '',
         timezone: body.timezone ?? 'Asia/Manila', contact_person: body.contact_person ?? '',
         contact_phone: body.contact_phone ?? '', contact_phone_extension: body.contact_phone_extension ?? '',
         contact_email: body.contact_email ?? '',
-      });
+      };
+      setForm(organizationForm);
+      setSavedForm(organizationForm);
       setLoaded(true);
     } catch (loadError) {
       if (loadError instanceof Error && loadError.name === 'AbortError') return;
@@ -89,6 +93,7 @@ export default function OrganizationPage() {
     const required: Array<keyof OrganizationForm> = ['name', 'address', 'country_code', 'city', 'postal_code', 'timezone', 'contact_person', 'contact_phone', 'contact_email'];
     return required.some(key => !String(form[key]).trim());
   }, [form]);
+  const hasChanges = useMemo(() => JSON.stringify(form) !== JSON.stringify(savedForm), [form, savedForm]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -103,6 +108,7 @@ export default function OrganizationPage() {
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Organization details could not be saved.');
+      setSavedForm(form);
       setNotice('Organization details saved.');
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Organization details could not be saved.');
@@ -134,8 +140,10 @@ export default function OrganizationPage() {
       const response = await fetch('/api/organizer/organization/logo', { method: 'POST', body: data });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Logo upload failed.');
-      set('logo_url', body.logo_url);
-      setNotice('Logo uploaded. Save your organization details to finish.');
+      const nextLogoUrl = body.logo_url as string;
+      setForm(current => ({ ...current, logo_url: nextLogoUrl }));
+      setSavedForm(currentSaved => ({ ...currentSaved, logo_url: nextLogoUrl }));
+      setNotice('Logo uploaded.');
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'Logo upload failed.');
     } finally {
@@ -145,29 +153,33 @@ export default function OrganizationPage() {
   }
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-orange-600">Organizer settings</p>
-          <h1 className="mt-1 text-3xl font-black tracking-tight text-[#0b2348]">Organization details</h1>
-          <p className="mt-2 max-w-2xl text-sm text-slate-600">Manage the organization profile and primary contact details used across RaceDeck.</p>
-        </div>
-        <span className="rounded-full bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-700">Organization profile</span>
-      </header>
-
+    <main className="w-full space-y-6 p-4 pb-28 sm:p-6 sm:pb-28 lg:p-8 lg:pb-28">
       {notice && <ToastFeedback message={String(notice)} tone="success"><p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">{notice}</p></ToastFeedback>}
 
-      {loading ? <div aria-label="Loading organization details" className="space-y-4"><div className="h-56 animate-pulse rounded-2xl bg-slate-200"/><div className="h-64 animate-pulse rounded-2xl bg-slate-200"/></div> : !loaded ? (
+      {loading ? <div aria-label="Loading organization details" className="mx-auto max-w-[760px] space-y-4"><div className="h-56 animate-pulse rounded-2xl bg-slate-200"/><div className="h-64 animate-pulse rounded-2xl bg-slate-200"/></div> : !loaded ? (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-5 text-sm text-red-800"><span>{error || 'Organization details could not be loaded.'}</span><button type="button" onClick={() => void load()} className="rounded-lg border border-red-300 bg-white px-4 py-2 font-bold">Try again</button></div>
       ) : (
         <form onSubmit={save} className="space-y-5">
+          <div className="mx-auto max-w-[760px] space-y-5">
           {error && <ToastFeedback message={String(error)} tone="error"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p></ToastFeedback>}
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-200 px-5 py-4 sm:px-6">
-              <h2 className="text-lg font-bold text-[#0b2348]">Organization profile</h2>
-              <p className="mt-1 text-sm text-slate-600">Your public name, logo, and organization type.</p>
-            </div>
-            <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6">
+            <div className="space-y-5 p-4 sm:p-6">
+              <div>
+                <span className={labelClass}>Organization logo</span>
+                <p className="mt-1 text-xs text-slate-500">GIF, JPG, or PNG · up to 5 MB. A logo is optional.</p>
+                <div className="mt-3 overflow-hidden rounded-xl border border-slate-200">
+                  <div className="grid h-[180px] place-items-center bg-slate-100 p-3">
+                    {form.logo_url ? <div className="relative h-[128px] w-[128px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><Image src={form.logo_url} alt="Organization logo preview" fill sizes="128px" unoptimized className="object-contain p-2" /></div> : <div className="grid h-[128px] w-[128px] place-items-center rounded-xl border border-dashed border-slate-300 bg-white text-center text-xs font-medium text-slate-400">No logo uploaded</div>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-4 py-3">
+                    <label className="inline-flex min-h-10 cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 focus-within:ring-4 focus-within:ring-orange-100">
+                      {uploading ? 'Uploading…' : form.logo_url ? 'Change image' : 'Upload logo'}
+                      <input type="file" accept=".gif,.jpg,.jpeg,.png,image/gif,image/jpeg,image/png" onChange={uploadLogo} disabled={uploading} className="sr-only" />
+                    </label>
+                    {form.logo_url && <button type="button" disabled={saving || uploading} onClick={() => set('logo_url', '')} className="inline-flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"><Trash2 size={16} aria-hidden="true" /> Delete image</button>}
+                  </div>
+                </div>
+              </div>
               <label className={labelClass}>Organization name <span className="text-orange-600">*</span>
                 <input required maxLength={160} value={form.name} onChange={e => set('name', e.target.value)} className={controlClass} autoComplete="organization" />
               </label>
@@ -177,22 +189,7 @@ export default function OrganizationPage() {
               <label className={labelClass}>Facebook link
                 <input type="url" value={form.facebook_url} onChange={e => set('facebook_url', e.target.value)} className={controlClass} placeholder="https://facebook.com/yourpage" autoComplete="url" />
               </label>
-              <div className="sm:col-span-2">
-                <span className={labelClass}>Organization logo</span>
-                <div className="mt-2 flex flex-col gap-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 sm:flex-row sm:items-center">
-                  <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white">
-                    {form.logo_url ? <Image src={form.logo_url} alt="Organization logo preview" fill sizes="80px" unoptimized className="object-contain" /> : <span className="text-xs font-semibold text-slate-400">No logo</span>}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <label className="inline-flex min-h-10 cursor-pointer items-center rounded-lg bg-[#0b2348] px-4 text-sm font-bold text-white transition hover:bg-[#143765] focus-within:ring-4 focus-within:ring-orange-100">
-                      {uploading ? 'Uploading…' : form.logo_url ? 'Change logo' : 'Upload logo'}
-                      <input type="file" accept=".gif,.jpg,.jpeg,.png,image/gif,image/jpeg,image/png" onChange={uploadLogo} disabled={uploading} className="sr-only" />
-                    </label>
-                    <p className="mt-2 text-xs text-slate-600">GIF, JPG, or PNG · up to 5 MB. A logo is optional.</p>
-                  </div>
-                </div>
-              </div>
-              <label className="sm:col-span-2 flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-4">
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-4">
                 <input type="checkbox" checked={form.is_nonprofit} onChange={e => set('is_nonprofit', e.target.checked)} className="mt-0.5 h-4 w-4 accent-orange-600" />
                 <span><span className="block text-sm font-semibold text-slate-800">Non-profit / fundraising organization</span><span className="mt-1 block text-sm text-slate-600">I am a non-profit that fundraises through event partnerships.</span></span>
               </label>
@@ -204,8 +201,8 @@ export default function OrganizationPage() {
               <h2 className="text-lg font-bold text-[#0b2348]">Organization address</h2>
               <p className="mt-1 text-sm text-slate-600">Used for organization records and event administration.</p>
             </div>
-            <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6">
-              <label className={`${labelClass} sm:col-span-2`}>Address <span className="text-orange-600">*</span>
+            <div className="grid gap-5 p-4 sm:p-6">
+              <label className={labelClass}>Address <span className="text-orange-600">*</span>
                 <input required maxLength={1000} value={form.address} onChange={e => set('address', e.target.value)} className={controlClass} placeholder="Street address, building, or location name" autoComplete="street-address" />
               </label>
               <label className={labelClass}>Country <span className="text-orange-600">*</span>
@@ -237,7 +234,7 @@ export default function OrganizationPage() {
               <h2 className="text-lg font-bold text-[#0b2348]">Organization point of contact</h2>
               <p className="mt-1 text-sm text-slate-600">Main contact for feature updates, important announcements, and KYC requirements.</p>
             </div>
-            <div className="grid gap-5 p-5 sm:grid-cols-2 sm:p-6">
+            <div className="grid gap-5 p-4 sm:p-6">
               <label className={labelClass}>Full name <span className="text-orange-600">*</span>
                 <input required maxLength={160} value={form.contact_person} onChange={e => set('contact_person', e.target.value)} className={controlClass} autoComplete="name" />
               </label>
@@ -253,11 +250,15 @@ export default function OrganizationPage() {
             </div>
           </section>
 
+          </div>
           <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-[#f4f6fa]/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-            <p className="text-xs text-slate-600"><span className="text-orange-600">*</span> Required fields</p>
-            <button type="submit" disabled={saving || uploading || missingRequired} className="min-h-11 rounded-xl bg-orange-600 px-5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus:outline-none focus:ring-4 focus:ring-orange-200 disabled:cursor-not-allowed disabled:opacity-50">
-              {saving ? 'Saving details…' : 'Save organization details'}
-            </button>
+            <p className="text-xs text-slate-600">{hasChanges ? 'You have unsaved changes.' : 'All changes saved.'} <span className="ml-1 text-orange-600">* Required fields</span></p>
+            <div className="ml-auto flex items-center gap-2">
+              <button type="button" onClick={() => { setForm(savedForm); setError(''); setNotice(''); }} disabled={!hasChanges || saving || uploading} className="min-h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
+              <button type="submit" disabled={saving || uploading || missingRequired || !hasChanges} className="min-h-10 rounded-lg bg-emerald-700 px-5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-800 focus:outline-none focus:ring-4 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:opacity-50">
+                {saving ? 'Saving…' : 'Save'}
+              </button>
+            </div>
           </div>
         </form>
       )}

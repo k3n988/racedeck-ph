@@ -4,6 +4,7 @@ import { effectiveAvailability } from '@/lib/public/events';
 import { parseEventSocialLinks } from '@/lib/events/event-social-links';
 import { encodeReminderContent } from '@/lib/email/reminder-content';
 const EVENT_FIELDS = 'id,organization_id,slug,name,banner_url,event_date,venue,address,lifecycle_status,review_status,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,is_featured,created_at,updated_at';
+const EVENT_PAGE_SIZES = [10, 20, 50] as const;
 export async function GET(request: Request) {
   const auth = await requireOrganizerPermission('view_events');
   if ('response' in auth) return auth.response;
@@ -15,11 +16,16 @@ export async function GET(request: Request) {
     const eventId = params.get('eventId')?.trim();
     const from = params.get('from');
     const to = params.get('to');
+    const page = Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1);
+    const requestedPageSize = Number.parseInt(params.get('page_size') ?? '10', 10);
+    const pageSize = EVENT_PAGE_SIZES.includes(requestedPageSize as typeof EVENT_PAGE_SIZES[number]) ? requestedPageSize : EVENT_PAGE_SIZES[0];
     let query = auth.admin
       .from('events')
       .select(EVENT_FIELDS, { count: 'exact' })
       .eq('organization_id', auth.membership.organization_id)
-      .order('event_date', { ascending: true });
+      .is('admin_removed_at', null)
+      .order('event_date', { ascending: true })
+      .order('id', { ascending: true });
 
     if (auth.membership.restricted_event_ids) query = query.in('id', auth.membership.restricted_event_ids);
     if (search) query = query.ilike('name', `%${search.replace(/[%_]/g, '\\$&')}%`);
@@ -32,7 +38,7 @@ export async function GET(request: Request) {
     const toTime = to ? Date.parse(to) : Number.NaN;
     if (Number.isFinite(fromTime)) query = query.gte('created_at', new Date(fromTime).toISOString());
     if (Number.isFinite(toTime)) query = query.lte('created_at', new Date(toTime).toISOString());
-    const { data: events, count, error } = await query;
+    const { data: events, count, error } = await query.range((page - 1) * pageSize, page * pageSize - 1);
     if (error) return errorResponse(error, 'Organizer events query');
 
     const ids = (events ?? []).map((event) => event.id);
@@ -73,6 +79,7 @@ export async function GET(request: Request) {
         capacity: eventCategories.length ? categoryCapacity : event.overall_capacity,
       }; }),
       total: count ?? 0,
+      pagination: { page, page_size: pageSize, page_count: Math.max(1, Math.ceil((count ?? 0) / pageSize)) },
     });
   } catch (error) {
     return errorResponse(error, 'Organizer events request');

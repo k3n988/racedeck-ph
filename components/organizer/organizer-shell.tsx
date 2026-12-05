@@ -18,7 +18,6 @@ import {
   RefreshCw,
   Settings,
   UsersRound,
-  ListChecks,
   LifeBuoy,
   X,
   type LucideIcon,
@@ -36,7 +35,6 @@ const navigationGroups: { label?: string; items: { label: string; href: string; 
 const settingsItems: { label: string; href: string; icon: LucideIcon }[] = [
   { label: 'Organization details', href: '/organizer/organization', icon: Building2 },
   { label: 'Integrations', href: '/organizer/settings/integrations', icon: Link2 },
-  { label: 'Validation lists', href: '/organizer/settings/validation-lists', icon: ListChecks },
   { label: 'Payment profiles', href: '/organizer/payments/profile', icon: CreditCard },
   { label: 'Staff', href: '/organizer/team-members', icon: UsersRound },
   { label: 'Verification', href: '/organizer/verification', icon: BadgeCheck },
@@ -45,7 +43,7 @@ const settingsItems: { label: string; href: string; icon: LucideIcon }[] = [
 const routeLabels: Record<string, string> = {
   dashboard: 'Dashboard', events: 'Events', registrations: 'Registrations', payments: 'Payments',
   reports: 'Reports', 'team-members': 'Team Members', organization: 'Organization details', profile: 'Payment profiles',
-  settings: 'Settings', integrations: 'Integrations', 'validation-lists': 'Validation lists', create: 'Create Event', preview: 'Preview', results: 'Results',
+  settings: 'Settings', integrations: 'Integrations', create: 'Create Event', preview: 'Preview', results: 'Results',
   'promo-codes': 'Promo Codes', 'race-kit-claiming': 'Race Kit Claiming', 'bib-management': 'Bib Management',
   'registration-form': 'Registration Form', waiver: 'Waiver', 'categories-pricing': 'Categories & Pricing',
   'race-kit-config': 'Race Kit Configuration', details: 'Event Details', 'email-reminders': 'Email & Reminders',
@@ -69,7 +67,7 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { fromDate, toDate, setFromDate, setToDate, actions, dashboardControls } = useRegistrationsHeader();
+  const { fromDate, toDate, setFromDate, setToDate, actions, dashboardControls, reportsControls, headerAction } = useRegistrationsHeader();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -247,6 +245,11 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
             {previewHref && <Link href={previewHref} className="ml-auto inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">Preview <ArrowUpRight aria-hidden="true" size={15} /></Link>}
 
             {pathname === '/organizer/dashboard' && dashboardControls}
+            {pathname === '/organizer/reports' && <div className="ml-auto flex min-w-0 max-w-full flex-nowrap items-end gap-2 overflow-x-auto" aria-label="Reports toolbar">
+              {reportsControls}
+              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 self-end whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
+            </div>}
+            {headerAction && <div className="ml-auto flex items-center">{headerAction}</div>}
 
             {eventList && <>
               <input defaultValue={searchParams.get('search') ?? ''} onChange={(event) => updateEventFilters('search', event.target.value)} placeholder="Search event name..." aria-label="Search event name" className="ml-auto min-w-40 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100 md:max-w-md" />
@@ -260,7 +263,6 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
               <label className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-600"><span className="whitespace-nowrap">Registered from</span><CalendarDays aria-hidden="true" size={15} /><input aria-label="Registered from" type="date" value={fromDate} max={toDate || undefined} onChange={(event) => setFromDate(event.target.value)} className="w-[132px] bg-transparent text-sm font-medium text-slate-800 outline-none" /></label>
               <label className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-600"><span className="whitespace-nowrap">Registered to</span><CalendarDays aria-hidden="true" size={15} /><input aria-label="Registered to" type="date" value={toDate} min={fromDate || undefined} onChange={(event) => setToDate(event.target.value)} className="w-[132px] bg-transparent text-sm font-medium text-slate-800 outline-none" /></label>
               <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
-              <button type="button" onClick={() => actions ? actions.onRefresh() : router.refresh()} disabled={actions?.refreshing ?? false} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><RefreshCw aria-hidden="true" size={15} className={actions?.refreshing ? 'animate-spin' : ''} />{actions?.refreshing ? 'Refreshing…' : 'Refresh'}</button>
             </div>}
 
             {pathname === '/organizer/payments' && <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
@@ -268,10 +270,6 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
               <button type="button" onClick={() => actions ? actions.onRefresh() : router.refresh()} disabled={actions?.refreshing ?? false} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><RefreshCw aria-hidden="true" size={15} className={actions?.refreshing ? 'animate-spin' : ''} />{actions?.refreshing ? 'Refreshing…' : 'Refresh'}</button>
             </div>}
 
-            {pathname === '/organizer/reports' && <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
-              <button type="button" onClick={() => actions ? actions.onRefresh() : router.refresh()} disabled={actions?.refreshing ?? true} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><RefreshCw aria-hidden="true" size={15} className={actions?.refreshing ? 'animate-spin' : ''} />{actions?.refreshing ? 'Refreshing…' : 'Refresh'}</button>
-            </div>}
           </div>
         </header>
         <div id="organizer-main-content" className="min-w-0">{children}</div>
@@ -285,8 +283,10 @@ export default function OrganizerShell({ children, email }: { children: React.Re
   const [toDate, setToDate] = useState('');
   const [actions, setActions] = useState<RegistrationHeaderActions | null>(null);
   const [dashboardControls, setDashboardControls] = useState<React.ReactNode | null>(null);
+  const [reportsControls, setReportsControls] = useState<React.ReactNode | null>(null);
+  const [headerAction, setHeaderAction] = useState<React.ReactNode | null>(null);
   return (
-    <RegistrationsHeaderContext.Provider value={{ fromDate, toDate, setFromDate, setToDate, actions, setActions, dashboardControls, setDashboardControls }}>
+    <RegistrationsHeaderContext.Provider value={{ fromDate, toDate, setFromDate, setToDate, actions, setActions, dashboardControls, setDashboardControls, reportsControls, setReportsControls, headerAction, setHeaderAction }}>
       <OrganizerShellContent email={email}>{children}</OrganizerShellContent>
     </RegistrationsHeaderContext.Provider>
   );

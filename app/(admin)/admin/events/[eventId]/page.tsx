@@ -2,17 +2,20 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { CalendarDays, MapPin } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import { AdminPage, StatusBadge, Money } from '@/components/admin/admin-ui';
 import EventReviewActions from './review-actions';
 import EventReviewSummary from './review-summary';
+import ArchiveEventButton from './archive-event-button';
 import DeleteEventButton from './delete-event-button';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AdminEventDetails({ params }: { params: { eventId: string } }) {
+  await requireInternalRoleManagement();
   const db = createAdminClient();
   const [eventResult, categoryResult, historyResult] = await Promise.all([
-    db.from('events').select('id,name,description,event_date,venue,address,lifecycle_status,review_status,review_feedback,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,organizations(id,name,contact_email,verification_status,account_status)').eq('id', params.eventId).maybeSingle(),
+    db.from('events').select('id,name,description,event_date,venue,address,lifecycle_status,review_status,review_feedback,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,organizations(id,name,contact_email,verification_status,account_status)').eq('id', params.eventId).is('admin_removed_at', null).maybeSingle(),
     db.from('race_categories').select('id,name,distance_km,registration_fee,max_slots').eq('event_id', params.eventId).order('distance_km'),
     db.from('event_review_history').select('id,from_status,to_status,feedback,reviewed_at').eq('event_id', params.eventId).order('reviewed_at', { ascending: false }).limit(10),
   ]);
@@ -24,9 +27,7 @@ export default async function AdminEventDetails({ params }: { params: { eventId:
   const organizer = event.organizations;
   const formatDate = (value: string) => new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' });
 
-  const canDeleteDraft = event.lifecycle_status === 'draft' && ['not_submitted', 'needs_changes', 'rejected'].includes(event.review_status);
-
-  return <AdminPage showHeading eyebrow="Platform / Event review" title={event.name} description={organizer?.name ?? 'Organizer unavailable'} action={<div className="flex flex-wrap items-start justify-end gap-2"><Link href="/admin/events?review=pending_review" className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-[#071b41]">← Review queue</Link>{canDeleteDraft && <DeleteEventButton eventId={event.id} eventName={event.name} />}</div>}>
+  return <AdminPage showHeading eyebrow="" title={event.name} description={organizer?.name ?? 'Organizer unavailable'} action={<div className="flex flex-wrap items-start justify-end gap-2"><Link href="/admin/events?review=pending_review" className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-[#071b41]">← Review queue</Link>{event.lifecycle_status === 'archived' ? <DeleteEventButton eventId={event.id} eventName={event.name} /> : <ArchiveEventButton eventId={event.id} eventName={event.name} />}</div>}>
     <div className="flex flex-wrap items-center gap-2"><StatusBadge value={event.review_status} /><StatusBadge value={event.lifecycle_status} />{['published', 'ongoing', 'completed'].includes(event.lifecycle_status) && event.review_status === 'approved' && <Link href={`/events/${event.id}`} className="ml-auto text-sm font-bold text-orange-600">Open public page →</Link>}</div>
     {event.review_status === 'approved' && event.lifecycle_status === 'draft' && <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">Approved. The organizer can now publish this event; approval alone does not make it public.</p>}
     {event.review_feedback && event.review_status !== 'pending_review' && <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950"><strong>Latest review feedback:</strong> {event.review_feedback}</p>}

@@ -63,13 +63,13 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   const range = adminDateRange(from, to);
   const eventId = UUID.test(searchParams?.event ?? '') ? searchParams!.event! : '';
   const eventsQuery = () => {
-    let query = db.from('events').select('id', { count: 'exact', head: true });
+    let query = db.from('events').select('id', { count: 'exact', head: true }).is('admin_removed_at', null);
     if (eventId) query = query.eq('id', eventId);
     if (from && !range.error) query = query.gte('event_date', from);
     if (to && !range.error) query = query.lte('event_date', to);
     return query;
   };
-  let pendingEventsQuery = db.from('events').select('id,name,event_date,updated_at,organizations(name)').eq('review_status', 'pending_review');
+  let pendingEventsQuery = db.from('events').select('id,name,event_date,updated_at,organizations(name)').is('admin_removed_at', null).eq('review_status', 'pending_review');
   if (eventId) pendingEventsQuery = pendingEventsQuery.eq('id', eventId);
   if (from && !range.error) pendingEventsQuery = pendingEventsQuery.gte('event_date', from);
   if (to && !range.error) pendingEventsQuery = pendingEventsQuery.lte('event_date', to);
@@ -86,7 +86,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
     db.from('organizer_verifications').select('organization_id,submitted_at,organizations!inner(name)').eq('status', 'pending_review').order('submitted_at', { ascending: true }).limit(5),
     db.from('finance_reconciliation_records').select('id', { count: 'exact', head: true }).eq('discrepancy_status', 'open'),
     db.from('email_messages').select('id', { count: 'exact', head: true }).in('status', ['failed', 'bounced', 'suppressed']),
-    db.from('events').select('id,name').order('event_date', { ascending: false }),
+    db.from('events').select('id,name').is('admin_removed_at', null).order('event_date', { ascending: false }),
     getCollectedPlatformRevenue(db, eventId, range),
   ]);
   const loadFailed = [eventCount, organizerCount, liveCount, registrationCount, pendingEvents, pendingOrganizers, reconciliationCount, emailCount, eventOptions, platformRevenue].some((result) => result.error);

@@ -1410,6 +1410,8 @@ export type Database = {
       events: {
         Row: {
           address: string | null
+          admin_removed_at: string | null
+          admin_removed_by: string | null
           assembly_time: string | null
           banner_url: string | null
           banner_position_x: number
@@ -1447,6 +1449,8 @@ export type Database = {
         }
         Insert: {
           address?: string | null
+          admin_removed_at?: string | null
+          admin_removed_by?: string | null
           assembly_time?: string | null
           banner_url?: string | null
           banner_position_x?: number
@@ -1484,6 +1488,8 @@ export type Database = {
         }
         Update: {
           address?: string | null
+          admin_removed_at?: string | null
+          admin_removed_by?: string | null
           assembly_time?: string | null
           banner_url?: string | null
           banner_position_x?: number

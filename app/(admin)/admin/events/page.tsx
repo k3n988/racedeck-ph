@@ -22,7 +22,8 @@ export default async function AdminEventsPage({ searchParams }: { searchParams?:
   const requestedPageSize = Number(searchParams?.rows);
   const pageSize = PAGE_SIZES.includes(requestedPageSize as typeof PAGE_SIZES[number]) ? requestedPageSize : PAGE_SIZE;
   let query = db.from('events')
-    .select('id,name,event_date,venue,address,lifecycle_status,review_status,registration_availability,updated_at,organizations(name)', { count: 'exact' });
+    .select('id,name,event_date,venue,address,lifecycle_status,review_status,registration_availability,updated_at,organizations(name)', { count: 'exact' })
+    .is('admin_removed_at', null);
   if (eventId) query = query.eq('id', eventId);
   if (pendingOnly) query = query.eq('review_status', 'pending_review');
   if (statusFilter.startsWith('review:')) query = query.eq('review_status', statusFilter.slice('review:'.length) as 'pending_review');
@@ -30,11 +31,11 @@ export default async function AdminEventsPage({ searchParams }: { searchParams?:
   if (search) query = query.ilike('name', `%${search}%`);
   const [listing, totalCount, pendingCount, publicCount, needsChangesCount, eventOptions] = await Promise.all([
     query.order('updated_at', { ascending: pendingOnly }).range((page - 1) * pageSize, page * pageSize - 1),
-    db.from('events').select('id', { count: 'exact', head: true }),
-    db.from('events').select('id', { count: 'exact', head: true }).eq('review_status', 'pending_review'),
-    db.from('events').select('id', { count: 'exact', head: true }).in('lifecycle_status', ['published', 'ongoing']).eq('review_status', 'approved'),
-    db.from('events').select('id', { count: 'exact', head: true }).eq('review_status', 'needs_changes'),
-    db.from('events').select('id,name').order('event_date', { ascending: false }),
+    db.from('events').select('id', { count: 'exact', head: true }).is('admin_removed_at', null),
+    db.from('events').select('id', { count: 'exact', head: true }).is('admin_removed_at', null).eq('review_status', 'pending_review'),
+    db.from('events').select('id', { count: 'exact', head: true }).is('admin_removed_at', null).in('lifecycle_status', ['published', 'ongoing']).eq('review_status', 'approved'),
+    db.from('events').select('id', { count: 'exact', head: true }).is('admin_removed_at', null).eq('review_status', 'needs_changes'),
+    db.from('events').select('id,name').is('admin_removed_at', null).order('event_date', { ascending: false }),
   ]);
   const rows = listing.data ?? [];
   const total = listing.count ?? 0;

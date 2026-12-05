@@ -19,6 +19,10 @@ export type RegistrationsHeaderContextValue = {
   setActions: (actions: RegistrationHeaderActions | null) => void;
   dashboardControls: ReactNode | null;
   setDashboardControls: (controls: ReactNode | null) => void;
+  reportsControls: ReactNode | null;
+  setReportsControls: (controls: ReactNode | null) => void;
+  headerAction: ReactNode | null;
+  setHeaderAction: (action: ReactNode | null) => void;
 };
 
 export const RegistrationsHeaderContext = createContext<RegistrationsHeaderContextValue | null>(null);

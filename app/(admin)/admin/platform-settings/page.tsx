@@ -115,8 +115,7 @@ export default async function AdminSettingsPage() {
 
   return <AdminPage
     title="Platform Settings"
-    description="Review platform service readiness and open the admin controls used to operate RaceDeck."
-    showHeading
+    description=""
     compactTop
     compactSections
   >
