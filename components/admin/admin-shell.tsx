@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   CalendarDays, CreditCard, LayoutDashboard,
   LifeBuoy, Mail, Menu, Percent, RotateCcw, Scale, ScrollText, Settings,
-  ShieldCheck, Users, X,
+  ShieldCheck, Users, X, MessagesSquare,
 } from 'lucide-react';
 
 const groups = [
@@ -24,6 +24,7 @@ const groups = [
   ] },
   { label: 'Platform', items: [
     { label: 'Email Delivery', href: '/admin/email-delivery', icon: Mail },
+    { label: 'Organizer Issues', href: '/admin/issues', icon: MessagesSquare },
     { label: 'Support / Issues', href: '/admin/support', icon: LifeBuoy },
     { label: 'Roles & Permissions', href: '/admin/roles-permissions', icon: ShieldCheck },
     { label: 'Audit Logs', href: '/admin/audit-logs', icon: ScrollText },
@@ -44,7 +45,7 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
     items: group.items.filter(({ href }) => {
       if (hasAdminAccess) return true;
       if (href.startsWith('/admin/finance/')) return internalRoles.includes('finance');
-      if (href === '/admin/support') return internalRoles.includes('support');
+      if (href === '/admin/support' || href === '/admin/issues') return internalRoles.includes('support');
       if (href === '/admin/audit-logs') return internalRoles.includes('finance');
       return false;
     }),
@@ -56,6 +57,7 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
       : pathname.startsWith('/admin/participants/') ? 'Registration details'
         : pathname.startsWith('/admin/finance/transactions/') ? 'Payment details'
             : pathname.startsWith('/admin/email-delivery/') ? 'Email details'
+      : pathname.startsWith('/admin/issues/') ? 'Organizer issue'
               : pathname.startsWith('/admin/support/') ? 'Support case'
                 : pathname.startsWith('/admin/audit-logs/') ? 'Audit record'
                   : activeItem?.label ?? 'Platform';

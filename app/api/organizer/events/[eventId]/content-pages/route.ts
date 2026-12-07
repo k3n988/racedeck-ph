@@ -66,7 +66,7 @@ export async function PUT(request: Request, { params }: { params: { eventId: str
     .maybeSingle();
   if (eventError) return errorResponse(eventError, 'Checking event before saving content');
   if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
-  if (event.review_status === 'pending_review' || (event.lifecycle_status === 'draft' && event.review_status === 'approved')) {
+  if (event.review_status === 'pending_review') {
     return NextResponse.json({ error: 'Event content cannot be edited while the event is under review.' }, { status: 409 });
   }
 

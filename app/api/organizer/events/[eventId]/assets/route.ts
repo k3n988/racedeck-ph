@@ -28,7 +28,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     const isEditableContentImage = kind === 'content_image' && event.review_status !== 'pending_review';
     const isEditableBanner = kind === 'banner' && event.review_status !== 'pending_review';
     const isEditableEventLogo = kind === 'logo' && event.review_status !== 'pending_review';
-    const isEditablePoster = kind === 'poster' && event.review_status !== 'pending_review' && !(event.lifecycle_status === 'draft' && event.review_status === 'approved');
+    const isEditablePoster = kind === 'poster' && event.review_status !== 'pending_review';
     if ((isSponsorLogo && event.review_status === 'pending_review') || (!isSponsorLogo && !isCertificateAsset && !isRaceKitAsset && !isEditableContentImage && !isEditableBanner && !isEditableEventLogo && !isEditablePoster && eventImagesLocked)) {
       return NextResponse.json({ error: isSponsorLogo ? 'Sponsor logos cannot be changed while this event is under review.' : 'Event images are locked during review and after approval.' }, { status: 409 });
     }
@@ -44,9 +44,12 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     const { data: publicUrl } = auth.admin.storage.from('event-assets').getPublicUrl(path);
     if (kind === 'poster') {
       const db = auth.admin as unknown as SupabaseClient;
-      const { error } = await db.from('event_content_images').insert({ event_id: params.eventId, organization_id: auth.membership.organization_id, image_url: publicUrl.publicUrl, storage_path: path });
-      if (error) return errorResponse(error, 'Saving event poster');
-      return NextResponse.json({ url: publicUrl.publicUrl, kind });
+      const { data: poster, error } = await db.from('event_content_images').insert({ event_id: params.eventId, organization_id: auth.membership.organization_id, image_url: publicUrl.publicUrl, storage_path: path }).select('id,image_url,display_order').single();
+      if (error) {
+        await auth.admin.storage.from('event-assets').remove([path]);
+        return errorResponse(error, 'Saving event poster');
+      }
+      return NextResponse.json({ id: poster.id, url: poster.image_url, kind, display_order: poster.display_order });
     }
     if (kind === 'content_image' || kind === 'sponsor_logo' || kind === 'size_chart' || kind === 'race_kit_image' || kind === 'merchandise' || kind === 'certificate_asset') return NextResponse.json({ url: publicUrl.publicUrl, kind });
     if (kind === 'route_map') {

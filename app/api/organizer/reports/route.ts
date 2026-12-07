@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireOrganizerPermission } from '@/lib/auth/organizer-access';
+import { membershipHasPermission } from '@/lib/auth/permissions';
+import { aggregateRegistrationTrend } from '@/lib/reports/registration-trend';
+import { cachedRegistrationQuery } from '@/lib/reports/registration-query-cache';
 
 const successfulStatuses = new Set(['succeeded', 'partially_refunded', 'refunded']);
 const PAGE_SIZE = 1000;
@@ -18,21 +21,19 @@ async function fetchAllPages<T>(fetchPage: (from: number, to: number) => Promise
 function dateBoundary(value: string | null, endOfDay = false) {
   if (!value) return null;
   const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (dateOnly) {
-    const [, year, month, day] = dateOnly;
-    const normalized = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-    if (normalized.getUTCFullYear() !== Number(year) || normalized.getUTCMonth() + 1 !== Number(month) || normalized.getUTCDate() !== Number(day)) return undefined;
-    const result = new Date(`${value}T00:00:00+08:00`);
-    if (endOfDay) result.setTime(result.getTime() + 24 * 60 * 60 * 1000);
-    return result;
-  }
-  const result = new Date(value);
-  return Number.isNaN(result.getTime()) ? undefined : result;
+  if (!dateOnly) return undefined;
+  const [, year, month, day] = dateOnly;
+  const normalized = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  if (normalized.getUTCFullYear() !== Number(year) || normalized.getUTCMonth() + 1 !== Number(month) || normalized.getUTCDate() !== Number(day)) return undefined;
+  const result = new Date(`${value}T00:00:00+08:00`);
+  if (endOfDay) result.setTime(result.getTime() + 24 * 60 * 60 * 1000);
+  return result;
 }
 
 function addCurrencyAmount(target: Map<string, number>, currency: unknown, amount: unknown) {
   const code = typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) ? currency : 'PHP';
-  const cents = Math.round((Number(amount) || 0) * 100);
+  const numericAmount = Number(amount);
+  const cents = Math.round((Number.isFinite(numericAmount) ? numericAmount : 0) * 100);
   target.set(code, (target.get(code) ?? 0) + cents);
 }
 
@@ -69,48 +70,71 @@ export async function GET(request: Request) {
   if (from === undefined || to === undefined) return NextResponse.json({ error: 'Enter valid report dates.' }, { status: 400 });
   if (from && to && from >= to) return NextResponse.json({ error: 'The start date must be on or before the end date.' }, { status: 400 });
 
-  const { data: allEvents, error: eventsError } = await auth.admin
-    .from('events')
-    .select('id,name,overall_capacity')
-    .eq('organization_id', auth.membership.organization_id)
-    .order('name');
-  if (eventsError) {
-    console.error('[Organizer reports] Loading events failed', eventsError);
+  const eventsResult = await fetchAllPages((start, end) => auth.admin
+    .from('events').select('id,name,logo_url,overall_capacity').eq('organization_id', auth.membership.organization_id)
+    .order('name').order('id').range(start, end));
+  if (eventsResult.error) {
+    console.error('[Organizer reports] Loading events failed', eventsResult.error);
     return NextResponse.json({ error: 'Reports could not be loaded.' }, { status: 500 });
   }
 
-  const events = (allEvents ?? []).filter((event) =>
+  const events = (eventsResult.data ?? []).filter((event) =>
     (!auth.membership.restricted_event_ids || auth.membership.restricted_event_ids.includes(event.id)) &&
     (!requestedEventId || requestedEventId === event.id),
   );
   if (requestedEventId && events.length === 0) return NextResponse.json({ error: 'Event is outside your organization scope.' }, { status: 403 });
 
   const eventIds = events.map((event) => event.id);
-  const financialAccess = auth.membership.permissions.includes('view_financials');
+  const financialAccess = membershipHasPermission(auth.membership, 'view_financials');
   const filterDates = <T extends { gte: (column: string, value: string) => T; lt: (column: string, value: string) => T }>(query: T) => {
     let filtered = query;
     if (from) filtered = filtered.gte('created_at', from.toISOString());
     if (to) filtered = filtered.lt('created_at', to.toISOString());
     return filtered;
   };
+  const filterActivityDates = <T extends { or: (filters: string) => T }>(query: T, activityColumn: 'paid_at' | 'processed_at' | 'collected_at') => {
+    let filtered = query;
+    if (from) {
+      const boundary = from.toISOString();
+      filtered = filtered.or(`${activityColumn}.gte.${boundary},and(${activityColumn}.is.null,created_at.gte.${boundary})`);
+    }
+    if (to) {
+      const boundary = to.toISOString();
+      filtered = filtered.or(`${activityColumn}.lt.${boundary},and(${activityColumn}.is.null,created_at.lt.${boundary})`);
+    }
+    return filtered;
+  };
 
-  const [registrationResult, paymentResult, refundResult, feeResult] = await Promise.all([
-    eventIds.length ? fetchAllPages((start, end) => filterDates(
-      auth.admin.from('registrations').select('id,event_id,status,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).range(start, end),
+  const registrationCacheKey = JSON.stringify({
+    organizerId: auth.membership.organization_id,
+    eventId: requestedEventId || 'all',
+    authorizedEventIds: [...eventIds].sort(),
+    from: from?.toISOString() ?? null,
+    to: to?.toISOString() ?? null,
+  });
+
+  const [registrationResult, occupancyResult, paymentResult, refundResult, feeResult, baselineRegistrations, baselineConfirmed] = await Promise.all([
+    eventIds.length ? cachedRegistrationQuery(registrationCacheKey, () => fetchAllPages((start, end) => filterDates(
+      auth.admin.from('registrations').select('id,event_id,status,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).order('id').range(start, end),
+    ))) : Promise.resolve({ data: [], error: null }),
+    eventIds.length ? fetchAllPages((start, end) => auth.admin
+      .from('registrations').select('event_id').in('event_id', eventIds).eq('status', 'confirmed').order('event_id').order('id').range(start, end),
+    ) : Promise.resolve({ data: [], error: null }),
+    financialAccess && eventIds.length ? fetchAllPages((start, end) => filterActivityDates(
+      auth.admin.from('payments').select('id,event_id,status,amount_paid,currency,paid_at,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).order('id').range(start, end), 'paid_at',
     )) : Promise.resolve({ data: [], error: null }),
-    financialAccess && eventIds.length ? fetchAllPages((start, end) => filterDates(
-      auth.admin.from('payments').select('id,event_id,status,amount_paid,currency,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).range(start, end),
+    financialAccess && eventIds.length ? fetchAllPages((start, end) => filterActivityDates(
+      auth.admin.from('refunds').select('id,event_id,status,amount,currency,processed_at,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).order('id').range(start, end), 'processed_at',
     )) : Promise.resolve({ data: [], error: null }),
-    financialAccess && eventIds.length ? fetchAllPages((start, end) => filterDates(
-      auth.admin.from('refunds').select('id,event_id,status,amount,currency,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).range(start, end),
+    financialAccess && eventIds.length ? fetchAllPages((start, end) => filterActivityDates(
+      auth.admin.from('platform_fees').select('id,event_id,status,amount,currency,collected_at,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).order('id').range(start, end), 'collected_at',
     )) : Promise.resolve({ data: [], error: null }),
-    financialAccess && eventIds.length ? fetchAllPages((start, end) => filterDates(
-      auth.admin.from('platform_fees').select('id,event_id,status,amount,currency,created_at').in('event_id', eventIds).order('created_at', { ascending: true }).range(start, end),
-    )) : Promise.resolve({ data: [], error: null }),
+    from && eventIds.length ? auth.admin.from('registrations').select('id', { count: 'exact', head: true }).in('event_id', eventIds).lt('created_at', from.toISOString()) : Promise.resolve({ count: 0, error: null }),
+    from && eventIds.length ? auth.admin.from('registrations').select('id', { count: 'exact', head: true }).in('event_id', eventIds).lt('created_at', from.toISOString()).eq('status', 'confirmed') : Promise.resolve({ count: 0, error: null }),
   ]);
 
-  if (registrationResult.error || paymentResult.error || refundResult.error || feeResult.error) {
-    console.error('[Organizer reports] Loading report data failed', registrationResult.error ?? paymentResult.error ?? refundResult.error ?? feeResult.error);
+  if (registrationResult.error || occupancyResult.error || paymentResult.error || refundResult.error || feeResult.error || baselineRegistrations.error || baselineConfirmed.error) {
+    console.error('[Organizer reports] Loading report data failed', registrationResult.error ?? occupancyResult.error ?? paymentResult.error ?? refundResult.error ?? feeResult.error);
     return NextResponse.json({ error: 'Report data could not be loaded.' }, { status: 500 });
   }
 
@@ -122,9 +146,11 @@ export async function GET(request: Request) {
   const byEvent = new Map(events.map((event) => [event.id, {
     id: event.id,
     name: event.name,
+    logo_url: event.logo_url,
     capacity: event.overall_capacity,
     registrations: 0,
     confirmed: 0,
+    capacity_confirmed: 0,
     payments: 0,
     pending_payments: 0,
     refund_count: 0,
@@ -139,6 +165,10 @@ export async function GET(request: Request) {
     if (!report) continue;
     report.registrations += 1;
     if (registration.status === 'confirmed') report.confirmed += 1;
+  }
+  for (const registration of occupancyResult.data ?? []) {
+    const report = byEvent.get(registration.event_id);
+    if (report) report.capacity_confirmed += 1;
   }
   for (const payment of allPayments) {
     const report = byEvent.get(payment.event_id);
@@ -173,9 +203,11 @@ export async function GET(request: Request) {
     return {
       id: report.id,
       name: report.name,
+      logo_url: report.logo_url,
       capacity: report.capacity,
       registrations: report.registrations,
       confirmed: report.confirmed,
+      capacity_confirmed: report.capacity_confirmed,
       ...(financialAccess ? {
         payments: report.payments,
         pending_payments: report.pending_payments,
@@ -216,6 +248,13 @@ export async function GET(request: Request) {
       net_revenue: currencyBreakdown(summaryNet),
     } : {}),
   };
+  const registrationTrend = aggregateRegistrationTrend(
+    registrations,
+    params.get('from'),
+    params.get('to'),
+    new Date(),
+    params.get('period'),
+  );
 
   if (params.get('export') === 'csv') {
     const headers = ['Event', 'Registrations', 'Confirmed', 'Capacity'];
@@ -235,6 +274,7 @@ export async function GET(request: Request) {
     events,
     event_reports: eventReports,
     summary,
+    registration_trend: { ...registrationTrend, baseline: { registrations: baselineRegistrations.count ?? 0, confirmed: baselineConfirmed.count ?? 0 }, capacity: requestedEventId ? events[0]?.overall_capacity ?? null : null },
     financial_access: financialAccess,
     date_range: { from: from?.toISOString() ?? null, to: to?.toISOString() ?? null },
     generated_at: new Date().toISOString(),

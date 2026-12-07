@@ -3942,6 +3942,24 @@ export type Database = {
           },
         ]
       }
+      issue_reports: {
+        Row: { id: string; ticket_no: number; organizer_id: string; created_by: string; event_id: string | null; event_name_snapshot: string | null; category: string; impact: string; title: string; description: string; status: string; admin_priority: string | null; diagnostics: Json | null; contact_email: string; idempotency_key: string; last_admin_reply_at: string | null; organizer_last_seen_at: string; resolved_at: string | null; created_at: string; updated_at: string }
+        Insert: { id?: string; ticket_no?: number; organizer_id: string; created_by: string; event_id?: string | null; event_name_snapshot?: string | null; category: string; impact?: string; title: string; description: string; status?: string; admin_priority?: string | null; diagnostics?: Json | null; contact_email: string; idempotency_key: string; last_admin_reply_at?: string | null; organizer_last_seen_at?: string; resolved_at?: string | null; created_at?: string; updated_at?: string }
+        Update: { id?: string; ticket_no?: number; organizer_id?: string; created_by?: string; event_id?: string | null; event_name_snapshot?: string | null; category?: string; impact?: string; title?: string; description?: string; status?: string; admin_priority?: string | null; diagnostics?: Json | null; contact_email?: string; idempotency_key?: string; last_admin_reply_at?: string | null; organizer_last_seen_at?: string; resolved_at?: string | null; created_at?: string; updated_at?: string }
+        Relationships: []
+      }
+      issue_report_messages: {
+        Row: { id: string; report_id: string; author_role: string; author_id: string; body: string; idempotency_key: string; created_at: string }
+        Insert: { id?: string; report_id: string; author_role: string; author_id: string; body: string; idempotency_key: string; created_at?: string }
+        Update: { id?: string; report_id?: string; author_role?: string; author_id?: string; body?: string; idempotency_key?: string; created_at?: string }
+        Relationships: []
+      }
+      issue_report_attachments: {
+        Row: { id: string; report_id: string; message_id: string | null; client_upload_id: string; storage_path: string; mime_type: string; size_bytes: number; created_at: string }
+        Insert: { id?: string; report_id: string; message_id?: string | null; client_upload_id: string; storage_path: string; mime_type: string; size_bytes: number; created_at?: string }
+        Update: { id?: string; report_id?: string; message_id?: string | null; client_upload_id?: string; storage_path?: string; mime_type?: string; size_bytes?: number; created_at?: string }
+        Relationships: []
+      }
       support_cases: {
         Row: {
           assigned_staff_user_id: string | null
@@ -4286,6 +4304,8 @@ export type Database = {
         | "organizer_announcement"
         | "results_published"
         | "e_certificate_available"
+        | "issue_report"
+        | "issue_report"
       event_lifecycle_status:
         | "draft"
         | "published"
@@ -4632,6 +4652,7 @@ export const Constants = {
         "organizer_announcement",
         "results_published",
         "e_certificate_available",
+        "issue_report",
       ],
       event_lifecycle_status: [
         "draft",

@@ -50,6 +50,19 @@ const sameInstant = (left: unknown, right: unknown) => {
   const rightTime = Date.parse(String(right));
   return Number.isFinite(leftTime) && leftTime === rightTime;
 };
+const TIME_FIELDS = ['start_time', 'assembly_time', 'gun_start_time', 'cutoff_time'] as const;
+function stableValue(value: unknown): string {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return JSON.stringify(Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)).map(([key, item]) => [key, stableValue(item)])));
+  }
+  if (Array.isArray(value)) return JSON.stringify(value.map(stableValue));
+  return JSON.stringify(value) ?? String(value);
+}
+function isValidDateOnly(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
 function isMissingContentPagesTable(error: { code?: string; message?: string } | null) {
   return Boolean(error && (
@@ -147,6 +160,19 @@ export async function PATCH(request: Request, { params }: { params: { eventId: s
     if (typeof body.description === 'string' && richContentLength(body.description) > MAX_RICH_CONTENT_LENGTH) {
       return NextResponse.json({ error: 'Event description must be 50,000 characters or fewer.' }, { status: 400 });
     }
+    if ('event_date' in body && !isValidDateOnly(body.event_date)) {
+      return NextResponse.json({ error: 'Enter a valid event date.' }, { status: 400 });
+    }
+    for (const key of TIME_FIELDS) {
+      if (!(key in body) || body[key] == null || body[key] === '') continue;
+      if (typeof body[key] !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body[key])) {
+        return NextResponse.json({ error: `Enter a valid ${key.replaceAll('_', ' ')}.` }, { status: 400 });
+      }
+    }
+    if ('overall_capacity' in body && body.overall_capacity != null && body.overall_capacity !== '') {
+      const capacity = typeof body.overall_capacity === 'number' ? body.overall_capacity : Number(body.overall_capacity);
+      if (!Number.isSafeInteger(capacity) || capacity <= 0) return NextResponse.json({ error: 'Overall capacity must be a positive whole number.' }, { status: 400 });
+    }
     for (const key of ['registration_opens_at', 'registration_closes_at']) {
       if (key in body && body[key] != null && typeof body[key] !== 'string') {
         return NextResponse.json({ error: 'Registration dates must be valid date and time values.' }, { status: 400 });
@@ -238,6 +264,18 @@ export async function PATCH(request: Request, { params }: { params: { eventId: s
       || ('registration_personal_fields' in update && JSON.stringify(data.registration_personal_fields) !== JSON.stringify(update.registration_personal_fields))) {
       console.error('[Updating organizer event] Database returned values different from the submitted settings', { eventId: params.eventId });
       return NextResponse.json({ error: 'The database did not save the requested registration settings. Please retry or contact RaceDeck support.' }, { status: 500 });
+    }
+    const unverifiedKeys = keys.filter((key) => ![...BANNER_FRAME_COLUMNS, ...LOGO_FRAME_COLUMNS, 'registration_opens_at', 'registration_closes_at'].includes(key));
+    const mismatch = unverifiedKeys.find((key) => {
+      const expected = update[key as keyof typeof update];
+      const actual = data?.[key as keyof OrganizerEvent];
+      if (TIME_FIELDS.includes(key as (typeof TIME_FIELDS)[number])) return String(actual ?? '').slice(0, 5) !== String(expected ?? '').slice(0, 5);
+      if (key === 'event_date') return String(actual ?? '') !== String(expected ?? '');
+      return stableValue(actual) !== stableValue(expected);
+    });
+    if (mismatch) {
+      console.error('[Updating organizer event] Database did not persist a submitted detail field', { eventId: params.eventId, field: mismatch });
+      return NextResponse.json({ error: `The event ${mismatch.replaceAll('_', ' ')} was not saved. Please retry.` }, { status: 500 });
     }
     return jsonNoStore({ event: data, banner_frame_saved: bannerFrameSaved, logo_frame_saved: logoFrameSaved });
   } catch (error) {

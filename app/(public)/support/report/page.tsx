@@ -1,9 +1,11 @@
 import SupportReportForm from '@/components/support/support-report-form';
 import { loadAuthContext } from '@/lib/auth/permissions';
+import { redirect } from 'next/navigation';
 
 export default async function SupportReportPage() {
   const auth = await loadAuthContext();
   const organizer = Boolean(auth?.memberships.length);
+  if (organizer) redirect('/organizer/report-issue');
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:py-14">
       <div className="mb-7">

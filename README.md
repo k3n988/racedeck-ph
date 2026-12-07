@@ -412,3 +412,5 @@ After successful payment, RaceDeck automatically:
 Confirms Registration → Generates QR/Ticket → Generates Receipt (+ Invoice if configured) → Sends Confirmation Email → Schedules Event Reminders → Sends Race-Kit Notifications → Sends Results Notification → Sends E-Certificate (if enabled)
 — a complete end-to-end race registration and organizer management platform, without requiring RaceDeck staff to manually handle every registration or event.
 t
+
+Organizer issue notifications use the existing Resend email queue (`RESEND_API_KEY` and `EMAIL_FROM`). Set the optional server-side `ISSUE_ADMIN_EMAIL` environment variable to receive new-ticket notifications; organizer reply and status notifications are queued to the ticket contact address.

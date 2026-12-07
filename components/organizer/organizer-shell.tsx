@@ -13,7 +13,6 @@ import {
   CreditCard,
   Download,
   LayoutDashboard,
-  Link2,
   Menu,
   RefreshCw,
   Settings,
@@ -29,12 +28,11 @@ const navigationGroups: { label?: string; items: { label: string; href: string; 
   { items: [{ label: 'Events', href: '/organizer/events', icon: CalendarDays }, { label: 'Registrations', href: '/organizer/registrations', icon: UsersRound }] },
   { label: 'Finance', items: [{ label: 'Payments', href: '/organizer/payments', icon: CreditCard }] },
   { label: 'Analytics', items: [{ label: 'Reports', href: '/organizer/reports', icon: BarChart3 }] },
-  { label: 'Help', items: [{ label: 'Report an issue', href: '/support/report', icon: LifeBuoy }] },
+  { label: 'Help', items: [{ label: 'Report an issue', href: '/organizer/report-issue', icon: LifeBuoy }] },
 ];
 
 const settingsItems: { label: string; href: string; icon: LucideIcon }[] = [
   { label: 'Organization details', href: '/organizer/organization', icon: Building2 },
-  { label: 'Integrations', href: '/organizer/settings/integrations', icon: Link2 },
   { label: 'Payment profiles', href: '/organizer/payments/profile', icon: CreditCard },
   { label: 'Staff', href: '/organizer/team-members', icon: UsersRound },
   { label: 'Verification', href: '/organizer/verification', icon: BadgeCheck },
@@ -43,7 +41,7 @@ const settingsItems: { label: string; href: string; icon: LucideIcon }[] = [
 const routeLabels: Record<string, string> = {
   dashboard: 'Dashboard', events: 'Events', registrations: 'Registrations', payments: 'Payments',
   reports: 'Reports', 'team-members': 'Team Members', organization: 'Organization details', profile: 'Payment profiles',
-  settings: 'Settings', integrations: 'Integrations', create: 'Create Event', preview: 'Preview', results: 'Results',
+  settings: 'Settings', create: 'Create Event', preview: 'Preview', results: 'Results',
   'promo-codes': 'Promo Codes', 'race-kit-claiming': 'Race Kit Claiming', 'bib-management': 'Bib Management',
   'registration-form': 'Registration Form', waiver: 'Waiver', 'categories-pricing': 'Categories & Pricing',
   'race-kit-config': 'Race Kit Configuration', details: 'Event Details', 'email-reminders': 'Email & Reminders',
@@ -54,6 +52,7 @@ function pageTitle(pathname: string) {
   const segments = pathname.split('/').filter(Boolean);
   const organizerIndex = segments.indexOf('organizer');
   const routeSegments = organizerIndex >= 0 ? segments.slice(organizerIndex + 1) : segments;
+  if (routeSegments[0] === 'report-issue') return 'Report an issue';
   if (routeSegments[0] === 'events' && routeSegments[1] && routeSegments[1] !== 'create') {
     if (routeSegments[2] === 'preview') return 'Preview';
     if (routeSegments[2] === 'registrations') return 'Registrations';
@@ -63,13 +62,14 @@ function pageTitle(pathname: string) {
   return routeLabels[segment] ?? segment.replaceAll('-', ' ');
 }
 
-function OrganizerShellContent({ children, email }: { children: React.ReactNode; email?: string }) {
+function OrganizerShellContent({ children, email, organizationId }: { children: React.ReactNode; email?: string; organizationId: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { fromDate, toDate, setFromDate, setToDate, actions, dashboardControls, reportsControls, headerAction } = useRegistrationsHeader();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [unreadIssueCount, setUnreadIssueCount] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -91,6 +91,20 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
 
   useEffect(() => { closeMobileNav(); }, [pathname, closeMobileNav]);
   useEffect(() => { if (settingsActive) setSettingsOpen(true); }, [settingsActive]);
+  useEffect(() => {
+    let active = true;
+    const refreshUnreadCount = async () => {
+      try {
+        const response = await fetch('/api/organizer/issues', { cache: 'no-store' });
+        const result = await response.json().catch(() => ({})) as { unreadCount?: number };
+        if (active && response.ok) setUnreadIssueCount(Math.max(0, Number(result.unreadCount) || 0));
+      } catch { /* The sidebar badge is best-effort while offline. */ }
+    };
+    void refreshUnreadCount();
+    const timer = window.setInterval(() => void refreshUnreadCount(), 60000);
+    window.addEventListener('racedeck:issue-read', refreshUnreadCount);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('racedeck:issue-read', refreshUnreadCount); };
+  }, [organizationId, pathname]);
   useEffect(() => {
     const desktopLayout = window.matchMedia('(min-width: 1024px)');
     const closeDrawerOnDesktop = () => { if (desktopLayout.matches) closeMobileNav(); };
@@ -182,7 +196,8 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
                       className={`flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 ${active ? 'bg-white/12 text-white' : 'text-white/70 hover:bg-white/10 hover:text-white'}`}
                     >
                       <Icon aria-hidden="true" size={18} className={active ? 'text-orange-300' : 'text-white/60'} />
-                      <span>{label}</span>
+                      <span className="min-w-0 flex-1">{label}</span>
+                      {href === '/organizer/report-issue' && unreadIssueCount > 0 && <span aria-label={`${unreadIssueCount} unread support replies`} className="rounded-full bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">{unreadIssueCount > 9 ? '9+' : unreadIssueCount}</span>}
                     </Link>
                   );
                 })}
@@ -245,7 +260,7 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
             {previewHref && <Link href={previewHref} className="ml-auto inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">Preview <ArrowUpRight aria-hidden="true" size={15} /></Link>}
 
             {pathname === '/organizer/dashboard' && dashboardControls}
-            {pathname === '/organizer/reports' && <div className="ml-auto flex min-w-0 max-w-full flex-nowrap items-end gap-2 overflow-x-auto" aria-label="Reports toolbar">
+            {pathname === '/organizer/reports' && <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2" aria-label="Reports toolbar">
               {reportsControls}
               <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 self-end whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
             </div>}
@@ -260,9 +275,8 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
             </>}
 
             {pathname === '/organizer/registrations' && <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 xl:w-auto">
-              <label className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-600"><span className="whitespace-nowrap">Registered from</span><CalendarDays aria-hidden="true" size={15} /><input aria-label="Registered from" type="date" value={fromDate} max={toDate || undefined} onChange={(event) => setFromDate(event.target.value)} className="w-[132px] bg-transparent text-sm font-medium text-slate-800 outline-none" /></label>
-              <label className="flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-600"><span className="whitespace-nowrap">Registered to</span><CalendarDays aria-hidden="true" size={15} /><input aria-label="Registered to" type="date" value={toDate} min={fromDate || undefined} onChange={(event) => setToDate(event.target.value)} className="w-[132px] bg-transparent text-sm font-medium text-slate-800 outline-none" /></label>
-              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
+              <fieldset className="flex min-h-10 flex-wrap items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5"><legend className="sr-only">Registered date range</legend><span className="whitespace-nowrap text-xs font-semibold text-slate-600">Registered</span><CalendarDays aria-hidden="true" size={15} className="text-slate-500" /><label className="sr-only" htmlFor="registration-date-from">From date</label><input id="registration-date-from" aria-label="Registered from" type="date" value={fromDate} max={toDate || undefined} onChange={(event) => setFromDate(event.target.value)} className="w-[132px] bg-transparent text-sm font-medium text-slate-800 outline-none" /><span aria-hidden="true" className="text-slate-400">–</span><label className="sr-only" htmlFor="registration-date-to">To date</label><input id="registration-date-to" aria-label="Registered to" type="date" value={toDate} min={fromDate || undefined} onChange={(event) => setToDate(event.target.value)} className="w-[132px] bg-transparent text-sm font-medium text-slate-800 outline-none" /></fieldset>
+              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />{actions?.exporting ? 'Exporting…' : 'Export CSV'}</button>
             </div>}
 
             {pathname === '/organizer/payments' && <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
@@ -278,7 +292,7 @@ function OrganizerShellContent({ children, email }: { children: React.ReactNode;
   );
 }
 
-export default function OrganizerShell({ children, email }: { children: React.ReactNode; email?: string }) {
+export default function OrganizerShell({ children, email, organizationId }: { children: React.ReactNode; email?: string; organizationId: string }) {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [actions, setActions] = useState<RegistrationHeaderActions | null>(null);
@@ -287,7 +301,7 @@ export default function OrganizerShell({ children, email }: { children: React.Re
   const [headerAction, setHeaderAction] = useState<React.ReactNode | null>(null);
   return (
     <RegistrationsHeaderContext.Provider value={{ fromDate, toDate, setFromDate, setToDate, actions, setActions, dashboardControls, setDashboardControls, reportsControls, setReportsControls, headerAction, setHeaderAction }}>
-      <OrganizerShellContent email={email}>{children}</OrganizerShellContent>
+      <OrganizerShellContent email={email} organizationId={organizationId}>{children}</OrganizerShellContent>
     </RegistrationsHeaderContext.Provider>
   );
 }

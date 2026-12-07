@@ -3,8 +3,31 @@ import { requireOrganizerPermission, errorResponse } from '@/lib/auth/organizer-
 import { effectiveAvailability } from '@/lib/public/events';
 import { parseEventSocialLinks } from '@/lib/events/event-social-links';
 import { encodeReminderContent } from '@/lib/email/reminder-content';
-const EVENT_FIELDS = 'id,organization_id,slug,name,banner_url,event_date,venue,address,lifecycle_status,review_status,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,is_featured,created_at,updated_at';
+const EVENT_FIELDS = 'id,organization_id,slug,name,logo_url,banner_url,event_date,venue,address,lifecycle_status,review_status,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,is_featured,created_at,updated_at';
 const EVENT_PAGE_SIZES = [10, 20, 50] as const;
+const DATABASE_PAGE_SIZE = 1000;
+
+async function fetchAllPages<T>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>) {
+  const rows: T[] = [];
+  for (let from = 0; ; from += DATABASE_PAGE_SIZE) {
+    const { data, error } = await fetchPage(from, from + DATABASE_PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < DATABASE_PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
+function dateBoundary(value: string | null, end = false) {
+  if (!value) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const [year, month, day] = value.split('-').map(Number);
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (calendarDate.getUTCFullYear() !== year || calendarDate.getUTCMonth() + 1 !== month || calendarDate.getUTCDate() !== day) return undefined;
+  const timestamp = Date.parse(`${value}T00:00:00+08:00`) + (end ? 86400000 : 0);
+  return new Date(timestamp).toISOString();
+}
+
 export async function GET(request: Request) {
   const auth = await requireOrganizerPermission('view_events');
   if ('response' in auth) return auth.response;
@@ -31,26 +54,28 @@ export async function GET(request: Request) {
     if (search) query = query.ilike('name', `%${search.replace(/[%_]/g, '\\$&')}%`);
     if (eventId) query = query.eq('id', eventId);
     const allowedStatuses = ['draft', 'published', 'ongoing', 'completed', 'cancelled', 'archived'];
-    const lifecycleStatuses = lifecycleStatus?.split(',').map((status) => status.trim()).filter((status) => allowedStatuses.includes(status));
+    const lifecycleStatuses = lifecycleStatus?.split(',').map((status) => status.trim()).filter(Boolean);
+    if (lifecycleStatuses?.some((status) => !allowedStatuses.includes(status))) return NextResponse.json({ error: 'Choose a valid event status.' }, { status: 400 });
     if (lifecycleStatuses?.length === 1) query = query.eq('lifecycle_status', lifecycleStatuses[0] as never);
     else if (lifecycleStatuses && lifecycleStatuses.length > 1) query = query.in('lifecycle_status', lifecycleStatuses as never);
-    const fromTime = from ? Date.parse(from) : Number.NaN;
-    const toTime = to ? Date.parse(to) : Number.NaN;
-    if (Number.isFinite(fromTime)) query = query.gte('created_at', new Date(fromTime).toISOString());
-    if (Number.isFinite(toTime)) query = query.lte('created_at', new Date(toTime).toISOString());
+    const fromBoundary = dateBoundary(from);
+    const toBoundary = dateBoundary(to, true);
+    if ((from && !fromBoundary) || (to && !toBoundary) || (fromBoundary && toBoundary && fromBoundary >= toBoundary)) return NextResponse.json({ error: 'Choose a valid event date range.' }, { status: 400 });
+    if (fromBoundary) query = query.gte('created_at', fromBoundary);
+    if (toBoundary) query = query.lt('created_at', toBoundary);
     const { data: events, count, error } = await query.range((page - 1) * pageSize, page * pageSize - 1);
     if (error) return errorResponse(error, 'Organizer events query');
 
     const ids = (events ?? []).map((event) => event.id);
     const [registrationsResult, paymentsResult, categoriesResult] = await Promise.all([
       ids.length
-        ? auth.admin.from('registrations').select('event_id,status').in('event_id', ids)
+        ? fetchAllPages((from, to) => auth.admin.from('registrations').select('event_id,status').in('event_id', ids).order('event_id').order('id').range(from, to))
         : Promise.resolve({ data: [], error: null }),
       ids.length
-        ? auth.admin.from('payments').select('event_id,amount_paid,amount_refunded,status').in('event_id', ids)
+        ? fetchAllPages((from, to) => auth.admin.from('payments').select('event_id,amount_paid,amount_refunded,status').in('event_id', ids).order('event_id').order('id').range(from, to))
         : Promise.resolve({ data: [], error: null }),
       ids.length
-        ? auth.admin.from('race_categories').select('event_id,max_slots,confirmed_count').in('event_id', ids)
+        ? fetchAllPages((from, to) => auth.admin.from('race_categories').select('event_id,max_slots,confirmed_count').in('event_id', ids).order('event_id').order('id').range(from, to))
         : Promise.resolve({ data: [], error: null }),
     ]);
 

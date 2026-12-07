@@ -13,14 +13,15 @@ function manilaDate(value: Date) {
 export default function ReportsPage({ searchParams }: { searchParams: SearchParams }) {
   const today = manilaDate(new Date());
   const [year, month, day] = today.split('-').map(Number);
-  const previousYear = year - 1;
-  const lastDayOfPreviousMonth = new Date(Date.UTC(previousYear, month, 0)).getUTCDate();
-  const defaultFrom = `${previousYear}-${String(month).padStart(2, '0')}-${String(Math.min(day, lastDayOfPreviousMonth)).padStart(2, '0')}`;
+  const defaultEnd = new Date(Date.UTC(year, month - 1, day));
+  defaultEnd.setUTCDate(defaultEnd.getUTCDate() - 29);
+  const defaultFrom = `${defaultEnd.getUTCFullYear()}-${String(defaultEnd.getUTCMonth() + 1).padStart(2, '0')}-${String(defaultEnd.getUTCDate()).padStart(2, '0')}`;
+  const hasCustomRange = Boolean(searchParams.from || searchParams.to);
 
   return <ReportsDashboard
     initialEventId={searchParams.eventId ?? ''}
-    initialFrom={searchParams.from ?? defaultFrom}
-    initialTo={searchParams.to ?? today}
-    initialPeriod={searchParams.from || searchParams.to ? 'custom' : '12m'}
+    initialFrom={hasCustomRange ? searchParams.from ?? '' : defaultFrom}
+    initialTo={hasCustomRange ? searchParams.to ?? '' : today}
+    initialPeriod={hasCustomRange ? 'custom' : '30d'}
   />;
 }

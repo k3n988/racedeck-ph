@@ -2,7 +2,6 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import Link from 'next/link';
-import Image from 'next/image';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CalendarDays, Globe2, ImageIcon, Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
 import { ContentEditor } from '@/components/organizer/content-editor';
@@ -19,6 +18,7 @@ type Event = {
   slug: string;
   description: string | null;
   event_date: string;
+  start_time: string | null;
   venue: string | null;
   address: string | null;
   logo_url: string | null;
@@ -32,6 +32,8 @@ type Event = {
   registration_opens_at: string | null;
   registration_closes_at: string | null;
   assembly_time: string | null;
+  gun_start_time: string | null;
+  cutoff_time: string | null;
   overall_capacity: number | null;
   lifecycle_status: string;
   registration_availability: string;
@@ -110,6 +112,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   const [posters, setPosters] = useState<EventPoster[]>([]);
   const [contentPagesUnavailable, setContentPagesUnavailable] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [removingPosterId, setRemovingPosterId] = useState('');
   const [mediaError, setMediaError] = useState('');
   const customPageTitleRef = useRef<HTMLInputElement>(null);
   const [optionalLinks, setOptionalLinks] = useState<Partial<Record<OptionalEventLinkPlatform, string>>>({});
@@ -220,6 +223,22 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
     }
   }
 
+  async function removePoster(poster: EventPoster) {
+    if (!window.confirm('Remove this event poster?')) return;
+    setRemovingPosterId(poster.id);
+    setMediaError('');
+    try {
+      const response = await fetch(`/api/organizer/events/${params.eventId}/content-images/${poster.id}`, { method: 'DELETE' });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error ?? 'Event poster could not be removed.');
+      setPosters((current) => current.filter((item) => item.id !== poster.id));
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'Event poster could not be removed.');
+    } finally {
+      setRemovingPosterId('');
+    }
+  }
+
   async function uploadLogo(file: File) {
     const validationError = validateInlineImage(file);
     if (validationError) {
@@ -290,6 +309,8 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
     values.logo_position_x = logoFrame.x;
     values.logo_position_y = logoFrame.y;
     values.logo_zoom = logoFrame.zoom;
+    values.logo_url = logoUrl || null;
+    values.banner_url = previewUrl || null;
     if (profileEditable) {
       values.social_links = {
         facebook: typeof values.facebook === 'string' ? values.facebook : '',
@@ -404,7 +425,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-orange-300 bg-white px-3 py-2 text-sm font-bold text-orange-700 hover:bg-orange-50">{mediaBusy ? 'Uploading...' : 'Add posters'}<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={!contentPagesEditable || mediaBusy} onChange={(inputEvent) => { const field = inputEvent.currentTarget; void uploadPosters(field.files); field.value = ''; }} className="sr-only" /></label>
               </div>
               {mediaError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{mediaError}</p>}
-              {posters.length > 0 ? <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{posters.map((poster, index) => <div key={`${poster.id}-${index}`} className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50"><Image src={poster.image_url} alt={`${event.name} poster ${index + 1}`} width={640} height={360} unoptimized className="aspect-video h-auto w-full object-contain" /></div>)}</div> : <p className="mt-4 rounded-lg border border-dashed border-slate-200 p-5 text-center text-sm text-slate-500">No event posters uploaded yet.</p>}
+              {posters.length > 0 ? <div className="mt-4 grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">{posters.map((poster, index) => <div key={`${poster.id}-${index}`} className="relative min-w-0"><img src={poster.image_url} alt={`${event.name} poster ${index + 1}`} className="block h-auto max-h-[420px] w-full object-contain" />{contentPagesEditable && <button type="button" onClick={() => void removePoster(poster)} disabled={removingPosterId === poster.id} aria-label={`Remove poster ${index + 1}`} className="absolute right-2 top-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/95 px-2.5 text-xs font-bold text-red-700 shadow-sm ring-1 ring-slate-200 hover:bg-red-50 disabled:opacity-50"><Trash2 size={14} aria-hidden="true" />{removingPosterId === poster.id ? 'Removing…' : 'Remove'}</button>}</div>)}</div> : <p className="mt-4 rounded-lg border border-dashed border-slate-200 p-5 text-center text-sm text-slate-500">No event posters uploaded yet.</p>}
             </div>
 
           </div>
@@ -421,9 +442,12 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
       <Section title="Date, time & location" description="Set the event schedule and the venue participants should travel to." icon={CalendarDays}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Event date" name="event_date" type="date" defaultValue={event.event_date} disabled={!profileEditable} required />
+          <Field label="Event start time" name="start_time" type="time" defaultValue={timeValue(event.start_time)} disabled={!profileEditable} />
           <Field label="Venue name" name="venue" defaultValue={event.venue} disabled={!profileEditable} />
           <Field label="Street address and city" name="address" defaultValue={event.address} disabled={!profileEditable} />
           <Field label="Assembly time" name="assembly_time" type="time" defaultValue={timeValue(event.assembly_time)} disabled={!profileEditable} />
+          <Field label="Gun start time" name="gun_start_time" type="time" defaultValue={timeValue(event.gun_start_time)} disabled={!profileEditable} />
+          <Field label="Cutoff time" name="cutoff_time" type="time" defaultValue={timeValue(event.cutoff_time)} disabled={!profileEditable} />
         </div>
       </Section>
 
@@ -456,6 +480,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
             {logoUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading logoâ€¦</p>}
             {logoUploadError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{logoUploadError}</p>}
             {logoUrl ? <BannerFrameEditor src={logoUrl} value={logoFrame} onChange={setLogoFrame} disabled={!profileEditable || logoUploading} variant="logo" title="Event logo framing" /> : <div className="mt-4 grid h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload an event logo to preview and adjust its crop.</div>}
+            {logoUrl && profileEditable && <button type="button" onClick={() => setLogoUrl('')} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50"><Trash2 size={15} aria-hidden="true" />Remove logo</button>}
           </div>
 
           <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
@@ -471,6 +496,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
             {bannerUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading bannerâ€¦</p>}
             {bannerUploadError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{bannerUploadError}</p>}
             {!previewUrl ? <div className="mt-4 grid min-h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload a banner to preview and adjust its crop.</div> : <div className="mt-4"><BannerFrameEditor src={previewUrl} value={bannerFrame} onChange={setBannerFrame} disabled={!profileEditable || bannerUploading} /></div>}
+            {previewUrl && profileEditable && <button type="button" onClick={() => setPreviewUrl('')} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50"><Trash2 size={15} aria-hidden="true" />Remove banner</button>}
           </div>
         </div>
       </Section>

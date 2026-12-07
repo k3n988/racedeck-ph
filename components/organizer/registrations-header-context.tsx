@@ -8,6 +8,7 @@ export type RegistrationHeaderActions = {
   onRefresh: () => void;
   exportDisabled: boolean;
   refreshing: boolean;
+  exporting?: boolean;
 };
 
 export type RegistrationsHeaderContextValue = {
