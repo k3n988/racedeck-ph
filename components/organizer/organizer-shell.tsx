@@ -255,7 +255,7 @@ function OrganizerShellContent({ children, email, organizationId }: { children: 
             >
               <Menu aria-hidden="true" size={19} />
             </button>
-            <h1 className="shrink-0 text-lg font-bold capitalize text-slate-800">{pageTitle(pathname)}</h1>
+            {pathname !== '/organizer/organization' && <h1 className="shrink-0 text-lg font-bold capitalize text-slate-800">{pageTitle(pathname)}</h1>}
 
             {previewHref && <Link href={previewHref} className="ml-auto inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">Preview <ArrowUpRight aria-hidden="true" size={15} /></Link>}
 
@@ -264,7 +264,7 @@ function OrganizerShellContent({ children, email, organizationId }: { children: 
               {reportsControls}
               <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 self-end whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
             </div>}
-            {headerAction && <div className="ml-auto flex items-center">{headerAction}</div>}
+            {headerAction && <div className={`${pathname === '/organizer/organization' ? 'mr-auto min-w-0 flex-1' : 'ml-auto'} flex items-center`}>{headerAction}</div>}
 
             {eventList && <>
               <input defaultValue={searchParams.get('search') ?? ''} onChange={(event) => updateEventFilters('search', event.target.value)} placeholder="Search event name..." aria-label="Search event name" className="ml-auto min-w-40 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100 md:max-w-md" />

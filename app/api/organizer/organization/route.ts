@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireOrganizationContext } from '@/lib/auth/rbac';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
 
 const countryCodes = new Set(ORGANIZATION_COUNTRY_CODES);
@@ -42,8 +43,23 @@ export async function GET() {
     console.error('Organization profile load failed', error);
     return NextResponse.json({ error: 'Organization details could not be loaded' }, { status: 500 });
   }
+  // The organization ID is taken from the authenticated membership, never from request input.
+  const admin = createAdminClient();
+  const [members, events] = await Promise.all([
+    admin.from('organization_members').select('id', { count: 'exact', head: true }).eq('organization_id', membership.organization_id).eq('is_active', true),
+    admin.from('events').select('id', { count: 'exact', head: true }).eq('organization_id', membership.organization_id),
+  ]);
   const socialLinks = data.social_links && typeof data.social_links === 'object' && !Array.isArray(data.social_links) ? data.social_links : {};
-  return NextResponse.json({ ...data, facebook_url: typeof socialLinks.facebook === 'string' ? socialLinks.facebook : '' });
+  return NextResponse.json({
+    ...data,
+    facebook_url: typeof socialLinks.facebook === 'string' ? socialLinks.facebook : '',
+    organization_summary: {
+      role: membership.role,
+      staff_count: members.count ?? 0,
+      event_count: events.count ?? 0,
+      currency: 'PHP',
+    },
+  });
 }
 
 export async function PUT(request: Request) {

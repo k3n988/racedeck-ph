@@ -5,23 +5,60 @@ import TeamMembersClient, { type TeamEventView, type TeamMemberView, type TeamRo
 export default async function OrganizerTeamMembersPage(){
   const {context,membership}=await requireOrganizationContext();
   const supabase=await createClient();
-  const [{data:rows,error},{data:roles},{data:organization}]=await Promise.all([
-    supabase.from('organization_members').select('id,user_id,role,is_active,restricted_event_ids,created_at,organization_id').eq('organization_id',membership.organization_id).order('created_at',{ascending:true}),
+  const [{data:rows,error,count:memberCount},{data:roles,error:rolesError}]=await Promise.all([
+    supabase.from('organization_members').select('id,user_id,role,is_active,restricted_event_ids,created_at,organization_id',{count:'exact'}).eq('organization_id',membership.organization_id).order('created_at',{ascending:true}).order('id',{ascending:true}).range(0,999),
     supabase.from('organization_roles').select('role,display_name'),
-    supabase.from('organizations').select('name').eq('id',membership.organization_id).maybeSingle(),
   ]);
   if(error){console.error('Unable to load team members',error);return <main className="mx-auto max-w-6xl p-6"><p role="status" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Team members could not be loaded. Refresh the page to try again.</p></main>}
-  const members=rows??[];
+  if(rolesError||!roles?.length){if(rolesError)console.error('Unable to load staff roles',rolesError);return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Staff roles are unavailable. Refresh the page to try again.</p></main>}
+  const members=[...(rows??[])];
+  if(members.length===1000){
+    if(memberCount===null)return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">The complete staff list could not be confirmed. Refresh the page to try again.</p></main>;
+    for(let offset=1000;offset<memberCount;offset+=1000){
+      const nextPage=await supabase.from('organization_members').select('id,user_id,role,is_active,restricted_event_ids,created_at,organization_id').eq('organization_id',membership.organization_id).order('created_at',{ascending:true}).order('id',{ascending:true}).range(offset,offset+999);
+      if(nextPage.error){console.error('Unable to load additional team members',nextPage.error);return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">The complete staff list could not be loaded. Refresh the page to try again.</p></main>}
+      members.push(...(nextPage.data??[]));
+      if((nextPage.data?.length??0)<1000) break;
+    }
+    if(members.length<memberCount)return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">The complete staff list could not be loaded. Refresh the page to try again.</p></main>;
+  }
   const ids=members.map((m)=>m.user_id);
-  const eventIds=Array.from(new Set(members.flatMap((m)=>m.restricted_event_ids??[])));
-  const [{data:events},{data:profiles},{data:authUsers}]=await Promise.all([
-    eventIds.length?supabase.from('events').select('id,name').eq('organization_id',membership.organization_id).in('id',eventIds):Promise.resolve({data:[] as TeamEventView[]}),
-    ids.length?createAdminClient().from('user_profiles').select('id,first_name,last_name').in('id',ids):Promise.resolve({data:[]}),
-    ids.length?createAdminClient().auth.admin.listUsers({page:1,perPage:1000}):Promise.resolve({data:{users:[]}}),
-  ]);
-  const eventById=new Map((events??[]).map((event)=>[event.id,event.name]));
-  const profileById=new Map((profiles??[]).map((p)=>[p.id,p]));
-  const authById=new Map((authUsers?.users??[]).filter((u)=>ids.includes(u.id)).map((u)=>[u.id,u]));
+  const eventPage=await supabase.from('events').select('id,name').eq('organization_id',membership.organization_id).order('created_at',{ascending:false}).order('id',{ascending:true}).range(0,999);
+  const allEvents=eventPage.data??[];
+  if(eventPage.error){console.error('Unable to load organization events for staff access',eventPage.error);return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Event access options could not be loaded. Refresh the page to try again.</p></main>}
+  if(!eventPage.error&&allEvents.length===1000){
+    for(let offset=1000;offset<50000;offset+=1000){
+      const nextPage=await supabase.from('events').select('id,name').eq('organization_id',membership.organization_id).order('created_at',{ascending:false}).order('id',{ascending:true}).range(offset,offset+999);
+      if(nextPage.error){console.error('Unable to load organization event page for staff access',nextPage.error);return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Event access options could not be loaded. Refresh the page to try again.</p></main>}
+      allEvents.push(...(nextPage.data??[]));
+      if((nextPage.data?.length??0)<1000) break;
+    }
+  }
+  const visibleEvents=membership.role==='owner'||membership.restricted_event_ids===null
+    ? allEvents
+    : allEvents.filter((event)=>membership.restricted_event_ids?.includes(event.id));
+  const admin=ids.length?createAdminClient():null;
+  const profiles=[] as Array<{id:string;first_name:string|null;last_name:string|null}>;
+  if(admin){
+    for(let offset=0;offset<ids.length;offset+=500){
+      const {data,error:profileError}=await admin.from('user_profiles').select('id,first_name,last_name').in('id',ids.slice(offset,offset+500));
+      if(profileError) console.error('Unable to load staff profiles',profileError);
+      profiles.push(...(data??[]));
+    }
+  }
+  const authById=new Map<string,{email:string|null;invited_at:string|null;last_sign_in_at:string|null}>();
+  if(admin&&ids.length){
+    const idSet=new Set(ids);
+    for(let page=1;page<=50&&authById.size<idSet.size;page+=1){
+      const {data,error:authError}=await admin.auth.admin.listUsers({page,perPage:1000});
+      if(authError){console.error('Unable to load staff authentication details',authError);return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Staff account details could not be loaded. Refresh the page to try again.</p></main>}
+      for(const user of data.users){if(idSet.has(user.id)) authById.set(user.id,{email:user.email??null,invited_at:user.invited_at??null,last_sign_in_at:user.last_sign_in_at??null});}
+      if(data.users.length<1000) break;
+    }
+    if(authById.size<idSet.size)return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-slate-800">Some staff account details could not be matched. Refresh the page to try again.</p></main>;
+  }
+  const eventById=new Map(allEvents.map((event)=>[event.id,event.name]));
+  const profileById=new Map(profiles.map((profile)=>[profile.id,profile]));
   const roleViews=(roles??[]).map((role):TeamRoleView=>({role:role.role,displayName:role.display_name}));
   const memberViews=members.map((member):TeamMemberView=>{
     const authUser=authById.get(member.user_id);
@@ -35,5 +72,5 @@ export default async function OrganizerTeamMembersPage(){
     };
   });
   const canManage=membership.role==='owner'||membership.permissions.includes('manage_team');
-  return <main className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8"><TeamMembersClient members={memberViews} roles={roleViews} events={(events??[]).map((e):TeamEventView=>({id:e.id,name:e.name}))} canManage={canManage} currentUserId={context.user.id} organizationName={organization?.name??'your organization'}/></main>
+  return <main className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8"><TeamMembersClient members={memberViews} roles={roleViews} events={visibleEvents.map((event):TeamEventView=>({id:event.id,name:event.name}))} canManage={canManage} currentUserId={context.user.id}/></main>
 }

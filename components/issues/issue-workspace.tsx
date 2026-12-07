@@ -10,7 +10,7 @@ type IssueCategory = 'registration' | 'payments' | 'event_setup' | 'reports_data
 type IssueImpact = 'minor' | 'blocking' | 'urgent';
 type EventOption = { id: string; name: string };
 type IssueRow = { id: string; ticketNo: string; event_id: string | null; category: IssueCategory; impact: IssueImpact; title: string; status: string; updated_at: string; hasUnread: boolean };
-type Draft = { category: IssueCategory | ''; impact: IssueImpact; eventId: string; title: string; description: string; savedAt?: string };
+type Draft = { category: IssueCategory | ''; eventId: string; title: string; description: string; savedAt?: string };
 type PendingFile = { id: string; file: File };
 
 export function PendingImagePreview({ file, alt }: { file: File; alt: string }) {
@@ -23,11 +23,6 @@ const categories: Array<{ value: IssueCategory; label: string }> = [
   { value: 'registration', label: 'Registration' }, { value: 'payments', label: 'Payments & payouts' },
   { value: 'event_setup', label: 'Event setup' }, { value: 'reports_data', label: 'Reports & data' },
   { value: 'account', label: 'Account & login' }, { value: 'other', label: 'Other' },
-];
-const impacts: Array<{ value: IssueImpact; label: string; detail: string }> = [
-  { value: 'minor', label: 'Minor', detail: 'I can work around it' },
-  { value: 'blocking', label: 'Blocking', detail: "I can't finish my task" },
-  { value: 'urgent', label: 'Urgent', detail: 'Payments or a live event' },
 ];
 const statusNames: Record<string, string> = { open: 'Open', in_review: 'In review', waiting_on_organizer: 'Waiting on you', resolved: 'Resolved' };
 const statusTones: Record<string, string> = { open: 'bg-slate-100 text-slate-700', in_review: 'bg-blue-50 text-blue-800', waiting_on_organizer: 'bg-amber-50 text-amber-900', resolved: 'bg-emerald-50 text-emerald-800' };
@@ -57,7 +52,6 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
   const [filter, setFilter] = useState('all');
   const [listPage, setListPage] = useState(1);
   const [category, setCategory] = useState<IssueCategory | ''>('');
-  const [impact, setImpact] = useState<IssueImpact>('minor');
   const [eventId, setEventId] = useState(lockedEventId ?? '');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -125,7 +119,6 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
       if (raw) {
         const draft = JSON.parse(raw) as Partial<Draft>;
         setCategory(categories.some((item) => item.value === draft.category) ? draft.category as IssueCategory : '');
-        setImpact(impacts.some((item) => item.value === draft.impact) ? draft.impact as IssueImpact : 'minor');
         setEventId(lockedEventId ?? (typeof draft.eventId === 'string' ? draft.eventId : ''));
         setTitle(typeof draft.title === 'string' ? draft.title.slice(0, 80) : '');
         setDescription(typeof draft.description === 'string' ? draft.description.slice(0, 5000) : '');
@@ -140,17 +133,17 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
   }, [lockedEventId, organizationId]);
   useEffect(() => {
     if (!formReady || successTicket) return;
-    const hasDraft = Boolean(category || impact !== 'minor' || title.trim() || description.trim() || (eventId && eventId !== lockedEventId));
+    const hasDraft = Boolean(category || title.trim() || description.trim() || (eventId && eventId !== lockedEventId));
     try {
       if (hasDraft) {
         const savedAt = draftSavedAt ?? new Date().toISOString();
-        sessionStorage.setItem(draftKey(organizationId), JSON.stringify({ category, impact, eventId, title, description, savedAt } satisfies Draft));
+        sessionStorage.setItem(draftKey(organizationId), JSON.stringify({ category, eventId, title, description, savedAt } satisfies Draft));
         if (!draftSavedAt) setDraftSavedAt(savedAt);
       }
       else sessionStorage.removeItem(draftKey(organizationId));
     }
     catch { /* Draft persistence is best-effort; form state remains available. */ }
-  }, [category, description, draftSavedAt, eventId, formReady, impact, lockedEventId, organizationId, successTicket, title]);
+  }, [category, description, draftSavedAt, eventId, formReady, lockedEventId, organizationId, successTicket, title]);
   useEffect(() => {
     const dirty = Boolean(category || title.trim() || description.trim() || files.length || (eventId && eventId !== lockedEventId));
     if (!dirty || successTicket) return;
@@ -206,7 +199,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
 
   function markDraftEdited() { setDraftSavedAt(new Date().toISOString()); }
   function discardDraft() {
-    setDraftRestored(false); setDraftSavedAt(null); setCategory(''); setImpact('minor'); setEventId(lockedEventId ?? '');
+    setDraftRestored(false); setDraftSavedAt(null); setCategory(''); setEventId(lockedEventId ?? '');
     setTitle(''); setDescription(''); setFiles([]); setAttempted(false); setFormError('');
     setFileError(''); setDragging(false);
     idempotencyKey.current = null;
@@ -234,7 +227,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
         ...(process.env.NEXT_PUBLIC_APP_VERSION ? { appVersion: process.env.NEXT_PUBLIC_APP_VERSION } : {}),
         eventId: eventId || null,
       } : null;
-      const response = await fetch('/api/organizer/issues', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_id: eventId || null, category, impact, title, description, diagnostics, idempotency_key: idempotencyKey.current }) });
+      const response = await fetch('/api/organizer/issues', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_id: eventId || null, category, title, description, diagnostics, idempotency_key: idempotencyKey.current }) });
       const result = await response.json().catch(() => ({})) as { id?: string; ticketNo?: string; error?: string };
       if (!response.ok || !result.id || !result.ticketNo) throw new Error(result.error ?? 'Your report could not be sent. Please try again.');
       if (files.length) {
@@ -286,7 +279,6 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
       <section className="min-w-0 space-y-5 rounded-2xl border border-slate-200 bg-white p-4 pb-8 shadow-sm sm:p-6">
         {draftRestored && <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900"><span className="min-w-0 flex-1">Draft restored{draftSavedAt ? ` · saved ${new Intl.DateTimeFormat('en-PH', { hour: 'numeric', minute: '2-digit' }).format(new Date(draftSavedAt))}` : ''}</span><button type="button" onClick={discardDraft} className="min-h-8 rounded-md px-2 text-xs font-bold text-blue-900 underline underline-offset-2">Discard draft</button><button type="button" aria-label="Dismiss draft restored message" onClick={dismissDraftBanner} className="grid h-8 w-8 place-items-center rounded-md text-blue-900 hover:bg-blue-100"><X aria-hidden="true" size={16} /></button></div>}
         <fieldset><legend className="mb-2 text-sm font-bold text-slate-800">Category <span className="text-orange-600">*</span></legend><div role="radiogroup" tabIndex={-1} aria-label="Issue category" aria-invalid={Boolean(showError('category'))} aria-describedby={showError('category') ? 'category-error' : undefined} onKeyDown={categoryKey} className="flex flex-wrap gap-2">{categories.map((item, index) => <button ref={index === 0 ? firstFieldRef : undefined} key={item.value} type="button" role="radio" aria-checked={category === item.value} tabIndex={category === item.value || (!category && item.value === categories[0].value) ? 0 : -1} onClick={() => { setCategory(item.value); markDraftEdited(); }} className={`min-h-10 rounded-full border px-3.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300 ${category === item.value ? 'border-orange-500 bg-orange-50 text-orange-800' : 'border-slate-300 text-slate-700 hover:border-orange-300'}`}>{item.label}</button>)}</div>{showError('category') && <p id="category-error" className="mt-1 text-xs text-red-700">{showError('category')}</p>}</fieldset>
-        <fieldset><legend className="mb-2 text-sm font-bold text-slate-800">Impact</legend><div className="grid gap-2 sm:grid-cols-3">{impacts.map((item) => <label key={item.value} className={`flex min-h-16 cursor-pointer items-start gap-2 rounded-xl border p-3 focus-within:ring-2 focus-within:ring-orange-200 ${impact === item.value ? 'border-orange-400 bg-orange-50/60' : 'border-slate-200'}`}><input type="radio" name="impact" value={item.value} checked={impact === item.value} onChange={() => { setImpact(item.value); markDraftEdited(); }} className="mt-1 accent-orange-600" /><span><strong className="block text-sm text-slate-800">{item.label}</strong><span className="mt-0.5 block text-xs leading-4 text-slate-600">{item.detail}</span></span></label>)}</div><p className="mt-2 text-xs text-slate-600">Urgent is for payments or a live event.</p></fieldset>
         <div><label htmlFor="issue-event" className="mb-1.5 block text-sm font-bold text-slate-800">Related event <span className="font-normal text-slate-600">(optional)</span></label><select id="issue-event" value={eventId} disabled={Boolean(lockedEventId)} onChange={(event) => { setEventId(event.target.value); markDraftEdited(); }} className={`${fieldClass(false)} disabled:bg-slate-50`}><option value="">Not about a specific event</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select></div>
         <div><label htmlFor="issue-title" className="mb-1.5 block text-sm font-bold text-slate-800">Title <span className="text-orange-600">*</span></label><input id="issue-title" value={title} onChange={(event) => { setTitle(event.target.value.slice(0, 80)); markDraftEdited(); }} onBlur={() => setAttempted(true)} minLength={5} maxLength={80} aria-invalid={Boolean(showError('title'))} aria-describedby={`title-requirement${showError('title') ? ' title-error' : ''}`} className={fieldClass(Boolean(showError('title')))} placeholder="Briefly describe the issue" /><div id="title-requirement" className="mt-1 flex items-center justify-between gap-3 text-xs text-slate-600"><span className="inline-flex items-center gap-1">{title.trim().length >= 5 ? <><Check aria-hidden="true" size={14} />Minimum reached</> : 'Minimum 5 characters'}</span><span className="tabular-nums">{title.length}/80</span></div>{showError('title') && <p id="title-error" className="mt-1 text-xs text-red-700">{showError('title')}</p>}</div>
         <div><label htmlFor="issue-description" className="mb-1.5 block text-sm font-bold text-slate-800">What happened? <span className="text-orange-600">*</span></label><textarea id="issue-description" value={description} onChange={(event) => { setDescription(event.target.value.slice(0, 5000)); markDraftEdited(); }} onBlur={() => setAttempted(true)} minLength={20} maxLength={5000} rows={7} aria-invalid={Boolean(showError('description'))} aria-describedby={`description-requirement description-help${showError('description') ? ' description-error' : ''}`} className={`${fieldClass(Boolean(showError('description')))} resize-y`} placeholder={'What were you trying to do?\nWhat did you expect?\nWhat happened instead?'} /><div id="description-requirement" className="mt-1 flex items-center justify-between gap-3 text-xs text-slate-600"><span className="inline-flex items-center gap-1">{descriptionCount >= 20 ? <><Check aria-hidden="true" size={14} />Minimum reached</> : 'Minimum 20 characters'}</span><span className="tabular-nums">{description.length}/5000</span></div><p id="description-help" className="mt-1 text-xs text-slate-600">Steps and exact error messages help us fix it faster.</p>{showError('description') && <p id="description-error" className="mt-1 text-xs text-red-700">{showError('description')}</p>}</div>
