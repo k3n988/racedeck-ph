@@ -2,8 +2,16 @@ import { requireOrganizationContext } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import TeamMembersClient, { type TeamEventView, type TeamMemberView, type TeamRoleView } from './team-members-client';
-export default async function OrganizerTeamMembersPage(){
+import TeamManagementTabs, { type TeamManagementTab } from './team-management-tabs';
+import AuditHistoryClient from './audit-history-client';
+import { redirect } from 'next/navigation';
+export default async function OrganizerTeamMembersPage({ searchParams }: { searchParams: { tab?: string } }){
   const {context,membership}=await requireOrganizationContext();
+  const activeTab: TeamManagementTab = searchParams.tab === 'audit-history' ? 'audit-history' : 'staff-members';
+  if (activeTab === 'audit-history') {
+    if (membership.role !== 'owner') redirect('/organizer/team-members?tab=staff-members');
+    return <TeamManagementTabs activeTab={activeTab} canViewAudit><AuditHistoryClient organizationId={membership.organization_id} timeZone={membership.organization?.timezone ?? 'Asia/Manila'}/></TeamManagementTabs>;
+  }
   const supabase=await createClient();
   const [{data:rows,error,count:memberCount},{data:roles,error:rolesError}]=await Promise.all([
     supabase.from('organization_members').select('id,user_id,role,is_active,restricted_event_ids,created_at,organization_id',{count:'exact'}).eq('organization_id',membership.organization_id).order('created_at',{ascending:true}).order('id',{ascending:true}).range(0,999),
@@ -72,5 +80,5 @@ export default async function OrganizerTeamMembersPage(){
     };
   });
   const canManage=membership.role==='owner'||membership.permissions.includes('manage_team');
-  return <main className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8"><TeamMembersClient members={memberViews} roles={roleViews} events={visibleEvents.map((event):TeamEventView=>({id:event.id,name:event.name}))} canManage={canManage} currentUserId={context.user.id}/></main>
+  return <TeamManagementTabs activeTab={activeTab} canViewAudit={membership.role==='owner'}><TeamMembersClient members={memberViews} roles={roleViews} events={visibleEvents.map((event):TeamEventView=>({id:event.id,name:event.name}))} canManage={canManage} currentUserId={context.user.id}/></TeamManagementTabs>
 }

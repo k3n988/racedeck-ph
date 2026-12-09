@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -18,6 +19,7 @@ import {
   Settings,
   UsersRound,
   LifeBuoy,
+  UserRound,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -34,14 +36,15 @@ const navigationGroups: { label?: string; items: { label: string; href: string; 
 const settingsItems: { label: string; href: string; icon: LucideIcon }[] = [
   { label: 'Organization details', href: '/organizer/organization', icon: Building2 },
   { label: 'Payment profiles', href: '/organizer/payments/profile', icon: CreditCard },
-  { label: 'Staff', href: '/organizer/team-members', icon: UsersRound },
+  { label: 'Team Management', href: '/organizer/team-members', icon: UsersRound },
   { label: 'Verification', href: '/organizer/verification', icon: BadgeCheck },
 ];
 
 const routeLabels: Record<string, string> = {
   dashboard: 'Dashboard', events: 'Events', registrations: 'Registrations', payments: 'Payments',
-  reports: 'Reports', 'team-members': 'Team Members', organization: 'Organization details', profile: 'Payment profiles',
+  reports: 'Reports', 'team-members': 'Team Management', organization: 'Organization details', profile: 'Payment profiles',
   settings: 'Settings', create: 'Create Event', preview: 'Preview', results: 'Results',
+  account: 'My Account',
   'promo-codes': 'Promo Codes', 'race-kit-claiming': 'Race Kit Claiming', 'bib-management': 'Bib Management',
   'registration-form': 'Registration Form', waiver: 'Waiver', 'categories-pricing': 'Categories & Pricing',
   'race-kit-config': 'Race Kit Configuration', details: 'Event Details', 'email-reminders': 'Email & Reminders',
@@ -62,18 +65,20 @@ function pageTitle(pathname: string) {
   return routeLabels[segment] ?? segment.replaceAll('-', ' ');
 }
 
-function OrganizerShellContent({ children, email, organizationId }: { children: React.ReactNode; email?: string; organizationId: string }) {
+function OrganizerShellContent({ children, email, organizationId, displayName, organizationRole, avatarUrl }: { children: React.ReactNode; email?: string; organizationId: string; displayName: string; organizationRole: string; avatarUrl?: string | null }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { fromDate, toDate, setFromDate, setToDate, actions, dashboardControls, reportsControls, headerAction } = useRegistrationsHeader();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [unreadIssueCount, setUnreadIssueCount] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
-  const initials = (email ?? 'OR').slice(0, 2).toUpperCase();
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((name) => name[0]).join('').toUpperCase() || 'OR';
   const eventList = pathname === '/organizer/events';
   const eventIdForPreview = pathname.match(/^\/organizer\/events\/([^/]+)/)?.[1];
   const previewHref = eventIdForPreview && eventIdForPreview !== 'create' && !pathname.endsWith('/preview')
@@ -91,6 +96,13 @@ function OrganizerShellContent({ children, email, organizationId }: { children: 
 
   useEffect(() => { closeMobileNav(); }, [pathname, closeMobileNav]);
   useEffect(() => { if (settingsActive) setSettingsOpen(true); }, [settingsActive]);
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => { if (!accountMenuRef.current?.contains(event.target as Node)) setAccountMenuOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setAccountMenuOpen(false); };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
+  }, []);
   useEffect(() => {
     let active = true;
     const refreshUnreadCount = async () => {
@@ -114,6 +126,7 @@ function OrganizerShellContent({ children, email, organizationId }: { children: 
 
   useEffect(() => {
     if (!mobileNavOpen) return;
+    const menuButton = menuButtonRef.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     closeButtonRef.current?.focus();
@@ -148,7 +161,7 @@ function OrganizerShellContent({ children, email, organizationId }: { children: 
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener('keydown', onKeyDown);
-      if (!window.matchMedia('(min-width: 1024px)').matches) menuButtonRef.current?.focus();
+      if (!window.matchMedia('(min-width: 1024px)').matches) menuButton?.focus();
     };
   }, [closeMobileNav, mobileNavOpen]);
 
@@ -232,12 +245,16 @@ function OrganizerShellContent({ children, email, organizationId }: { children: 
           </div>
         </nav>
 
-        <div className="shrink-0 border-t border-white/10 p-4 sm:p-5">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700">{initials}</span>
-            <div className="min-w-0"><p className="truncate text-xs font-bold text-white">{email ?? 'Organizer'}</p><p className="text-[11px] text-white/50">Organizer account</p></div>
-          </div>
-          <Link href="/auth/logout" onClick={closeMobileNav} className="mt-3 inline-flex min-h-9 items-center text-xs font-semibold text-white/60 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">Sign out</Link>
+        <div ref={accountMenuRef} className="relative shrink-0 border-t border-white/10 p-4 sm:p-5">
+          {accountMenuOpen && <div id="organizer-account-menu" role="menu" className="absolute inset-x-4 bottom-[calc(100%-0.25rem)] z-20 overflow-hidden rounded-xl border border-white/10 bg-[#192537] p-1.5 shadow-xl">
+            <Link role="menuitem" href="/organizer/account" onClick={() => { setAccountMenuOpen(false); closeMobileNav(); }} className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-white/85 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400"><UserRound aria-hidden="true" size={16} />My Account</Link>
+            <Link role="menuitem" href="/auth/logout" onClick={closeMobileNav} className="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-white/65 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">Sign out</Link>
+          </div>}
+          <button type="button" aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-controls="organizer-account-menu" onClick={() => setAccountMenuOpen((value) => !value)} className="flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">
+            {avatarUrl ? <Image src={avatarUrl} alt="" width={36} height={36} unoptimized className="h-9 w-9 shrink-0 rounded-full object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700">{initials}</span>}
+            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-white">{displayName || email || 'Organizer'}</span><span className="block truncate text-[11px] capitalize text-white/50">{organizationRole.replaceAll('_', ' ')}</span></span>
+            <ChevronRight aria-hidden="true" size={15} className={`shrink-0 text-white/50 transition-transform ${accountMenuOpen ? '-rotate-90' : 'rotate-90'}`} />
+          </button>
         </div>
       </aside>
 
@@ -292,7 +309,7 @@ function OrganizerShellContent({ children, email, organizationId }: { children: 
   );
 }
 
-export default function OrganizerShell({ children, email, organizationId }: { children: React.ReactNode; email?: string; organizationId: string }) {
+export default function OrganizerShell({ children, email, organizationId, displayName, organizationRole, avatarUrl }: { children: React.ReactNode; email?: string; organizationId: string; displayName: string; organizationRole: string; avatarUrl?: string | null }) {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [actions, setActions] = useState<RegistrationHeaderActions | null>(null);
@@ -301,7 +318,7 @@ export default function OrganizerShell({ children, email, organizationId }: { ch
   const [headerAction, setHeaderAction] = useState<React.ReactNode | null>(null);
   return (
     <RegistrationsHeaderContext.Provider value={{ fromDate, toDate, setFromDate, setToDate, actions, setActions, dashboardControls, setDashboardControls, reportsControls, setReportsControls, headerAction, setHeaderAction }}>
-      <OrganizerShellContent email={email} organizationId={organizationId}>{children}</OrganizerShellContent>
+        <OrganizerShellContent email={email} organizationId={organizationId} displayName={displayName} organizationRole={organizationRole} avatarUrl={avatarUrl}>{children}</OrganizerShellContent>
     </RegistrationsHeaderContext.Provider>
   );
 }

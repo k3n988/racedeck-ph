@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireOrganizerPermission } from '@/lib/auth/organizer-access';
 import { membershipHasPermission } from '@/lib/auth/permissions';
+import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database.types';
 
@@ -213,6 +214,13 @@ export async function GET(request: Request) {
         const registrationLabels: Record<string, string> = { pending_payment: 'Awaiting payment', confirmed: 'Confirmed', cancelled: 'Cancelled', transferred: 'Transferred', expired: 'Expired', refunded: 'Refunded' };
         const values = [participant, ...(canViewPii ? [row.email] : []), row.registration_number, row.events?.name, row.race_categories?.name, paymentLabels[String(row.payment_status)] ?? row.payment_status, registrationLabels[row.status] ?? row.status, new Date(row.created_at).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })];
         return values.map(quote).join(',');
+      });
+      await tryWriteOrganizationAudit({
+        context: auth.context,
+        organizationId: auth.membership.organization_id,
+        module: 'participant_management', action: 'participants_exported', entityType: 'registration',
+        entityLabel: 'Participant list', description: 'Exported participant registrations',
+        newValues: { record_count: registrations.length, event_count: eventIds.length, includes_personal_fields: canViewPii },
       });
       return new Response([header.map(quote).join(','), ...body].join('\r\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="racedeck-registrations.csv"', 'Cache-Control': 'private, no-store' } });
     }

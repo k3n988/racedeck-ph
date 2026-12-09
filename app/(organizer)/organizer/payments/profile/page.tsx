@@ -1,9 +1,10 @@
 'use client';
 
 import Image from 'next/image';
+import { createPortal } from 'react-dom';
 import type { FormEvent } from 'react';
-import { useCallback, useEffect, useState } from 'react';
-import { Banknote, Building2, Check, CircleAlert, Eye, EyeOff, LockKeyhole, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Banknote, Building2, CircleAlert, Eye, EyeOff, LockKeyhole, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
 
@@ -28,7 +29,6 @@ const countryOptions = Array.from(new Set([...commonCountries, ...ORGANIZATION_C
 const currencies = [['PHP', 'PHP — Philippine peso'], ['USD', 'USD — US dollar'], ['CAD', 'CAD — Canadian dollar'], ['AUD', 'AUD — Australian dollar'], ['NZD', 'NZD — New Zealand dollar'], ['JPY', 'JPY — Japanese yen'], ['IDR', 'IDR — Indonesian rupiah'], ['VND', 'VND — Vietnamese đồng'], ['THB', 'THB — Thai baht'], ['MYR', 'MYR — Malaysian ringgit'], ['SGD', 'SGD — Singapore dollar'], ['HKD', 'HKD — Hong Kong dollar'], ['EUR', 'EUR — Euro'], ['GBP', 'GBP — British pound']];
 const inputClass = 'mt-1.5 block h-9 w-full rounded-md border border-slate-400 bg-white px-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-100 disabled:bg-slate-200 disabled:text-slate-500';
 const labelClass = 'block text-sm font-semibold text-slate-800';
-const countryLabel = (code: string) => countryOptions.find((country) => country.code === code)?.name ?? code;
 const countryFlag = (code: string) => code.toUpperCase().replace(/[A-Z]/g, (character) => String.fromCodePoint(character.charCodeAt(0) + 127397));
 function CurrencyFlag({ countryCode }: { countryCode: string }) {
   if (countryCode.toUpperCase() === 'PH') return <svg role="img" aria-label="Philippines flag" viewBox="0 0 36 24" className="h-5 w-7 overflow-hidden rounded-[2px] shadow-sm"><rect width="36" height="12" fill="#0038A8"/><rect y="12" width="36" height="12" fill="#CE1126"/><path d="M0 0 18 12 0 24Z" fill="#fff"/><circle cx="5.5" cy="12" r="2.4" fill="#FCD116"/><path d="m5.5 8.7.45 2.4 2.05-1.35-1.6 1.9 2.35.55-2.4.25 1.05 2.15-1.8-1.6-.75 2.3-.1-2.4-2.1 1.2 1.45-1.9-2.3-.7 2.4-.1-1.2-2.05 1.9 1.55Z" fill="#FCD116"/><circle cx="1.5" cy="3" r=".8" fill="#FCD116"/><circle cx="15" cy="12" r=".8" fill="#FCD116"/><circle cx="1.5" cy="21" r=".8" fill="#FCD116"/></svg>;
@@ -50,6 +50,52 @@ export default function PaymentProfilePage() {
   const [initialForm, setInitialForm] = useState<Form>(blankForm);
   const [showAccountNumber, setShowAccountNumber] = useState(false);
   const [savedLast4, setSavedLast4] = useState('');
+  const [openMenuProfile, setOpenMenuProfile] = useState<Profile | null>(null);
+  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const updateMenuPosition = useCallback(() => {
+    const trigger = menuTriggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuHeight = 42;
+    const menuWidth = 144;
+    const gap = 6;
+    const below = window.innerHeight - rect.bottom;
+    const top = below < menuHeight + gap && rect.top >= menuHeight + gap
+      ? rect.top - menuHeight - gap
+      : Math.min(rect.bottom + gap, window.innerHeight - menuHeight - 8);
+    setMenuPosition({
+      top: Math.max(8, top),
+      left: Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8)),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!openMenuProfile) return;
+    updateMenuPosition();
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!menuRef.current?.contains(target) && !menuTriggerRef.current?.contains(target)) setOpenMenuProfile(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenMenuProfile(null);
+        menuTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('resize', updateMenuPosition);
+    window.addEventListener('scroll', updateMenuPosition, true);
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('resize', updateMenuPosition);
+      window.removeEventListener('scroll', updateMenuPosition, true);
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [openMenuProfile, updateMenuPosition]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true); setError('');
@@ -140,8 +186,9 @@ export default function PaymentProfilePage() {
     {!formOpen ? <>
       {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><span>{error}</span><button type="button" onClick={() => void load()} className="font-bold underline underline-offset-2">Try again</button></div>}
       <section aria-label="Saved payment profiles" className="mx-auto max-w-6xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {loading ? <div aria-label="Loading profiles" className="space-y-3 p-5">{[0, 1].map((item) => <div key={item} className="h-12 animate-pulse rounded-lg bg-slate-100" />)}</div> : profiles.length === 0 ? <div className="px-6 py-16 text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-orange-50 text-orange-600"><Banknote size={25} aria-hidden="true" /></span><h2 className="mt-4 font-bold text-[#0b2348]">No payment profiles yet</h2><p className="mx-auto mt-1 max-w-md text-sm leading-6 text-slate-500">Create a profile to securely save your organization’s bank and contact details for future transactions.</p><button type="button" onClick={newProfile} className="mt-5 inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#0b2b5b] px-4 text-sm font-bold text-white hover:bg-[#123b78]"><Plus size={15} aria-hidden="true" /> Create payment profile</button></div> : <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-500"><tr><th scope="col" className="px-5 py-3.5">Profile name</th><th scope="col" className="px-5 py-3.5">Type</th><th scope="col" className="px-5 py-3.5 text-center">Currency</th><th scope="col" className="px-5 py-3.5">Status</th><th scope="col" className="px-5 py-3.5 text-right">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{profiles.map((profile) => <tr key={profile.id} className="hover:bg-slate-50/70"><td className="px-5 py-4"><p className="font-bold text-[#0b2348]">{profile.profile_name}</p><p className="mt-1 text-xs text-slate-500">{profile.account_holder_name} · {profile.bank_name} · Account ending {profile.bank_account_number_last4}</p></td><td className="px-5 py-4 text-slate-700">Direct deposit</td><td className="px-5 py-4 text-center"><span className="inline-flex items-center justify-center gap-2"><CurrencyFlag countryCode={currencyCountries[profile.currency] ?? profile.country_code} /><span>{profile.currency}</span></span></td><td className="px-5 py-4"><span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">Saved</span></td><td className="px-5 py-4 text-right"><details className="relative inline-block text-left"><summary aria-label={`Actions for ${profile.profile_name}`} className="grid h-9 w-9 cursor-pointer list-none place-items-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:border-orange-300 hover:bg-orange-50 focus:outline-none focus:ring-2 focus:ring-orange-200 [&::-webkit-details-marker]:hidden"><MoreHorizontal size={18} aria-hidden="true" /></summary><div className="absolute right-0 z-20 mt-1 min-w-36 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg"><button type="button" onClick={() => editProfile(profile)} className="block w-full px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50">Edit profile</button></div></details></td></tr>)}</tbody></table></div>}
+        {loading ? <div aria-label="Loading profiles" className="space-y-3 p-5">{[0, 1].map((item) => <div key={item} className="h-12 animate-pulse rounded-lg bg-slate-100" />)}</div> : profiles.length === 0 ? <div className="px-6 py-16 text-center"><span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-orange-50 text-orange-600"><Banknote size={25} aria-hidden="true" /></span><h2 className="mt-4 font-bold text-[#0b2348]">No payment profiles yet</h2><p className="mx-auto mt-1 max-w-md text-sm leading-6 text-slate-500">Create a profile to securely save your organization’s bank and contact details for future transactions.</p><button type="button" onClick={newProfile} className="mt-5 inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#0b2b5b] px-4 text-sm font-bold text-white hover:bg-[#123b78]"><Plus size={15} aria-hidden="true" /> Create payment profile</button></div> : <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-500"><tr><th scope="col" className="px-5 py-3.5">Profile name</th><th scope="col" className="px-5 py-3.5">Type</th><th scope="col" className="px-5 py-3.5 text-center">Currency</th><th scope="col" className="px-5 py-3.5">Status</th><th scope="col" className="px-5 py-3.5 text-right">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{profiles.map((profile) => <tr key={profile.id} className="hover:bg-slate-50/70"><td className="px-5 py-4"><p className="font-bold text-[#0b2348]">{profile.profile_name}</p><p className="mt-1 text-xs text-slate-500">{profile.account_holder_name} · {profile.bank_name} · Account ending {profile.bank_account_number_last4}</p></td><td className="px-5 py-4 text-slate-700">Direct deposit</td><td className="px-5 py-4 text-center"><span className="inline-flex items-center justify-center gap-2"><CurrencyFlag countryCode={currencyCountries[profile.currency] ?? profile.country_code} /><span>{profile.currency}</span></span></td><td className="px-5 py-4"><span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">Saved</span></td><td className="px-5 py-4 text-right"><button ref={openMenuProfile?.id === profile.id ? menuTriggerRef : undefined} type="button" aria-label={`Actions for ${profile.profile_name}`} aria-haspopup="menu" aria-expanded={openMenuProfile?.id === profile.id} onClick={(event) => { if (openMenuProfile?.id === profile.id) { setOpenMenuProfile(null); return; } menuTriggerRef.current = event.currentTarget; setOpenMenuProfile(profile); }} className="grid h-9 w-9 place-items-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:border-orange-300 hover:bg-orange-50 focus:outline-none focus:ring-2 focus:ring-orange-200"><MoreHorizontal size={18} aria-hidden="true" /></button></td></tr>)}</tbody></table></div>}
       </section>
+      {openMenuProfile && menuPosition && typeof document !== 'undefined' && createPortal(<div ref={menuRef} role="menu" aria-label={`Actions for ${openMenuProfile.profile_name}`} style={{ top: menuPosition.top, left: menuPosition.left, width: 144 }} className="fixed z-[100] overflow-hidden rounded-lg border border-slate-200 bg-white py-1 text-left shadow-xl"><button role="menuitem" type="button" onClick={() => { const profile = openMenuProfile; setOpenMenuProfile(null); editProfile(profile); }} className="block w-full px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none">Edit profile</button></div>, document.body)}
       <p className="mx-auto flex max-w-6xl items-start gap-2 text-xs leading-5 text-slate-500"><LockKeyhole size={15} aria-hidden="true" className="mt-0.5 shrink-0" /> Only the organization owner can view or edit payment profiles. Bank account numbers are encrypted before storage.</p>
     </> : <>
       <div className="mx-auto w-full max-w-[576px] space-y-4">

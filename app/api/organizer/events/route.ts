@@ -3,6 +3,7 @@ import { requireOrganizerPermission, errorResponse } from '@/lib/auth/organizer-
 import { effectiveAvailability } from '@/lib/public/events';
 import { parseEventSocialLinks } from '@/lib/events/event-social-links';
 import { encodeReminderContent } from '@/lib/email/reminder-content';
+import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
 const EVENT_FIELDS = 'id,organization_id,slug,name,logo_url,banner_url,event_date,venue,address,lifecycle_status,review_status,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,is_featured,created_at,updated_at';
 const EVENT_PAGE_SIZES = [10, 20, 50] as const;
 const DATABASE_PAGE_SIZE = 1000;
@@ -217,6 +218,19 @@ export async function POST(request: Request) {
       if (rollbackError) console.error('[Creating organizer event] Draft rollback failed', rollbackError);
       return NextResponse.json({ error: 'Event defaults could not be prepared because reminder settings are unavailable. Apply the pending Supabase migrations and try again.' }, { status: 503 });
     }
+
+    await tryWriteOrganizationAudit({
+      context: auth.context,
+      organizationId: auth.membership.organization_id,
+      module: 'event_management',
+      action: 'event_created',
+      entityType: 'event',
+      entityId: data.id,
+      eventId: data.id,
+      entityLabel: data.name,
+      description: `Created event ${data.name}`,
+      newValues: { name: data.name, event_date: data.event_date, venue: data.venue, status: 'Draft', registration_availability: data.registration_availability, capacity: data.overall_capacity },
+    });
 
     return NextResponse.json({ event: data }, { status: 201 });
   } catch (error) {

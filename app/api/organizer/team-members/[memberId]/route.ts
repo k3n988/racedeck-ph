@@ -2,8 +2,13 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { loadAuthContext } from '@/lib/auth/permissions';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { auditActorName, writeLegacyTeamAudit } from '@/lib/audit/organization-audit';
 
 const updateSchema = z.object({ role: z.string().trim().min(1).optional(), restricted_event_ids: z.array(z.string().uuid()).max(500).nullable().optional(), is_active: z.boolean().optional() }).strict().refine((value) => Object.keys(value).length > 0);
+
+function missingAuditRpc(error: { code?: string; message?: string } | null) {
+  return Boolean(error && (error.code === 'PGRST202' || error.code === '42883' || error.message?.toLowerCase().includes('could not find the function')));
+}
 
 async function manager() {
   const context = await loadAuthContext(); if (!context) return { response: NextResponse.json({ error: 'Authentication required' }, { status: 401 }) } as const;
@@ -37,6 +42,57 @@ export async function PATCH(request: Request, { params }: { params: { memberId: 
     }
     if (requestedEvents?.length) { const { data: events, error } = await admin.from('events').select('id').eq('organization_id', access.membership.organization_id).in('id', requestedEvents); if (error) { console.error('Staff event scope validation failed', error); return NextResponse.json({ error: 'Event access could not be verified. Try again.' }, { status: 500 }); } if ((events?.length ?? 0) !== new Set(requestedEvents).size) return NextResponse.json({ error: 'Selected events must belong to this organization' }, { status: 400 }); }
   }
-  const { error } = await admin.from('organization_members').update(parsed.data as never).eq('id', target.id).eq('organization_id', access.membership.organization_id); if (error) { console.error('Staff member update failed', error); return NextResponse.json({ error: 'Member changes could not be saved' }, { status: 500 }); }
+  const nextRole = parsed.data.role ?? target.role;
+  const nextActive = parsed.data.is_active ?? target.is_active;
+  const nextEventIds = parsed.data.restricted_event_ids === undefined ? target.restricted_event_ids : parsed.data.restricted_event_ids;
+  const auditedUpdate = admin.rpc as unknown as (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string; message: string } | null }>;
+  const { error } = await auditedUpdate.call(admin, 'update_organization_member_audited', {
+    p_member_id: target.id,
+    p_organization_id: access.membership.organization_id,
+    p_actor_user_id: access.context.user.id,
+    p_actor_name: auditActorName(access.context),
+    p_actor_role: access.membership.role,
+    p_update_role: parsed.data.role !== undefined,
+    p_role: nextRole,
+    p_update_event_access: parsed.data.restricted_event_ids !== undefined,
+    p_restricted_event_ids: nextEventIds,
+    p_update_active: parsed.data.is_active !== undefined,
+    p_is_active: nextActive,
+  });
+  if (error && missingAuditRpc(error)) {
+    const roleChanged = nextRole !== target.role;
+    const eventAccessChanged = JSON.stringify(nextEventIds) !== JSON.stringify(target.restricted_event_ids);
+    const activeChanged = nextActive !== target.is_active;
+    if (!roleChanged && !eventAccessChanged && !activeChanged) return NextResponse.json({ ok: true });
+    const oldValues: Record<string, string | number> = {};
+    const newValues: Record<string, string | number> = {};
+    if (roleChanged) { oldValues.role = target.role; newValues.role = nextRole; }
+    if (eventAccessChanged) {
+      oldValues.event_access = target.restricted_event_ids === null ? 'All events' : 'Selected events';
+      oldValues.event_count = target.restricted_event_ids?.length ?? 0;
+      newValues.event_access = nextEventIds === null ? 'All events' : 'Selected events';
+      newValues.event_count = nextEventIds?.length ?? 0;
+    }
+    if (activeChanged) { oldValues.status = target.is_active ? 'Active' : 'Inactive'; newValues.status = nextActive ? 'Active' : 'Inactive'; }
+    const action = activeChanged ? (nextActive ? 'staff_reactivated' : 'staff_deactivated') : roleChanged ? 'staff_role_updated' : 'staff_event_access_updated';
+    const { error: updateError } = await admin.from('organization_members').update({ role: nextRole as never, restricted_event_ids: nextEventIds, is_active: nextActive }).eq('id', target.id).eq('organization_id', access.membership.organization_id);
+    if (updateError) {
+      console.error('Staff access compatibility update failed', updateError);
+      return NextResponse.json({ error: 'Member changes could not be saved' }, { status: 500 });
+    }
+    try {
+      await writeLegacyTeamAudit({ context: access.context, organizationId: access.membership.organization_id, action, memberId: target.id, oldValues, newValues });
+    } catch (auditError) {
+      console.error('Staff access audit record could not be saved', auditError);
+      const { error: rollbackError } = await admin.from('organization_members').update({ role: target.role, restricted_event_ids: target.restricted_event_ids, is_active: target.is_active }).eq('id', target.id).eq('organization_id', access.membership.organization_id);
+      if (rollbackError) console.error('Staff access rollback failed after an audit write error', rollbackError);
+      return NextResponse.json({ error: 'Member changes could not be saved with their audit record.' }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true });
+  }
+  if (error) {
+    console.error('Staff access and audit record could not be saved', error);
+    return NextResponse.json({ error: 'Member changes could not be saved' }, { status: 500 });
+  }
   return NextResponse.json({ ok: true });
 }

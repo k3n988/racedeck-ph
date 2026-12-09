@@ -5,6 +5,7 @@ import { requireOrganizationContext } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { encryptBankAccountNumber } from '@/lib/payments/profile-encryption';
 import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
+import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
 
 const currencyCodes = new Set(['PHP', 'USD', 'CAD', 'AUD', 'NZD', 'JPY', 'SGD', 'HKD', 'EUR', 'GBP', 'IDR', 'THB', 'MYR', 'VND']);
 const countryCodes = new Set(ORGANIZATION_COUNTRY_CODES);
@@ -26,7 +27,7 @@ export async function PUT(request: Request, { params }: { params: { profileId: s
   const parsed = profileSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Check the payment profile details' }, { status: 400 });
   const admin = createAdminClient() as unknown as SupabaseClient;
-  const existing = await admin.from('organization_payment_profiles').select('id').eq('id', params.profileId).eq('organization_id', membership.organization_id).maybeSingle();
+  const existing = await admin.from('organization_payment_profiles').select('id,profile_name,currency,payment_method,payout_frequency').eq('id', params.profileId).eq('organization_id', membership.organization_id).maybeSingle();
   if (existing.error || !existing.data) return NextResponse.json({ error: 'Payment profile not found' }, { status: 404 });
 
   const accountNumber = parsed.data.bank_account_number?.replace(/[ -]/g, '').toUpperCase();
@@ -49,6 +50,22 @@ export async function PUT(request: Request, { params }: { params: { profileId: s
     console.error('Organizer payment profile could not be updated', error);
     const message = error.code === '23505' ? 'A profile with this name already exists. Choose a different name.' : 'Payment profile could not be updated';
     return NextResponse.json({ error: message }, { status: error.code === '23505' ? 409 : 500 });
+  }
+  const nextAuditValues = { profile_name: fields.profile_name, currency: fields.currency, payment_method: 'Direct deposit', payout_frequency: 'Weekly' };
+  const priorAuditValues = { profile_name: existing.data.profile_name, currency: existing.data.currency, payment_method: 'Direct deposit', payout_frequency: 'Weekly' };
+  if (JSON.stringify(nextAuditValues) !== JSON.stringify(priorAuditValues)) {
+    await tryWriteOrganizationAudit({
+      context,
+      organizationId: membership.organization_id,
+      module: 'payments',
+      action: 'payment_profile_updated',
+      entityType: 'payment_profile',
+      entityId: existing.data.id,
+      entityLabel: fields.profile_name,
+      description: 'Updated a payment profile',
+      oldValues: priorAuditValues,
+      newValues: nextAuditValues,
+    });
   }
   return NextResponse.json({ ok: true });
 }

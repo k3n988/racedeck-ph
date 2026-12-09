@@ -14,7 +14,9 @@ export async function provisionUser(user: User, organizationName?: string) {
     id: user.id,
     first_name: text(metadata.first_name, user.email?.split('@')[0] ?? 'RaceDeck'),
     last_name: text(metadata.last_name, 'User'),
-  }, { onConflict: 'id' });
+  // The profile is user-editable after signup. Auth callbacks (including email
+  // verification) must not overwrite saved names with stale signup metadata.
+  }, { onConflict: 'id', ignoreDuplicates: true });
   if (profileError) { console.error('RaceDeck profile provisioning failed', profileError); throw new Error(`Profile setup failed: ${profileError.code ?? 'unknown'} ${profileError.message}`); }
 
   if (!organizationName?.trim()) return;

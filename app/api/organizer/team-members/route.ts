@@ -4,8 +4,13 @@ import { loadAuthContext, type OrganizationMembership } from '@/lib/auth/permiss
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient as createAuthClient } from '@supabase/supabase-js';
 import type { Database } from '@/types/database.types';
+import { auditActorName, writeLegacyTeamAudit } from '@/lib/audit/organization-audit';
 
 const inviteSchema = z.object({ email: z.string().trim().email().max(320), role: z.string().trim().min(1), restricted_event_ids: z.array(z.string().uuid()).max(500).nullable() }).strict();
+
+function missingAuditRpc(error: { code?: string; message?: string } | null) {
+  return Boolean(error && (error.code === 'PGRST202' || error.code === '42883' || error.message?.toLowerCase().includes('could not find the function')));
+}
 
 async function manager() {
   const context = await loadAuthContext();
@@ -63,7 +68,7 @@ export async function POST(request: Request) {
   let user = userLookup.user;
 
   const { data: existing, error: memberLookupError } = user
-    ? await admin.from('organization_members').select('id,is_active').eq('organization_id', membership.organization_id).eq('user_id', user.id).maybeSingle()
+    ? await admin.from('organization_members').select('id,is_active,role,restricted_event_ids').eq('organization_id', membership.organization_id).eq('user_id', user.id).maybeSingle()
     : { data: null, error: null };
   if (memberLookupError) return NextResponse.json({ error: 'Existing staff access could not be checked' }, { status: 500 });
   if (existing?.is_active) return NextResponse.json({ error: 'This email already has active access to the organization' }, { status: 409 });
@@ -94,17 +99,61 @@ export async function POST(request: Request) {
     }
   }
 
-  const { error } = await admin.from('organization_members').upsert({
-    id: existing?.id,
-    organization_id: membership.organization_id,
-    user_id: user.id,
-    role: parsed.data.role as never,
-    restricted_event_ids: parsed.data.restricted_event_ids,
-    is_active: true,
-  }, { onConflict: 'organization_id,user_id' });
+  const auditedUpsert = admin.rpc as unknown as (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string; message: string } | null }>;
+  const { data: reactivatedResult, error } = await auditedUpsert.call(admin, 'upsert_organization_member_audited', {
+    p_organization_id: membership.organization_id,
+    p_user_id: user.id,
+    p_role: parsed.data.role,
+    p_restricted_event_ids: parsed.data.restricted_event_ids,
+    p_actor_user_id: access.context.user.id,
+    p_actor_name: auditActorName(access.context),
+    p_actor_role: membership.role,
+  });
   if (error) {
-    console.error('Staff membership could not be created after invite', error);
-    return NextResponse.json({ error: 'The invitation was emailed, but staff access could not be saved. Try inviting them again.' }, { status: 500 });
+    if (!missingAuditRpc(error)) {
+      console.error('Staff membership could not be created after invite', error);
+      return NextResponse.json({ error: 'The invitation was emailed, but staff access could not be saved. Try inviting them again.' }, { status: 500 });
+    }
+    const { data: member, error: upsertError } = await admin.from('organization_members').upsert({
+      organization_id: membership.organization_id,
+      user_id: user.id,
+      role: parsed.data.role as never,
+      restricted_event_ids: parsed.data.restricted_event_ids,
+      is_active: true,
+    }, { onConflict: 'organization_id,user_id' }).select('id').single();
+    if (upsertError || !member) {
+      console.error('Staff membership compatibility upsert failed', upsertError);
+      return NextResponse.json({ error: 'The invitation was emailed, but staff access could not be saved. Try inviting them again.' }, { status: 500 });
+    }
+    try {
+      await writeLegacyTeamAudit({
+        context: access.context,
+        organizationId: membership.organization_id,
+        action: existing ? 'staff_reactivated' : 'staff_invited',
+        memberId: member.id,
+        oldValues: existing ? {
+          role: existing.role,
+          status: existing.is_active ? 'Active' : 'Inactive',
+          event_access: existing.restricted_event_ids === null ? 'All events' : 'Selected events',
+          event_count: existing.restricted_event_ids?.length ?? 0,
+        } : null,
+        newValues: {
+          role: parsed.data.role,
+          status: 'Active',
+          event_access: parsed.data.restricted_event_ids === null ? 'All events' : 'Selected events',
+          event_count: parsed.data.restricted_event_ids?.length ?? 0,
+        },
+      });
+    } catch (auditError) {
+      console.error('Staff invitation audit record could not be saved', auditError);
+      const rollback = existing
+        ? await admin.from('organization_members').update({ role: existing.role as never, restricted_event_ids: existing.restricted_event_ids, is_active: existing.is_active }).eq('id', existing.id).eq('organization_id', membership.organization_id)
+        : await admin.from('organization_members').delete().eq('id', member.id).eq('organization_id', membership.organization_id);
+      if (rollback.error) console.error('Staff invitation rollback failed after an audit write error', rollback.error);
+      return NextResponse.json({ error: rollback.error ? 'Staff access was saved, but its audit record could not be written.' : 'Staff access could not be saved with its audit record. Please retry.' }, { status: 500 });
+    }
+    return NextResponse.json({ ok: true, invitationSent: !signInLinkSent, signInLinkSent, reactivated: Boolean(existing) }, { status: 201 });
   }
-  return NextResponse.json({ ok: true, invitationSent: !signInLinkSent, signInLinkSent, reactivated: Boolean(existing && !existing.is_active) }, { status: 201 });
+  const reactivated = Boolean(reactivatedResult);
+  return NextResponse.json({ ok: true, invitationSent: !signInLinkSent, signInLinkSent, reactivated }, { status: 201 });
 }

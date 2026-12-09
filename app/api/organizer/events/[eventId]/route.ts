@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { effectiveRegistrationAvailability, registrationAvailabilityReason } from '@/lib/events/registration-availability';
 import { parseEventSocialLinks } from '@/lib/events/event-social-links';
 import { MAX_RICH_CONTENT_LENGTH, richContentLength } from '@/lib/rich-text-content';
+import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -145,7 +146,7 @@ export async function PATCH(request: Request, { params }: { params: { eventId: s
   try {
     const body = await request.json();
     if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ error: 'Invalid event details' }, { status: 400 });
-    const { data: current, error: currentError } = await auth.admin.from('events').select('lifecycle_status,review_status,event_date,registration_opens_at,registration_closes_at').eq('id', params.eventId).eq('organization_id', auth.membership.organization_id).maybeSingle();
+    const { data: current, error: currentError } = await auth.admin.from('events').select('name,slug,lifecycle_status,review_status,event_date,venue,registration_availability,registration_opens_at,registration_closes_at,overall_capacity').eq('id', params.eventId).eq('organization_id', auth.membership.organization_id).maybeSingle();
     if (currentError) return errorResponse(currentError, 'Loading event before update');
     if (!current) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
     if (current.review_status === 'pending_review') {
@@ -277,6 +278,37 @@ export async function PATCH(request: Request, { params }: { params: { eventId: s
       console.error('[Updating organizer event] Database did not persist a submitted detail field', { eventId: params.eventId, field: mismatch });
       return NextResponse.json({ error: `The event ${mismatch.replaceAll('_', ' ')} was not saved. Please retry.` }, { status: 500 });
     }
+    const auditFields = ['name', 'slug', 'event_date', 'venue', 'lifecycle_status', 'registration_availability', 'registration_opens_at', 'registration_closes_at', 'overall_capacity'] as const;
+    const oldValues: Record<string, string | number | null> = {};
+    const newValues: Record<string, string | number | null> = {};
+    for (const key of auditFields) {
+      if (!(key in update)) continue;
+      const oldValue = current[key];
+      const newValue = data[key];
+      if (stableValue(oldValue) === stableValue(newValue)) continue;
+      oldValues[key] = oldValue;
+      newValues[key] = newValue;
+    }
+    if (Object.keys(newValues).length) {
+      const action = data.lifecycle_status === 'published' && current.lifecycle_status !== 'published' ? 'event_published'
+        : current.lifecycle_status === 'published' && data.lifecycle_status !== 'published' ? 'event_unpublished'
+          : data.lifecycle_status === 'cancelled' && current.lifecycle_status !== 'cancelled' ? 'event_cancelled' : 'event_updated';
+      await tryWriteOrganizationAudit({
+        context: auth.context,
+        organizationId: auth.membership.organization_id,
+        module: 'event_management',
+        action,
+        entityType: 'event',
+        entityId: data.id,
+        eventId: data.id,
+        entityLabel: data.name,
+        description: action === 'event_published' ? `Published event ${data.name}`
+          : action === 'event_unpublished' ? `Unpublished event ${data.name}`
+            : action === 'event_cancelled' ? `Cancelled event ${data.name}` : `Updated event ${data.name}`,
+        oldValues,
+        newValues,
+      });
+    }
     return jsonNoStore({ event: data, banner_frame_saved: bannerFrameSaved, logo_frame_saved: logoFrameSaved });
   } catch (error) {
     return errorResponse(error, 'Updating organizer event');
@@ -289,7 +321,7 @@ export async function DELETE(_request: Request, { params }: { params: { eventId:
 
   try {
     const { data: event, error: eventError } = await auth.admin.from('events')
-      .select('lifecycle_status,review_status')
+      .select('name,event_date,venue,lifecycle_status,review_status')
       .eq('id', params.eventId)
       .eq('organization_id', auth.membership.organization_id)
       .maybeSingle();
@@ -322,6 +354,13 @@ export async function DELETE(_request: Request, { params }: { params: { eventId:
       console.error('[Deleting organizer event]', error);
       return NextResponse.json({ error: error.code === 'P0001' ? error.message : error.code === 'PGRST202' ? 'Draft deletion is unavailable until the pending Supabase migration is applied.' : 'Draft event could not be deleted. Check for linked registrations or other protected records.' }, { status: error.code === 'P0001' ? 409 : 500 });
     }
+    await tryWriteOrganizationAudit({
+      context: auth.context,
+      organizationId: auth.membership.organization_id,
+      module: 'event_management', action: 'event_deleted', entityType: 'event', entityId: params.eventId,
+      entityLabel: event.name, description: `Deleted event ${event.name}`,
+      oldValues: { name: event.name, event_date: event.event_date, venue: event.venue, status: event.lifecycle_status },
+    });
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     return errorResponse(error, 'Deleting organizer event');

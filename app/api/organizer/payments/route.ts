@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireOrganizerPermission } from '@/lib/auth/organizer-access';
+import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
 import { organizerAllocation, summarizeOrganizerPayments } from '@/lib/payments/organizer-payment-calculations';
 
 const PAGE_SIZE_MAX = 100;
@@ -115,6 +116,13 @@ export async function GET(request: Request) {
       return [participant, canViewParticipantInfo ? registration.email : '', registration.registration_number, eventNames.get(String(payment.event_id)), category.name, payment.amount_paid, organizerAllocation(payment as Parameters<typeof organizerAllocation>[0]), metadata.payment_method ?? '', payment.status, payment.gateway_payment_id, payment.paid_at ?? payment.created_at];
     });
     const body = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+    await tryWriteOrganizationAudit({
+      context: auth.context,
+      organizationId: auth.membership.organization_id,
+      module: 'payments', action: 'payment_transactions_exported', entityType: 'payment',
+      entityLabel: 'Payment transactions', description: 'Exported payment transactions',
+      newValues: { record_count: rows.length, event_count: new Set(filtered.map((payment) => payment.event_id)).size },
+    });
     return new NextResponse(`\uFEFF${body}`, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="racedeck-payments.csv"', 'Cache-Control': 'private, no-store' } });
   }
 

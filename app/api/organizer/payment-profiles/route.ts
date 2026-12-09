@@ -5,6 +5,7 @@ import { requireOrganizationContext } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { encryptBankAccountNumber } from '@/lib/payments/profile-encryption';
 import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
+import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
 
 const currencyCodes = new Set(['PHP', 'USD', 'CAD', 'AUD', 'NZD', 'JPY', 'SGD', 'HKD', 'EUR', 'GBP', 'IDR', 'THB', 'MYR', 'VND']);
 const countryCodes = new Set(ORGANIZATION_COUNTRY_CODES);
@@ -77,5 +78,16 @@ export async function POST(request: Request) {
     const message = error.code === '23505' ? 'A profile with this name already exists. Choose a different name.' : 'Payment profile could not be saved';
     return NextResponse.json({ error: message }, { status: error.code === '23505' ? 409 : 500 });
   }
+  await tryWriteOrganizationAudit({
+    context,
+    organizationId: membership.organization_id,
+    module: 'payments',
+    action: 'payment_profile_created',
+    entityType: 'payment_profile',
+    entityId: data.id,
+    entityLabel: fields.profile_name,
+    description: 'Created a payment profile',
+    newValues: { profile_name: fields.profile_name, currency: fields.currency, payment_method: 'Direct deposit', payout_frequency: 'Weekly' },
+  });
   return NextResponse.json({ ok: true, id: data.id }, { status: 201 });
 }

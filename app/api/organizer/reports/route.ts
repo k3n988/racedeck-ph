@@ -3,6 +3,7 @@ import { requireOrganizerPermission } from '@/lib/auth/organizer-access';
 import { membershipHasPermission } from '@/lib/auth/permissions';
 import { aggregateRegistrationTrend } from '@/lib/reports/registration-trend';
 import { cachedRegistrationQuery } from '@/lib/reports/registration-query-cache';
+import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
 
 const successfulStatuses = new Set(['succeeded', 'partially_refunded', 'refunded']);
 const PAGE_SIZE = 1000;
@@ -267,6 +268,16 @@ export async function GET(request: Request) {
     });
     const dateRange = `Period: ${params.get('from') || 'All time'} to ${params.get('to') || 'Present'} (Asia/Manila)`;
     const csv = [[dateRange], headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+    await tryWriteOrganizationAudit({
+      context: auth.context,
+      organizationId: auth.membership.organization_id,
+      eventId: requestedEventId || null,
+      module: 'reports', action: 'report_exported', entityType: requestedEventId ? 'event' : 'organization',
+      entityId: requestedEventId || auth.membership.organization_id,
+      entityLabel: requestedEventId ? events.find((event) => event.id === requestedEventId)?.name ?? 'Event report' : 'Organization report',
+      description: 'Exported an organization report',
+      newValues: { report_type: financialAccess ? 'Financial and registration report' : 'Registration report', record_count: rows.length, includes_financials: financialAccess },
+    });
     return new NextResponse(`\uFEFF${csv}`, { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="racedeck-organization-report.csv"', 'Cache-Control': 'private, no-store' } });
   }
 

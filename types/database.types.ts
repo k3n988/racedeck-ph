@@ -118,13 +118,18 @@ export type Database = {
       audit_logs: {
         Row: {
           action: string
+          actor_name: string | null
+          actor_role: string | null
           actor_role_context: string | null
           actor_user_id: string | null
           created_at: string
+          description: string | null
+          entity_label: string | null
           event_id: string | null
           id: string
           ip_address: unknown
           metadata: Json
+          module: string
           new_values: Json | null
           occurred_at: string
           organization_id: string | null
@@ -135,13 +140,18 @@ export type Database = {
         }
         Insert: {
           action: string
+          actor_name?: string | null
+          actor_role?: string | null
           actor_role_context?: string | null
           actor_user_id?: string | null
           created_at?: string
+          description?: string | null
+          entity_label?: string | null
           event_id?: string | null
           id?: string
           ip_address?: unknown
           metadata?: Json
+          module?: string
           new_values?: Json | null
           occurred_at?: string
           organization_id?: string | null
@@ -152,13 +162,18 @@ export type Database = {
         }
         Update: {
           action?: string
+          actor_name?: string | null
+          actor_role?: string | null
           actor_role_context?: string | null
           actor_user_id?: string | null
           created_at?: string
+          description?: string | null
+          entity_label?: string | null
           event_id?: string | null
           id?: string
           ip_address?: unknown
           metadata?: Json
+          module?: string
           new_values?: Json | null
           occurred_at?: string
           organization_id?: string | null
@@ -167,22 +182,7 @@ export type Database = {
           resource_type?: string
           user_agent?: string | null
         }
-        Relationships: [
-          {
-            foreignKeyName: "audit_logs_event_id_fkey"
-            columns: ["event_id"]
-            isOneToOne: false
-            referencedRelation: "events"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "audit_logs_organization_id_fkey"
-            columns: ["organization_id"]
-            isOneToOne: false
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
-          },
-        ]
+        Relationships: []
       }
       bibs: {
         Row: {
@@ -4081,6 +4081,7 @@ export type Database = {
       user_profiles: {
         Row: {
           address: string | null
+          avatar_path: string | null
           birthdate: string | null
           created_at: string
           default_shirt_size: string | null
@@ -4094,6 +4095,7 @@ export type Database = {
         }
         Insert: {
           address?: string | null
+          avatar_path?: string | null
           birthdate?: string | null
           created_at?: string
           default_shirt_size?: string | null
@@ -4107,6 +4109,7 @@ export type Database = {
         }
         Update: {
           address?: string | null
+          avatar_path?: string | null
           birthdate?: string | null
           created_at?: string
           default_shirt_size?: string | null
