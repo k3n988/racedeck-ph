@@ -24,7 +24,18 @@ async function runJob(name: CronJobName): Promise<CronJobResult> {
 }
 
 export async function runScheduledJobs(): Promise<Record<CronJobName, CronJobResult>> {
-  const names: CronJobName[] = ['hold_expiry', 'payment_webhook_recovery', 'email_delivery', 'race_reminders'];
-  const results = await Promise.all(names.map(async (name) => [name, await runJob(name)] as const));
-  return Object.fromEntries(results) as Record<CronJobName, CronJobResult>;
+  const [holdExpiry, paymentRecovery] = await Promise.all([
+    runJob('hold_expiry'),
+    runJob('payment_webhook_recovery'),
+  ]);
+  // Queue reminders before draining email delivery so newly due reminder emails
+  // can be accepted by the provider during the same cron invocation.
+  const raceReminders = await runJob('race_reminders');
+  const emailDelivery = await runJob('email_delivery');
+  return {
+    hold_expiry: holdExpiry,
+    payment_webhook_recovery: paymentRecovery,
+    race_reminders: raceReminders,
+    email_delivery: emailDelivery,
+  };
 }

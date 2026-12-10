@@ -336,7 +336,6 @@ export default function CreateEventPage() {
   const [merchandise, setMerchandise] = useState<MerchandiseItem[]>([]);
   const [registrationQuestions, setRegistrationQuestions] = useState<RegistrationQuestion[]>([]);
   const [registrationPersonalFields, setRegistrationPersonalFields] = useState<string[]>(DEFAULT_PERSONAL_INFORMATION_FIELDS);
-  const [waiverTitle, setWaiverTitle] = useState(DEFAULT_PARTICIPANT_WAIVER_TITLE);
   const [waiverContent, setWaiverContent] = useState(DEFAULT_PARTICIPANT_WAIVER_CONTENT);
   const [posters, setPosters] = useState<UploadValue[]>([]);
   const [eventPages, setEventPages] = useState<EventPage[]>([
@@ -531,8 +530,6 @@ export default function CreateEventPage() {
     !optionalLinksValid && "valid optional links",
     !capacityValid && "a total capacity below 2,147,483,647",
     !registrationQuestionsReady && "complete or remove unfinished registration questions",
-    Boolean(waiverTitle.trim()) !== Boolean(waiverContent.trim()) && "complete the event waiver or leave both fields blank to skip it",
-    waiverTitle.trim().length > 240 && "an event waiver title within 240 characters",
     eventWaiverContentForTitle(waiverContent, form.name).length > 10000 && "event waiver content within 10,000 characters",
   ].filter(Boolean) as string[];
   const ready = missing.length === 0;
@@ -546,7 +543,7 @@ export default function CreateEventPage() {
     { label: "Facebook link is provided; any extra contact links are valid", stepIndex: 0, complete: contactFieldsValid },
     { label: "Total category capacity is within the supported limit", stepIndex: 2, complete: capacityValid },
     { label: "Registration questions are complete (if added)", stepIndex: 4, complete: registrationQuestionsReady },
-    { label: "Event waiver is complete or skipped", stepIndex: 5, complete: Boolean(waiverTitle.trim()) === Boolean(waiverContent.trim()) && waiverTitle.trim().length <= 240 && eventWaiverContentForTitle(waiverContent, form.name).length <= 10000 },
+    { label: "Event waiver is complete or skipped", stepIndex: 5, complete: eventWaiverContentForTitle(waiverContent, form.name).length <= 10000 },
   ];
   const submissionReady = submissionChecks.every((check) => check.complete);
   const fieldCompletedSteps = [
@@ -555,7 +552,7 @@ export default function CreateEventPage() {
     categoriesReady,
     hasRichContent(eventPages.find((page) => page.id === "event-details")?.content || ""),
     registrationQuestionsReady,
-    Boolean(waiverTitle.trim()) === Boolean(waiverContent.trim()) && waiverTitle.trim().length <= 240 && eventWaiverContentForTitle(waiverContent, form.name).length <= 10000,
+    eventWaiverContentForTitle(waiverContent, form.name).length <= 10000,
     ready && submissionReady,
   ];
   const validImage = (upload: UploadValue) => !upload.file || (upload.file.size > 0 && upload.file.size <= 10 * 1024 * 1024 && ["image/jpeg", "image/png", "image/webp"].includes(upload.file.type));
@@ -695,8 +692,7 @@ export default function CreateEventPage() {
     }
     if (stepIndex === 5) {
       const errors: string[] = [];
-      if (Boolean(waiverTitle.trim()) !== Boolean(waiverContent.trim())) errors.push("Complete both the event waiver title and content, or leave both blank to skip the waiver.");
-      if (waiverTitle.trim().length > 240) errors.push("Event waiver title must be 240 characters or fewer.");
+      if (waiverContent.trim() && !eventWaiverContentForTitle(waiverContent, form.name).trim()) errors.push("Enter the event waiver terms or clear the waiver to skip it.");
       if (eventWaiverContentForTitle(waiverContent, form.name).length > 10000) errors.push("Event waiver content must be 10,000 characters or fewer.");
       return errors;
     }
@@ -908,12 +904,12 @@ export default function CreateEventPage() {
       const eventId = body.event.id as string;
       createdEventId = eventId;
       setDraftEventId(eventId);
-      if (waiverTitle.trim() && waiverContent.trim()) {
+      if (waiverContent.trim()) {
         setMessage("Saving event waiver...");
         const waiverResponse = await fetch(`/api/organizer/events/${eventId}/waiver`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: waiverTitle.trim(), content: eventWaiverContentForTitle(waiverContent, form.name).trim() }),
+          body: JSON.stringify({ title: DEFAULT_PARTICIPANT_WAIVER_TITLE, content: eventWaiverContentForTitle(waiverContent, form.name).trim() }),
         });
         const waiver = await waiverResponse.json().catch(() => ({}));
         if (!waiverResponse.ok || !waiver.id) throw new Error(waiver.error ?? "Event waiver could not be saved.");
@@ -1708,10 +1704,9 @@ export default function CreateEventPage() {
             <div className="mt-6 flex-1 space-y-5">
               <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div><h2 className="font-bold text-[#071b41]">Event waiver</h2><p className="mt-1 max-w-3xl text-sm text-slate-600">Participants review and accept this waiver during registration. Edit the provided template, or clear both fields to skip the waiver.</p></div>
-                  <div className="flex flex-wrap gap-2"><button type="button" onClick={() => { setWaiverTitle(DEFAULT_PARTICIPANT_WAIVER_TITLE); setWaiverContent(DEFAULT_PARTICIPANT_WAIVER_CONTENT); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Restore default</button><button type="button" onClick={() => { setWaiverTitle(''); setWaiverContent(''); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{waiverTitle === DEFAULT_PARTICIPANT_WAIVER_TITLE && waiverContent === DEFAULT_PARTICIPANT_WAIVER_CONTENT ? 'Delete default waiver content' : 'Clear waiver'}</button></div>
+                  <div><h2 className="font-bold text-[#071b41]">Event waiver</h2><p className="mt-1 max-w-3xl text-sm text-slate-600">Participants review and accept this waiver during registration. Edit the provided terms, or clear the content to skip the waiver.</p></div>
+                  <div className="flex flex-wrap gap-2"><button type="button" onClick={() => setWaiverContent(DEFAULT_PARTICIPANT_WAIVER_CONTENT)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Restore default</button><button type="button" onClick={() => setWaiverContent('')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{waiverContent === DEFAULT_PARTICIPANT_WAIVER_CONTENT ? 'Delete default waiver content' : 'Clear waiver'}</button></div>
                 </div>
-                <label className="block text-sm font-semibold text-slate-700">Waiver title<input value={waiverTitle} onChange={(event) => setWaiverTitle(event.target.value)} maxLength={240} placeholder="Participant Waiver and Release Agreement" className={input} /><span className="mt-1 block text-xs font-normal text-slate-500">{waiverTitle.length}/240 characters</span></label>
                 <label className="block text-sm font-semibold text-slate-700">Waiver terms and conditions<textarea value={waiverContent} onChange={(event) => setWaiverContent(event.target.value)} maxLength={10000} rows={18} placeholder="Write the terms participants must review and accept." className={`${input} min-h-72 resize-y leading-6`} /><span className="mt-1 block text-xs font-normal text-slate-500">Use {"{{EVENT_NAME}}"} where the event name should appear. It is filled automatically when the waiver is saved. {waiverContent.length}/10,000 characters.</span></label>
               </section>
             </div>

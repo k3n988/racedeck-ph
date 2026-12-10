@@ -84,6 +84,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invitation email could not be sent. Check the auth email configuration and try again.' }, { status: 502 });
     }
     user = invited.data.user;
+    await admin.auth.admin.updateUserById(user.id, {
+      app_metadata: { ...user.app_metadata, password_enabled: false },
+    });
   } else {
     const authUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

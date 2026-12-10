@@ -34,7 +34,12 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
     const { count } = await admin.from('event_waiver_acceptances').select('id', { count: 'exact', head: true }).eq('event_waiver_id', waiver.id);
     return { ...waiver, acceptance_count: count ?? 0 };
   }));
-  return NextResponse.json({ waivers });
+  const creatorIds = Array.from(new Set(waivers.map(waiver => waiver.created_by).filter((id): id is string => Boolean(id))));
+  const { data: creators } = creatorIds.length
+    ? await admin.from('user_profiles').select('id,first_name,last_name').in('id', creatorIds)
+    : { data: [] };
+  const creatorNames = new Map((creators ?? []).map(creator => [creator.id, `${creator.first_name} ${creator.last_name}`.trim()]));
+  return NextResponse.json({ waivers: waivers.map(waiver => ({ ...waiver, created_by_name: waiver.created_by ? creatorNames.get(waiver.created_by) ?? null : null })) });
 }
 
 export async function POST(request: Request, { params }: { params: { eventId: string } }) {

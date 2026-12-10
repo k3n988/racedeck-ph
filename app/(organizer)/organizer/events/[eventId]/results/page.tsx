@@ -50,6 +50,7 @@ export default function OrganizerEventResultsPage({ params }: { params: { eventI
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Results could not be loaded.');
       const eventBody = await eventResponse.json().catch(() => ({}));
+      if (!eventResponse.ok) throw new Error(eventBody.error ?? 'Event details could not be loaded.');
       const eventData = eventBody.event ?? eventBody;
       setEvent({ id: params.eventId, name: eventData.name ?? 'Event results', event_date: eventData.event_date ?? '', banner_url: eventData.banner_url ?? null });
       setState(body as State);
@@ -89,6 +90,7 @@ export default function OrganizerEventResultsPage({ params }: { params: { eventI
 
   useEffect(() => {
     if (!modal || modal !== 'form' || !categoryId) return;
+    const controller = new AbortController();
     const timers = queries.map((query, index) => {
       const q = query.trim();
       if (q.length < 2 || entries[index]?.participant) return undefined;
@@ -96,13 +98,18 @@ export default function OrganizerEventResultsPage({ params }: { params: { eventI
         setSearching(index);
         try {
           const search = new URLSearchParams({ category: categoryId, division, q });
-          const response = await fetch(`/api/organizer/events/${params.eventId}/result-groups/participants?${search}`, { cache: 'no-store' });
+          const response = await fetch(`/api/organizer/events/${params.eventId}/result-groups/participants?${search}`, { cache: 'no-store', signal: controller.signal });
           const body = await response.json().catch(() => ({}));
           if (response.ok) setOptions((previous) => { const next = [...previous]; next[index] = (body.participants ?? []).filter((person: Participant) => !existingIds.has(person.id)); return next; });
-        } finally { setSearching((current) => current === index ? null : current); }
+          else if (!controller.signal.aborted) setToast({ kind: 'error', message: body.error ?? 'Participants could not be searched.' });
+        } catch (searchError) {
+          if (!controller.signal.aborted) setToast({ kind: 'error', message: searchError instanceof Error ? searchError.message : 'Participants could not be searched.' });
+        } finally {
+          if (!controller.signal.aborted) setSearching((current) => current === index ? null : current);
+        }
       }, 250);
     });
-    return () => timers.forEach((timer) => { if (timer) window.clearTimeout(timer); });
+    return () => { controller.abort(); timers.forEach((timer) => { if (timer) window.clearTimeout(timer); }); };
   }, [categoryId, division, entries, existingIds, modal, params.eventId, queries]);
 
   function updateEntry(index: number, patch: Partial<FormEntry>) { setEntries((current) => current.map((entry, position) => position === index ? { ...entry, ...patch } : entry)); }
@@ -121,19 +128,32 @@ export default function OrganizerEventResultsPage({ params }: { params: { eventI
     }
     if (entries.some((entry) => entry.registration_id && entry.finish_time.trim() && !/^\d{1,3}:[0-5]\d:[0-5]\d(?:\.\d{1,3})?$/.test(entry.finish_time.trim()))) { setToast({ kind: 'error', message: 'Finish times must use HH:MM:SS format.' }); return; }
     setSaving(true);
+    let savedGroupId: string | null = null;
     try {
       const response = await fetch(`/api/organizer/events/${params.eventId}/result-groups`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group_id: editing?.id ?? null, race_category_id: categoryId, division, winner_limit: resolvedWinnerCount, entries: entries.map((entry, index) => ({ rank: index + 1, registration_id: entry.registration_id, finish_time: entry.finish_time.trim() })).filter((entry) => entry.registration_id) }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Results could not be saved.');
       const groupId = body.group_id as string;
+      savedGroupId = groupId;
       if (action === 'publish') {
         const publishResponse = await fetch(`/api/organizer/events/${params.eventId}/result-groups/${groupId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'publish' }) });
         const publishBody = await publishResponse.json().catch(() => ({}));
-        if (!publishResponse.ok) throw new Error(publishBody.error ?? 'Results could not be published.');
+        if (!publishResponse.ok) {
+          setModal(null);
+          await load();
+          setToast({ kind: 'error', message: `Draft saved, but it was not published: ${publishBody.error ?? 'You can publish it from the results list.'}` });
+          return;
+        }
       }
       setToast({ kind: 'success', message: action === 'publish' ? 'Results published.' : 'Draft saved.' });
       setModal(null); await load();
-    } catch (saveError) { setToast({ kind: 'error', message: saveError instanceof Error ? saveError.message : 'Results could not be saved.' }); }
+    } catch (saveError) {
+      if (savedGroupId && action === 'publish') {
+        setModal(null);
+        await load();
+        setToast({ kind: 'error', message: `Draft saved as ${savedGroupId}, but it was not published. You can publish it from the results list.` });
+      } else setToast({ kind: 'error', message: saveError instanceof Error ? saveError.message : 'Results could not be saved.' });
+    }
     finally { setSaving(false); }
   }
 

@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { requireOrganizerPermission, errorResponse } from '@/lib/auth/organizer-access';
 import type { Database } from '@/types/database.types';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { effectiveRegistrationAvailability, registrationAvailabilityReason } from '@/lib/events/registration-availability';
+import { effectiveCategoryAvailability, effectiveRegistrationAvailability, registrationAvailabilityReason } from '@/lib/events/registration-availability';
+import { getRaceCategoryRows } from '@/lib/events/race-category-query';
 import { parseEventSocialLinks } from '@/lib/events/event-social-links';
 import { MAX_RICH_CONTENT_LENGTH, richContentLength } from '@/lib/rich-text-content';
 import { tryWriteOrganizationAudit } from '@/lib/audit/organization-audit';
@@ -89,11 +90,15 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   if (error) return errorResponse(error, 'Loading organizer event');
   if (!data) return jsonNoStore({ error: 'Event not found' }, { status: 404 });
   data = withDefaultBannerFrame(data);
-  const [{ data: registrations }, { data: payments }, { data: categories, error: categoriesError }] = await Promise.all([
+  const [{ data: registrations, error: registrationsError }, { data: payments, error: paymentsError }, categoriesResult] = await Promise.all([
     auth.admin.from('registrations').select('id,status,created_at').eq('event_id', params.eventId).order('created_at', { ascending: false }).limit(1000),
     auth.admin.from('payments').select('amount_paid,status,created_at').eq('event_id', params.eventId).order('created_at', { ascending: false }).limit(1000),
-    auth.admin.from('race_categories').select('id,registration_availability,max_slots,confirmed_count').eq('event_id', params.eventId),
+    getRaceCategoryRows(auth.admin as unknown as SupabaseClient, params.eventId),
   ]);
+  const categories = categoriesResult.data;
+  const categoriesError = categoriesResult.error;
+  if (registrationsError) return errorResponse(registrationsError, 'Loading organizer event registrations');
+  if (paymentsError) return errorResponse(paymentsError, 'Loading organizer event payments');
   if (categoriesError) return errorResponse(categoriesError, 'Loading organizer event categories');
   const db = auth.admin as unknown as SupabaseClient;
   const [{ data: contentImages, error: imagesError }, { data: contentPages, error: pagesError }] = await Promise.all([
@@ -107,31 +112,50 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   const registrationAvailability = effectiveRegistrationAvailability(data);
   const confirmedCategorySlots = (categories ?? []).reduce((sum, category) => sum + (category.confirmed_count ?? 0), 0);
   const overallCapacityReached = data.overall_capacity != null && confirmedCategorySlots >= data.overall_capacity;
+  const categoriesWithRemainingCapacity = (categories ?? []).filter((category) => category.max_slots == null || category.confirmed_count < category.max_slots).length;
   const availableCategoryCount = data.lifecycle_status === 'published'
     && data.review_status === 'approved'
     && registrationAvailability === 'open'
     && !overallCapacityReached
-    ? (categories ?? []).filter((category) => (
-      !['closed', 'sold_out'].includes(category.registration_availability)
-      && (category.max_slots == null || category.confirmed_count < category.max_slots)
-    )).length
+    ? (categories ?? []).filter((category) => ['open', 'closing_soon'].includes(effectiveCategoryAvailability(category, data))
+      && (category.max_slots == null || category.confirmed_count < category.max_slots)).length
     : 0;
+  const allCategoriesExhausted = (categories ?? []).length > 0 && categoriesWithRemainingCapacity === 0;
+  const allCategoriesSoldOut = (categories ?? []).length > 0 && (categories ?? []).every((category) => category.registration_availability === 'sold_out' || (category.max_slots != null && category.confirmed_count >= category.max_slots));
+  const allCategoriesUnavailable = (categories ?? []).length > 0 && availableCategoryCount === 0;
+  const allCategoriesWaiting = (categories ?? []).length > 0 && (categories ?? []).every((category) => effectiveCategoryAvailability(category, data) === 'not_yet_open');
+  const registrationClosedByEventOrSchedule = ['closed', 'not_yet_open'].includes(registrationAvailability);
   const registrationSummary = {
     availability: data.lifecycle_status !== 'published' || data.review_status !== 'approved'
       ? 'unavailable'
-      : overallCapacityReached || (categories?.length && availableCategoryCount === 0)
+      : registrationClosedByEventOrSchedule
+        ? registrationAvailability
+        : registrationAvailability === 'sold_out' || overallCapacityReached || allCategoriesSoldOut || allCategoriesExhausted
         ? 'sold_out'
+        : allCategoriesUnavailable
+          ? allCategoriesWaiting ? 'not_yet_open' : 'closed'
         : registrationAvailability,
     reason: data.lifecycle_status !== 'published'
       ? 'This event is not published yet.'
       : data.review_status !== 'approved'
         ? 'RaceDeck has not approved this event yet.'
+        : registrationClosedByEventOrSchedule
+          ? registrationAvailabilityReason(data)
+        : registrationAvailability === 'sold_out'
+          ? 'Registration is marked sold out by the organizer.'
         : overallCapacityReached
           ? 'The event-wide participant capacity has been reached.'
-          : registrationAvailability === 'open' && categories?.length && availableCategoryCount === 0
-            ? 'The schedule is open, but all categories are closed or full.'
+            : allCategoriesWaiting
+              ? 'Race categories have not opened for registration yet.'
+          : allCategoriesSoldOut || allCategoriesExhausted
+            ? allCategoriesExhausted ? 'All category capacity has been used.' : 'All categories are marked sold out.'
+            : allCategoriesUnavailable
+              ? categoriesWithRemainingCapacity > 0
+                ? 'Registration is open, but all categories with remaining capacity are closed.'
+                : 'No race categories are available for registration.'
             : registrationAvailabilityReason(data),
     available_categories: availableCategoryCount,
+    categories_with_remaining_capacity: categoriesWithRemainingCapacity,
     total_categories: categories?.length ?? 0,
     confirmed_category_slots: confirmedCategorySlots,
     overall_capacity_reached: overallCapacityReached,
@@ -217,17 +241,26 @@ export async function PATCH(request: Request, { params }: { params: { eventId: s
     if ('overall_capacity' in update && update.overall_capacity != null && (!Number.isInteger(update.overall_capacity) || update.overall_capacity <= 0)) return NextResponse.json({ error: 'Overall capacity must be a positive whole number' }, { status: 400 });
     const opening = 'registration_opens_at' in update ? update.registration_opens_at : current.registration_opens_at;
     const closing = 'registration_closes_at' in update ? update.registration_closes_at : current.registration_closes_at;
+    const eventDateChanged = 'event_date' in update && update.event_date !== current.event_date;
     const scheduleChanged = ('registration_opens_at' in update && !sameInstant(update.registration_opens_at, current.registration_opens_at))
-      || ('registration_closes_at' in update && !sameInstant(update.registration_closes_at, current.registration_closes_at));
-    // Availability-only edits must not be blocked by legacy schedule values.
-    // Validate the complete date range whenever either schedule field changes.
+      || ('registration_closes_at' in update && !sameInstant(update.registration_closes_at, current.registration_closes_at))
+      || eventDateChanged;
+    // Validate the complete schedule when either endpoint or the event date changes.
     if (scheduleChanged && (opening || closing)) {
       const opensAt = opening ? Date.parse(opening) : NaN;
       const closesAt = closing ? Date.parse(closing) : NaN;
       const eventDate = typeof update.event_date === 'string' ? update.event_date : current.event_date;
-    const endOfEventDay = Date.parse(`${eventDate}T00:00:00+08:00`) + 24 * 60 * 60 * 1000;
+      const endOfEventDay = Date.parse(`${eventDate}T00:00:00+08:00`) + 24 * 60 * 60 * 1000;
       if (!Number.isFinite(opensAt) || !Number.isFinite(closesAt) || opensAt >= closesAt || closesAt > endOfEventDay) {
         return NextResponse.json({ error: 'Set valid registration dates in order, closing no later than the event day.' }, { status: 400 });
+      }
+    }
+    if ('overall_capacity' in update && typeof update.overall_capacity === 'number') {
+      const { count, error: registrationCountError } = await auth.admin.from('registrations')
+        .select('id', { count: 'exact', head: true }).eq('event_id', params.eventId).eq('status', 'confirmed');
+      if (registrationCountError) return errorResponse(registrationCountError, 'Validating event capacity');
+      if ((count ?? 0) > update.overall_capacity) {
+        return NextResponse.json({ error: `Overall capacity cannot be lower than the ${count} confirmed participants already registered.` }, { status: 409 });
       }
     }
     const admin = auth.admin as unknown as SupabaseClient<Database>;

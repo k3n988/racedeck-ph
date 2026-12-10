@@ -145,7 +145,10 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   const overallCapacityReached = event.overall_capacity !== null && confirmedCategorySlots >= event.overall_capacity;
   const publicCategories = (categories ?? []).map((category) => {
     const pricing = getCategoryPricing(category);
-    const categoryAvailability = overallCapacityReached ? 'sold_out' : effectiveCategoryAvailability(category, event);
+    const scheduledCategoryAvailability = effectiveCategoryAvailability(category, event);
+    const categoryAvailability = overallCapacityReached && !['closed', 'not_yet_open'].includes(scheduledCategoryAvailability)
+      ? 'sold_out'
+      : scheduledCategoryAvailability;
     return {
       id: category.id,
       name: category.name,
@@ -158,7 +161,9 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
       registration_opens_at: category.registration_opens_at,
       registration_closes_at: category.registration_closes_at,
       registration_availability: categoryAvailability,
-      availability_reason: overallCapacityReached ? 'Event capacity has been reached.' : categoryRegistrationAvailabilityReason(category, event),
+      availability_reason: categoryAvailability === 'sold_out' && overallCapacityReached
+        ? 'Event capacity has been reached.'
+        : categoryRegistrationAvailabilityReason(category, event),
       max_slots: category.max_slots,
       confirmed_count: category.confirmed_count,
     };
@@ -204,5 +209,8 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
       details: { ...details, variants: options.map((option) => option.name) },
     };
   }) }));
-  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: overallCapacityReached ? 'sold_out' : availability }, categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
+  const eventRegistrationAvailability = ['closed', 'not_yet_open'].includes(availability)
+    ? availability
+    : overallCapacityReached ? 'sold_out' : availability;
+  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: eventRegistrationAvailability }, categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
 }

@@ -2,13 +2,16 @@ import React from 'react';
 import { renderToBuffer } from '@react-pdf/renderer';
 import { NextResponse } from 'next/server';
 import { CertificateTemplate } from '@/lib/certificates/certificate-template';
+import type { CertificateComponentId, CertificateContentOverrides, CertificateElementPositions, CertificateElementProperties, CertificateSignatoryLayout } from '@/lib/certificates/layout';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 type CertificateSnapshot = {
   participant: string; event: string; category: string; date: string; bib: string; finishTime: string; rank: string;
   reference: string; verification: string; organizer: string; signature: string; signaturePosition?: string;
-  title?: string; message?: string; eventLogo?: string | null; organizerLogo?: string | null;
-  signatureImage?: string | null; backgroundReference?: string | null; participantNamePosition?: { x: number; y: number };
+  title?: string; templateName?: string; presentation?: string; message?: string; eventLogo?: string | null; organizerLogo?: string | null;
+  signatureImage?: string | null; signatories?: Array<{ id: string; name: string; position: string; signature_image_reference: string | null }>;
+  signatoryPositions?: Record<string, CertificateSignatoryLayout>;
+  backgroundReference?: string | null; participantNamePosition?: { x: number; y: number }; elementPositions?: Partial<CertificateElementPositions>; elementProperties?: CertificateElementProperties; hiddenComponents?: CertificateComponentId[]; contentOverrides?: CertificateContentOverrides;
 };
 
 export async function GET(_request: Request, { params }: { params: { token: string } }) {

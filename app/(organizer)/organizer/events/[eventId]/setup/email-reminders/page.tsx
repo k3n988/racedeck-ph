@@ -3,6 +3,8 @@
 import { ToastFeedback } from '@/components/toast-feedback';
 import { reminderHtmlToPlainText, reminderTextToHtml, sanitizeReminderHtml } from '@/lib/email/reminder-content';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarClock, Mail, Users } from 'lucide-react';
+import { DeliveryData, EmailReminderDeliveryPanel } from './delivery-panel';
 
 type ReminderSetting = {
   id: string;
@@ -41,6 +43,8 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
   const [message, setMessage] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [eventName, setEventName] = useState('your event');
+  const [recipientCount, setRecipientCount] = useState(0);
+  const [deliveryData, setDeliveryData] = useState<DeliveryData | null>(null);
   const [minutes, setMinutes] = useState<number>(10080);
   const [enabled, setEnabled] = useState(false);
   const [subject, setSubject] = useState('');
@@ -58,10 +62,14 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       if (!response.ok) throw new Error(data.error ?? 'Reminder settings could not be loaded.');
       const saved = data.setting as ReminderSetting | null;
       const name = typeof data.event_name === 'string' ? data.event_name : 'your event';
+      const eventDateValue = typeof data.event_date === 'string' ? data.event_date : '';
+      const eligibleRecipients = typeof data.recipient_count === 'number' ? data.recipient_count : 0;
       setEventName(name);
-      setEventDate(typeof data.event_date === 'string' ? data.event_date : '');
+      setEventDate(eventDateValue);
+      setRecipientCount(eligibleRecipients);
       setMinutes(saved?.lead_time_minutes ?? 10080);
-      setEnabled(saved?.enabled ?? false);
+      const savedSendAt = saved ? scheduleDate(eventDateValue, saved.lead_time_minutes) : null;
+      setEnabled(Boolean(saved?.enabled && eligibleRecipients > 0 && savedSendAt && savedSendAt.getTime() > Date.now()));
       setSubject(saved?.email_subject ?? `Reminder: ${name}`);
       const announcement = saved?.email_body ?? `This is a reminder that ${name} is coming up. Please review your registration for event details.`;
       const announcementFormat = saved?.email_body_format ?? 'text';
@@ -69,6 +77,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       setBodyFormat(announcementFormat);
       pendingEditorContentRef.current = { body: announcement, format: announcementFormat };
       setDispatchedAt(saved?.dispatched_at ?? null);
+      setDeliveryData(data.delivery as DeliveryData);
       setLoadFailed(false);
       setError(false);
       setMessage('');
@@ -125,20 +134,36 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
   const selectedAt = scheduleDate(eventDate, minutes);
   const isUpcoming = Boolean(selectedAt && selectedAt.getTime() > Date.now());
   const bodyText = bodyFormat === 'html' ? reminderHtmlToPlainText(body) : body;
+  const canSchedule = recipientCount > 0 && activeChoices.length > 0;
+  const syncReminderState = useCallback((state: { enabled: boolean; dispatchedAt: string | null }) => {
+    setEnabled(state.enabled);
+    setDispatchedAt(state.dispatchedAt);
+  }, []);
 
-  return <main className="mx-auto max-w-6xl space-y-5 bg-[#f5f7fa] p-4 sm:p-6 lg:p-8">
+  return <main className="mx-auto max-w-5xl space-y-5 bg-[#f5f7fa] p-4 sm:p-6 lg:p-8">
     {message && <ToastFeedback message={message} tone={error ? 'error' : 'auto'}>{error && !loading && !busy && <div className="flex flex-wrap items-center justify-between gap-3"><span>{message}</span><button type="button" onClick={() => void load()} className="shrink-0 font-semibold underline underline-offset-2">Try again</button></div>}</ToastFeedback>}
     {loading ? <div role="status" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5"><span className="sr-only">Loading email reminder settings</span><div className="h-5 w-48 animate-pulse rounded bg-slate-200" /><div className="h-24 animate-pulse rounded-xl bg-slate-100" /></div> : !loadFailed ? <form onSubmit={(event) => void save(event)} className="space-y-5">
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-          <div><h2 className="text-lg font-bold text-[#071b41]">Participant email reminder</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">Schedule one email for confirmed participants. Choose one send time and write the subject and announcement.</p></div>
-          {dispatchedAt && <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">Queued once · {manilaDateTime(new Date(dispatchedAt))}</span>}
+          <div><h2 className="text-lg font-bold text-[#071b41]">Email reminder</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">Send one scheduled reminder to confirmed participants who have an email address.</p></div>
+          <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${locked ? 'bg-emerald-50 text-emerald-700' : enabled ? 'bg-orange-50 text-orange-700' : 'bg-slate-100 text-slate-600'}`}>{locked ? `Queued once · ${manilaDateTime(new Date(dispatchedAt as string))}` : enabled ? 'Scheduled' : 'Off'}</span>
+        </div>
+
+        <div className="mb-5 grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-[#0b2a59] shadow-sm"><Users size={17} aria-hidden="true" /></span>
+            <span><span className="block text-xs font-medium uppercase tracking-wide text-slate-500">Recipients</span><span className="block text-sm font-semibold text-[#071b41]">{recipientCount.toLocaleString()} confirmed participants with email</span></span>
+          </div>
+          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-[#0b2a59] shadow-sm"><CalendarClock size={17} aria-hidden="true" /></span>
+            <span><span className="block text-xs font-medium uppercase tracking-wide text-slate-500">Event date</span><span className="block text-sm font-semibold text-[#071b41]">{eventDate ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' }).format(new Date(`${eventDate}T00:00:00+08:00`)) : 'Not available'} · Manila time</span></span>
+          </div>
         </div>
 
         {locked ? <div className="rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-700">This event reminder has already been queued once and cannot be edited or sent again.</div> : <>
           <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 p-4">
-            <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} disabled={busy} className="mt-1 h-4 w-4 accent-orange-600" />
-            <span><span className="block font-semibold text-[#071b41]">Send one reminder email</span><span className="mt-1 block text-sm text-slate-600">When enabled, RaceDeck queues it once at the selected time for each confirmed participant.</span></span>
+            <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} disabled={busy || (!enabled && (recipientCount === 0 || !activeChoices.length))} className="mt-1 h-4 w-4 accent-orange-600" />
+            <span><span className="block font-semibold text-[#071b41]">Send one reminder email</span><span className="mt-1 block text-sm text-slate-600">When enabled, RaceDeck queues it once at the selected time for each confirmed participant with an email address.</span></span>
           </label>
 
           <fieldset className="mt-5" disabled={busy || locked}>
@@ -148,11 +173,13 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
                 const at = scheduleDate(eventDate, choice.minutes);
                 const available = Boolean(at && at.getTime() > Date.now());
                 return <label key={choice.minutes} className={`rounded-xl border p-4 transition ${minutes === choice.minutes ? 'border-orange-300 bg-orange-50/60' : 'border-slate-200'} ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}>
-                  <span className="flex items-start gap-3"><input type="radio" name="reminder-time" value={choice.minutes} checked={minutes === choice.minutes} onChange={() => setMinutes(choice.minutes)} disabled={!available} className="mt-1 h-4 w-4 accent-orange-600" /><span className="min-w-0"><span className="block font-bold text-[#071b41]">{choice.title}</span><span className="mt-1 block text-xs leading-5 text-slate-600">{choice.detail}</span>{at && <span className="mt-2 block text-xs font-semibold text-slate-500">{manilaDateTime(at)} · Manila time</span>}</span></span>
+                  <span className="flex items-start gap-3"><input type="radio" name="reminder-time" value={choice.minutes} checked={minutes === choice.minutes} onChange={() => setMinutes(choice.minutes)} disabled={!available || busy} className="mt-1 h-4 w-4 accent-orange-600" /><span className="min-w-0"><span className="block font-bold text-[#071b41]">{choice.title}</span><span className="mt-1 block text-xs leading-5 text-slate-600">{choice.detail}</span>{at && <span className="mt-2 block text-xs font-semibold text-slate-500">{manilaDateTime(at)} · Manila time</span>}</span></span>
                 </label>;
               })}
             </div>
-            {enabled && !activeChoices.length && <p role="alert" className="mt-3 text-sm text-amber-700">All reminder times have passed for {eventName}. You can still save the announcement, but this reminder cannot be scheduled.</p>}
+            {!activeChoices.length && <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">The event date has passed, so this reminder can no longer be scheduled. You can still save the announcement as a draft.</p>}
+            {recipientCount === 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">There are no confirmed participants with an email address yet. You can save the announcement as a draft, then schedule it after eligible participants register.</p>}
+            {enabled && activeChoices.length > 0 && !isUpcoming && <p role="alert" className="mt-3 text-sm text-amber-700">Choose an upcoming send time before scheduling this reminder.</p>}
           </fieldset>
 
           <div className="mt-5 grid gap-4">
@@ -179,11 +206,23 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
               <span className={`mt-1 block text-right text-xs font-normal ${bodyText.length > 4000 ? 'text-red-700' : 'text-slate-500'}`}>{bodyText.length}/4,000</span>
             </div>
           </div>
+          <details className="mt-5 rounded-xl border border-slate-200 bg-slate-50/70">
+            <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[#071b41]">Preview email</summary>
+            <div className="border-t border-slate-200 bg-white p-4 sm:p-5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Subject</p>
+              <p className="mt-1 font-semibold text-[#071b41]">{subject || 'No subject entered'}</p>
+              <div className="mt-4 rounded-lg border border-slate-200 p-4 text-sm leading-6 text-slate-700">
+                <div className="whitespace-pre-wrap" dangerouslySetInnerHTML={{ __html: bodyFormat === 'html' ? sanitizeReminderHtml(body) : reminderTextToHtml(bodyText) }} />
+                <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">Event: {eventName}<br />Date: {eventDate ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }).format(new Date(`${eventDate}T00:00:00+08:00`)) : 'Not available'} · Manila time<br />Review your RaceDeck registration for details.</p>
+              </div>
+            </div>
+          </details>
         </>}
 
-        <p className="mt-5 rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">Sent to confirmed participants through RaceDeck’s configured email provider. The email includes your subject and announcement.</p>
+        <p className="mt-5 flex items-start gap-2 rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600"><Mail size={15} className="mt-0.5 shrink-0" aria-hidden="true" />Sent to confirmed participants with an email address through RaceDeck’s configured email provider. The email includes the event name, event date, subject, and your announcement.</p>
       </section>
-      {!locked && <div className="flex justify-end border-t border-slate-200 pt-4"><button disabled={busy || (enabled && !isUpcoming) || bodyText.length > 4000 || !bodyText.trim()} className="min-h-11 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Saving…' : 'Save reminder'}</button></div>}
+      {!locked && <div className="flex justify-end border-t border-slate-200 pt-4"><button disabled={busy || (enabled && (!isUpcoming || !canSchedule)) || bodyText.length > 4000 || !bodyText.trim()} className="min-h-11 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Saving…' : enabled ? 'Schedule reminder' : 'Save draft'}</button></div>}
     </form> : null}
+    {!loading && !loadFailed && <EmailReminderDeliveryPanel eventId={params.eventId} initialData={deliveryData} scheduled={enabled} canSchedule={canSchedule} scheduleDueAt={enabled && selectedAt ? selectedAt.toISOString() : null} dispatchedAt={dispatchedAt} onReminderState={syncReminderState} />}
   </main>;
 }

@@ -162,7 +162,6 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-orange-50 text-2xl font-light text-orange-600" aria-hidden="true">+</div>
               <h3 className="mt-3 font-bold text-[#101c33]">No custom questions yet</h3>
               <p className="mx-auto mt-1 max-w-md text-sm text-slate-600">RaceDeck collects the standard participant details. Add an event-specific question if you need any other information.</p>
-              <button type="button" onClick={() => open()} className="mt-4 rounded-lg bg-[#0b2b5b] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#123b78]">Add your first field</button>
             </div>
           ) : (
             <ol className="divide-y divide-slate-100">

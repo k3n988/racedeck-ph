@@ -5,9 +5,10 @@ export type RegistrationWindow = {
   registration_opens_at: string | null;
   registration_closes_at: string | null;
   event_date?: string | null;
+  lifecycle_status?: string | null;
 };
 
-export type CategoryRegistrationWindow = RegistrationWindow & {
+export type CategoryRegistrationWindow = Omit<RegistrationWindow, 'registration_opens_at' | 'registration_closes_at'> & {
   registration_opens_at?: string | null;
   registration_closes_at?: string | null;
   max_slots?: number | null;
@@ -15,6 +16,7 @@ export type CategoryRegistrationWindow = RegistrationWindow & {
 };
 
 export function effectiveRegistrationAvailability(event: RegistrationWindow, now = Date.now()): RegistrationAvailability {
+  if (eventHasEnded(event, now)) return 'closed';
   if (event.registration_availability === 'sold_out') return 'sold_out';
 
   const opensAt = event.registration_opens_at ? Date.parse(event.registration_opens_at) : NaN;
@@ -22,15 +24,17 @@ export function effectiveRegistrationAvailability(event: RegistrationWindow, now
   if (Number.isFinite(opensAt) && now < opensAt) return 'not_yet_open';
   if (Number.isFinite(closesAt) && now >= closesAt) return 'closed';
 
-  if (event.event_date && /^\d{4}-\d{2}-\d{2}$/.test(event.event_date)) {
-    const eventDayEnd = Date.parse(`${event.event_date}T00:00:00+08:00`) + 24 * 60 * 60 * 1000;
-    if (Number.isFinite(eventDayEnd) && now >= eventDayEnd) return 'closed';
-  }
-
   if (event.registration_availability === 'closed') return 'closed';
   if (event.registration_availability === 'not_yet_open' && !Number.isFinite(opensAt)) return 'not_yet_open';
   if (Number.isFinite(opensAt) || Number.isFinite(closesAt)) return 'open';
   return event.registration_availability === 'open' ? 'open' : 'closed';
+}
+
+function eventHasEnded(event: RegistrationWindow, now: number) {
+  if (event.lifecycle_status === 'completed') return true;
+  if (!event.event_date || !/^\d{4}-\d{2}-\d{2}$/.test(event.event_date)) return false;
+  const eventDayEnd = Date.parse(`${event.event_date}T00:00:00+08:00`) + 24 * 60 * 60 * 1000;
+  return Number.isFinite(eventDayEnd) && now >= eventDayEnd;
 }
 
 export function registrationAvailabilityReason(event: RegistrationWindow, now = Date.now()): string {
@@ -46,6 +50,7 @@ export function registrationAvailabilityReason(event: RegistrationWindow, now = 
       : 'Registration has not opened yet. Set an opening date or change the manual availability setting.';
   }
   if (availability === 'closed') {
+    if (event.lifecycle_status === 'completed') return 'This event has ended, so registration is closed.';
     if (event.registration_closes_at && Number.isFinite(Date.parse(event.registration_closes_at)) && now >= Date.parse(event.registration_closes_at)) {
       return `Registration closed ${formatManila(event.registration_closes_at)} (Philippine time).`;
     }
@@ -69,16 +74,20 @@ export function effectiveCategoryAvailability(
   event: RegistrationWindow,
   now = Date.now(),
 ): RegistrationAvailability {
-  if (category.registration_availability === 'sold_out' || event.registration_availability === 'sold_out') return 'sold_out';
-  if (category.registration_availability === 'closed' || event.registration_availability === 'closed') return 'closed';
+  if (eventHasEnded(event, now)) return 'closed';
+  if (event.registration_availability === 'closed') return 'closed';
+  if (event.registration_availability === 'sold_out' || category.registration_availability === 'sold_out') return 'sold_out';
+  if (category.registration_availability === 'closed') return 'closed';
   if (category.max_slots !== null && category.max_slots !== undefined && (category.confirmed_count ?? 0) >= category.max_slots) return 'sold_out';
 
   const hasCategoryWindow = Boolean(category.registration_opens_at && category.registration_closes_at);
+  if (!hasCategoryWindow && category.registration_availability === 'not_yet_open') return 'not_yet_open';
   return effectiveRegistrationAvailability(hasCategoryWindow ? {
     registration_availability: 'open',
     registration_opens_at: category.registration_opens_at ?? null,
     registration_closes_at: category.registration_closes_at ?? null,
     event_date: event.event_date,
+    lifecycle_status: event.lifecycle_status,
   } : event, now);
 }
 

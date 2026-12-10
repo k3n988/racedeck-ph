@@ -1,21 +1,22 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { createClient } from '@/lib/supabase/client';
-import { Camera, Check, Eye, EyeOff, LoaderCircle, LockKeyhole, ShieldCheck, UserRound, X } from 'lucide-react';
+import { Camera, CheckCircle2, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, Monitor, ShieldCheck, UserRound, X } from 'lucide-react';
 
 type InitialProfile = {
-  firstName: string; lastName: string; mobile: string; email: string; emailVerified: boolean;
-  avatarPath: string | null; avatarUrl: string | null; organizationName: string; role: string; hasEmailProvider: boolean;
+  firstName: string; lastName: string; mobile: string; email: string; emailVerified: boolean; pendingEmail: string | null;
+  avatarPath: string | null; avatarUrl: string | null; organizationName: string; role: string; hasPassword: boolean;
 };
 type Tab = 'profile' | 'security';
+type SecurityDialog = 'email' | 'password' | 'sessions' | null;
 
 const inputClass = 'mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-100 disabled:bg-slate-50';
 
 async function readResponse(response: Response) {
-  const result = await response.json().catch(() => ({})) as { error?: string; message?: string; profile?: { first_name: string; last_name: string; mobile: string | null }; avatarUrl?: string | null; avatarPath?: string | null };
+  const result = await response.json().catch(() => ({})) as { error?: string; message?: string; pendingEmail?: string; profile?: { first_name: string; last_name: string; mobile: string | null }; avatarUrl?: string | null; avatarPath?: string | null };
   if (!response.ok) throw new Error(result.error ?? 'Something went wrong. Please try again.');
   return result;
 }
@@ -32,12 +33,58 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
   const [showPasswords, setShowPasswords] = useState(false);
   const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' });
   const [emailFields, setEmailFields] = useState({ email: '', password: '' });
-  const [emailMessage, setEmailMessage] = useState('');
   const [emailError, setEmailError] = useState('');
+  const [pendingEmail, setPendingEmail] = useState(initialProfile.pendingEmail);
+  const [securityDialog, setSecurityDialog] = useState<SecurityDialog>(null);
+  const [securityError, setSecurityError] = useState('');
+  const [securityMessage, setSecurityMessage] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const busyRef = useRef(busy);
   const allowNavigation = useRef(false);
   const supabase = useMemo(() => createClient(), []);
   const dirty = draft.firstName !== profile.firstName || draft.lastName !== profile.lastName || draft.mobile !== profile.mobile;
+
+  useEffect(() => { busyRef.current = busy; }, [busy]);
+
+  const closeSecurityDialog = useCallback((force = false) => {
+    if (busyRef.current && !force) return;
+    setSecurityDialog(null);
+    setPasswords({ current: '', next: '', confirm: '' });
+    setEmailFields({ email: '', password: '' });
+    setShowPasswords(false);
+    setSecurityError('');
+    setEmailError('');
+  }, []);
+
+  useEffect(() => {
+    if (!securityMessage) return;
+    const timeout = window.setTimeout(() => setSecurityMessage(''), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [securityMessage]);
+
+  useEffect(() => {
+    if (!securityDialog) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    const focusable = () => dialog?.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
+    (dialog?.querySelector<HTMLElement>('[data-dialog-autofocus]') ?? focusable()?.[0])?.focus();
+    const trapFocus = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (!busyRef.current) closeSecurityDialog();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusable();
+      if (!items?.length) { event.preventDefault(); dialog?.focus(); return; }
+      const first = items[0]; const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog?.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', trapFocus);
+    return () => { document.removeEventListener('keydown', trapFocus); previousFocusRef.current?.focus(); };
+  }, [securityDialog, closeSecurityDialog]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -63,10 +110,13 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
   useEffect(() => {
     setProfile((current) => ({
       ...current,
+      email: initialProfile.email,
+      emailVerified: initialProfile.emailVerified,
       avatarPath: initialProfile.avatarPath,
       avatarUrl: initialProfile.avatarUrl ?? (current.avatarPath === initialProfile.avatarPath ? current.avatarUrl : null),
     }));
-  }, [initialProfile.avatarPath, initialProfile.avatarUrl]);
+    setPendingEmail(initialProfile.pendingEmail);
+  }, [initialProfile.email, initialProfile.emailVerified, initialProfile.pendingEmail, initialProfile.avatarPath, initialProfile.avatarUrl]);
 
   function changeTab(next: Tab) {
     if (next === tab) return false;
@@ -115,42 +165,47 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
   }
 
   async function changePassword(event: FormEvent) {
-    event.preventDefault(); setError(''); setMessage('');
-    if (passwords.next !== passwords.confirm) { setError('The new password and confirmation do not match.'); return; }
+    event.preventDefault(); setSecurityError(''); setSecurityMessage('');
+    if (passwords.next !== passwords.confirm) { setSecurityError('The new password and confirmation do not match.'); return; }
+    if (passwords.next.length < 12 || !/[a-z]/.test(passwords.next) || !/[A-Z]/.test(passwords.next) || !/\d/.test(passwords.next)) { setSecurityError('Use at least 12 characters, including uppercase, lowercase, and a number.'); return; }
     setBusy(true);
     try {
       await readResponse(await fetch('/api/organizer/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ currentPassword: passwords.current, newPassword: passwords.next }) }));
-      setPasswords({ current: '', next: '', confirm: '' }); setMessage('Password changed successfully.');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Password could not be changed.'); }
+      setPasswords({ current: '', next: '', confirm: '' }); setProfile((current) => ({ ...current, hasPassword: true })); closeSecurityDialog(true); setSecurityMessage('Password updated successfully.');
+    } catch (reason) { setSecurityError(reason instanceof Error ? reason.message : 'Password could not be changed.'); }
     finally { setBusy(false); }
   }
 
   async function sendPasswordReset() {
-    setError(''); setMessage(''); setBusy(true);
-    try { const result = await readResponse(await fetch('/api/organizer/account/password-reset', { method: 'POST' })); setMessage(result.message ?? 'Password reset link sent.'); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Password reset could not be sent.'); }
+    setSecurityError(''); setSecurityMessage(''); setBusy(true);
+    try { const result = await readResponse(await fetch('/api/organizer/account/password-reset', { method: 'POST' })); closeSecurityDialog(true); setSecurityMessage(result.message ?? 'Password reset link sent.'); }
+    catch (reason) { setSecurityError(reason instanceof Error ? reason.message : 'Password reset could not be sent.'); }
     finally { setBusy(false); }
   }
 
   async function requestEmailChange(event: FormEvent) {
-    event.preventDefault(); setEmailError(''); setEmailMessage(''); setBusy(true);
+    event.preventDefault(); setEmailError(''); setBusy(true);
     try {
       const result = await readResponse(await fetch('/api/organizer/account/email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(emailFields) }));
-      setEmailMessage(result.message ?? 'Check your email to verify the change.'); setEmailFields({ email: '', password: '' });
+      setPendingEmail(result.pendingEmail ?? emailFields.email); closeSecurityDialog(true); setSecurityMessage(result.message ?? 'Check your email to verify the change.');
     } catch (reason) { setEmailError(reason instanceof Error ? reason.message : 'Email could not be changed.'); }
     finally { setBusy(false); }
   }
 
   async function signOutOtherSessions() {
-    if (!window.confirm('Sign out other devices? Your current session stays active. Other access tokens may remain valid until they expire.')) return;
-    setError(''); setMessage(''); setBusy(true);
-    const { error: signOutError } = await supabase.auth.signOut({ scope: 'others' });
-    setBusy(false);
-    if (signOutError) setError('Other sessions could not be signed out. Please try again.');
-    else setMessage('Other refresh sessions have been signed out. Existing access tokens may remain valid until expiry.');
+    setSecurityError(''); setSecurityMessage(''); setBusy(true);
+    try {
+      const { error: signOutError } = await supabase.auth.signOut({ scope: 'others' });
+      if (signOutError) setSecurityError('Other sessions could not be signed out. Please try again.');
+      else { closeSecurityDialog(true); setSecurityMessage('Other devices have been signed out.'); }
+    } catch { setSecurityError('Other sessions could not be signed out. Please try again.'); }
+    finally { setBusy(false); }
   }
 
   const initials = `${profile.firstName[0] ?? ''}${profile.lastName[0] ?? ''}`.toUpperCase() || 'U';
+  const passwordFields = profile.hasPassword
+    ? [{ key: 'current' as const, label: 'Current password (if you use one)', autocomplete: 'current-password' }, { key: 'next' as const, label: 'New password', autocomplete: 'new-password' }, { key: 'confirm' as const, label: 'Confirm new password', autocomplete: 'new-password' }]
+    : [{ key: 'next' as const, label: 'New password', autocomplete: 'new-password' }, { key: 'confirm' as const, label: 'Confirm new password', autocomplete: 'new-password' }];
   return <main className="mx-auto w-full max-w-5xl p-4 sm:p-6 lg:p-8">
     <div className="mb-5"><h2 className="text-2xl font-extrabold tracking-tight text-[#0b2b5b]">My Account</h2><p className="mt-1 text-sm text-slate-600">Manage your personal details and account security.</p></div>
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -175,19 +230,52 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
           {(error || message) && <p role={error ? 'alert' : 'status'} className={`mt-5 text-sm ${error ? 'text-red-700' : 'text-emerald-700'}`}>{error || message}</p>}
           <div className="mt-6 flex justify-end"><button disabled={!dirty || busy} className="inline-flex min-h-11 min-w-32 items-center justify-center gap-2 rounded-lg bg-[#0b2b5b] px-5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-45">{busy && <LoaderCircle size={16} className="animate-spin" />}Save changes</button></div>
         </form>
-      </div> : <div id="account-security-panel" role="tabpanel" aria-labelledby="account-security-tab" className="space-y-8 p-5 sm:p-7">
-        <section><div className="mb-4"><h3 className="font-bold text-slate-900">Change password</h3><p className="mt-1 text-sm text-slate-500">Use at least 12 characters, with uppercase, lowercase, and a number.</p></div>
-          {profile.hasEmailProvider ? <form onSubmit={changePassword} className="max-w-xl space-y-4">
-            {(['current', 'next', 'confirm'] as const).map((key) => <label key={key} className="block text-sm font-semibold capitalize text-slate-700">{key === 'current' ? 'Current password' : key === 'next' ? 'New password' : 'Confirm new password'}<span className="relative block"><input required type={showPasswords ? 'text' : 'password'} autoComplete={key === 'current' ? 'current-password' : 'new-password'} value={passwords[key]} onChange={(event) => setPasswords({ ...passwords, [key]: event.target.value })} className={`${inputClass} pr-12`} minLength={key === 'current' ? 1 : 12} maxLength={128} /><button type="button" aria-label={showPasswords ? 'Hide passwords' : 'Show passwords'} onClick={() => setShowPasswords((value) => !value)} className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded text-slate-500 hover:bg-slate-100">{showPasswords ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>)}
-            <button disabled={busy} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#0b2b5b] px-4 text-sm font-bold text-white disabled:opacity-50"><LockKeyhole size={15} />Update password</button>
-            <button type="button" disabled={busy} onClick={sendPasswordReset} className="ml-2 min-h-10 px-2 text-base font-semibold text-slate-700 underline underline-offset-2 hover:text-slate-900">No current password? Send a setup or reset link</button>
-          </form> : <div className="rounded-xl bg-slate-50 p-4"><p className="text-sm text-slate-700">This account uses an external or passwordless sign-in provider.</p><button type="button" disabled={busy} onClick={sendPasswordReset} className="mt-3 min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50">Send password setup link</button></div>}</section>
-
-        <section className="border-t border-slate-100 pt-7"><h3 className="font-bold text-slate-900">Email address</h3><p className="mt-1 text-sm text-slate-500">Your new address takes effect after you verify it. Your organization access stays with this account.</p><form onSubmit={requestEmailChange} className="mt-4 grid max-w-2xl gap-4 sm:grid-cols-2"><label className="text-sm font-semibold text-slate-700">New email<input required type="email" autoComplete="email" maxLength={254} value={emailFields.email} onChange={(event) => setEmailFields({ ...emailFields, email: event.target.value })} className={inputClass} /></label><label className="text-sm font-semibold text-slate-700">Current password<input required type="password" autoComplete="current-password" value={emailFields.password} onChange={(event) => setEmailFields({ ...emailFields, password: event.target.value })} className={inputClass} /></label><div className="sm:col-span-2"><button disabled={busy} className="min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Send verification email</button><button type="button" disabled={busy} onClick={sendPasswordReset} className="ml-3 min-h-10 px-2 text-sm font-semibold text-slate-600 underline underline-offset-2 hover:text-slate-900">Need to set a password first?</button></div></form>{(emailError || emailMessage) && <p role={emailError ? 'alert' : 'status'} className={`mt-3 text-sm ${emailError ? 'text-red-700' : 'text-emerald-700'}`}>{emailError || emailMessage}</p>}</section>
-
-        <section className="border-t border-slate-100 pt-7"><h3 className="font-bold text-slate-900">Active sessions</h3><p className="mt-1 max-w-2xl text-sm text-slate-500">Sign out other devices. Existing access tokens can remain valid until they expire; your current device stays signed in.</p><button type="button" disabled={busy} onClick={signOutOtherSessions} className="mt-4 min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Sign out other devices</button></section>
-        {(error || message) && <div role={error ? 'alert' : 'status'} className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${error ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700'}`}>{error ? <X size={16} className="mt-0.5 shrink-0" /> : <Check size={16} className="mt-0.5 shrink-0" />}{error || message}</div>}
+      </div> : <div id="account-security-panel" role="tabpanel" aria-labelledby="account-security-tab" className="p-5 sm:p-7">
+        <header><h3 className="text-lg font-bold text-slate-900">Sign-in &amp; security</h3><p className="mt-1 text-sm text-slate-500">Manage how you sign in and protect your RaceDeck account.</p></header>
+        <div className="mt-5 divide-y divide-slate-200 rounded-xl border border-slate-200 px-4 sm:px-5">
+          <section className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-orange-50 text-orange-700"><Mail size={18} /></span><div className="min-w-0"><h4 className="font-semibold text-slate-900">Email address</h4><div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-600"><span className="break-all">{profile.email}</span><span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${profile.emailVerified ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{profile.emailVerified && <CheckCircle2 size={13} />}{profile.emailVerified ? 'Verified' : 'Not verified'}</span></div>{pendingEmail && <p className="mt-1 text-xs text-amber-800">Email change pending verification: <span className="font-semibold">{pendingEmail}</span></p>}</div></div>
+            <button type="button" onClick={() => { setSecurityError(''); setSecurityMessage(''); setSecurityDialog('email'); }} className="min-h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:border-orange-400 hover:text-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500">Change email</button>
+          </section>
+          <section className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-orange-50 text-orange-700"><LockKeyhole size={18} /></span><div><h4 className="font-semibold text-slate-900">Password</h4><p className="mt-1 text-sm text-slate-600">{profile.hasPassword ? <span aria-label="Password is set" className="tracking-[0.18em]">••••••••••••</span> : 'No password set for this account.'}</p><p className="mt-1 text-xs text-slate-500">Keep your account secure with a strong password.</p></div></div>
+            <button type="button" onClick={() => { setSecurityError(''); setSecurityMessage(''); setSecurityDialog('password'); }} className="min-h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:border-orange-400 hover:text-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500">{profile.hasPassword ? 'Change password' : 'Set password'}</button>
+          </section>
+          <section className="flex flex-col gap-4 py-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-orange-50 text-orange-700"><Monitor size={18} /></span><div><h4 className="font-semibold text-slate-900">Account sessions</h4><p className="mt-1 text-sm text-slate-600">Sign out of your account on other devices.</p></div></div>
+            <button type="button" onClick={() => { setSecurityError(''); setSecurityMessage(''); setSecurityDialog('sessions'); }} className="min-h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:border-orange-400 hover:text-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500">Sign out other devices</button>
+          </section>
+        </div>
       </div>}
+
+      {securityDialog && <div className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) closeSecurityDialog(); }}>
+        <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="security-dialog-title" aria-describedby="security-dialog-description" tabIndex={-1} className="my-auto max-h-[min(90vh,760px)] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
+          <header className="flex items-start justify-between gap-4"><div><h3 id="security-dialog-title" className="text-lg font-bold text-slate-900">{securityDialog === 'email' ? 'Change email address' : securityDialog === 'password' ? (profile.hasPassword ? 'Change password' : 'Set password') : 'Sign out other devices?'}</h3><p id="security-dialog-description" className="mt-1 text-sm text-slate-500">{securityDialog === 'email' ? 'Your email changes only after you complete the verification process.' : securityDialog === 'password' ? (profile.hasPassword ? 'Choose a new password. Enter your current password if you have one.' : 'Add a password so you can sign in with your email address.') : 'Other devices will need to sign in again. You will remain signed in on this device. Some access tokens may remain valid until they expire.'}</p></div><button type="button" disabled={busy} onClick={() => closeSecurityDialog()} aria-label="Close dialog" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X size={18} /></button></header>
+
+          {securityDialog === 'email' && <form onSubmit={requestEmailChange} className="mt-5 space-y-4">
+            <label className="block text-sm font-semibold text-slate-700">Current email<input readOnly disabled={busy} value={profile.email} className={inputClass} autoComplete="email" /></label>
+            <label className="block text-sm font-semibold text-slate-700">New email address<input required disabled={busy} type="email" autoComplete="email" maxLength={254} value={emailFields.email} onChange={(event) => { setEmailFields({ ...emailFields, email: event.target.value }); setEmailError(''); }} className={inputClass} data-dialog-autofocus /></label>
+            <label className="block text-sm font-semibold text-slate-700">Current password (if you use one)<input disabled={busy} type="password" autoComplete="current-password" value={emailFields.password} onChange={(event) => { setEmailFields({ ...emailFields, password: event.target.value }); setEmailError(''); }} className={inputClass} /></label>
+            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">Passwordless accounts use the current signed-in session. The change still requires email verification.</p>
+            {emailError && <p role="alert" className="text-sm text-red-700">{emailError}</p>}
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end"><button type="button" disabled={busy} onClick={() => closeSecurityDialog()} className="min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button><button disabled={busy} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-50">{busy && <LoaderCircle size={16} className="animate-spin" />}Send verification email</button></div>
+          </form>}
+
+          {securityDialog === 'password' && <form onSubmit={changePassword} className="mt-5 space-y-4">
+            {passwordFields.map(({ key, label, autocomplete }) => <label key={key} className="block text-sm font-semibold text-slate-700">{label}<span className="relative block"><input disabled={busy} required={key !== 'current'} type={showPasswords ? 'text' : 'password'} autoComplete={autocomplete} value={passwords[key]} onChange={(event) => { setPasswords({ ...passwords, [key]: event.target.value }); setSecurityError(''); }} className={`${inputClass} pr-12`} minLength={key === 'current' ? 1 : 12} maxLength={128} data-dialog-autofocus={key === (profile.hasPassword ? 'current' : 'next') ? true : undefined} /><button disabled={busy} type="button" aria-label={showPasswords ? 'Hide passwords' : 'Show passwords'} onClick={() => setShowPasswords((value) => !value)} className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded text-slate-500 hover:bg-slate-100 disabled:opacity-50">{showPasswords ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>)}
+            <p className="text-xs text-slate-500">Use at least 12 characters, including uppercase, lowercase, and a number.</p>
+            {profile.hasPassword && <button type="button" disabled={busy} onClick={sendPasswordReset} className="text-sm font-semibold text-orange-700 underline underline-offset-2 hover:text-orange-800 disabled:opacity-50">Forgot password?</button>}
+            {securityError && <p role="alert" className="text-sm text-red-700">{securityError}</p>}
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end"><button type="button" disabled={busy} onClick={() => closeSecurityDialog()} className="min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button><button disabled={busy} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-50">{busy && <LoaderCircle size={16} className="animate-spin" />}{profile.hasPassword ? 'Update password' : 'Set password'}</button></div>
+          </form>}
+
+          {securityDialog === 'sessions' && <div className="mt-5">
+            {securityError && <p role="alert" className="mb-4 text-sm text-red-700">{securityError}</p>}
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end"><button type="button" disabled={busy} onClick={() => closeSecurityDialog()} className="min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button><button type="button" disabled={busy} onClick={() => void signOutOtherSessions()} className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-50">{busy && <LoaderCircle size={16} className="animate-spin" />}Sign out other devices</button></div>
+          </div>}
+        </section>
+      </div>}
+      {securityMessage && <div role="status" aria-live="polite" className="fixed right-4 top-4 z-[130] flex max-w-[calc(100vw-2rem)] items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 shadow-lg sm:right-6 sm:top-6"><CheckCircle2 size={18} className="mt-0.5 shrink-0" />{securityMessage}</div>}
     </section>
   </main>;
 }

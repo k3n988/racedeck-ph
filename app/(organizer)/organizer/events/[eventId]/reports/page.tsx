@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 type Report = {
   event: { name: string; overall_capacity: number | null };
+  categories: Array<{ id: string; name: string }>;
   category_performance: Array<{ id: string; name: string; registrations: number; confirmed: number; capacity: number | null; available: number | null; gross_sales: number }>;
   summary: { total_registrations: number; confirmed_registrations: number; capacity: number | null; available_slots: number | null };
   operational: { race_kits_claimed: number; race_kits_unclaimed: number; results: Record<string, number>; published_result_batches?: number; certificates_issued: number };
@@ -39,22 +40,27 @@ export default function OrganizerEventReportsPage({ params }: { params: { eventI
     return search.toString();
   }, [from, to, categoryId, registrationStatus, paymentStatus]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch(`/api/organizer/events/${params.eventId}/reports${query ? `?${query}` : ''}`, { cache: 'no-store' });
+      const response = await fetch(`/api/organizer/events/${params.eventId}/reports${query ? `?${query}` : ''}`, { cache: 'no-store', signal });
       const body = await response.json().catch(() => ({})) as Report & { error?: string };
       if (!response.ok) throw new Error(body.error ?? 'Reports could not be loaded.');
       setReport(body);
     } catch (cause) {
+      if (signal?.aborted) return;
       setError(cause instanceof Error ? cause.message : 'Reports could not be loaded.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [params.eventId, query]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
 
   async function download() {
     setExporting(true);
@@ -95,8 +101,8 @@ export default function OrganizerEventReportsPage({ params }: { params: { eventI
   if (!report) return null;
 
   const cards = [
-    { label: 'Registrations', value: report.summary.total_registrations.toLocaleString(), detail: 'Matching filters' },
-    { label: 'Confirmed', value: report.summary.confirmed_registrations.toLocaleString(), detail: 'Matching filters' },
+    { label: 'Registrations', value: report.summary.total_registrations.toLocaleString(), detail: 'Selected date, category, and registration filters' },
+    { label: 'Confirmed', value: report.summary.confirmed_registrations.toLocaleString(), detail: 'Selected date, category, and registration filters' },
     { label: 'Event capacity', value: report.summary.capacity === null ? 'Unlimited' : report.summary.capacity.toLocaleString(), detail: 'Configured total' },
     { label: 'Available slots', value: report.summary.available_slots === null ? '—' : report.summary.available_slots.toLocaleString(), detail: 'Based on event total' },
     ...(report.financial ? [
@@ -121,12 +127,12 @@ export default function OrganizerEventReportsPage({ params }: { params: { eventI
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><h2 className="text-lg font-bold text-[#071b41]">Report filters</h2><p className="mt-1 text-sm text-slate-600">Filters update the report automatically. Dates use Philippine local time.</p></div><button type="button" onClick={resetFilters} disabled={loading || !(from || to || categoryId || registrationStatus || paymentStatus)} className="min-h-9 rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40">Clear filters</button></div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className={`grid gap-3 sm:grid-cols-2 ${report.access.financial ? 'xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
           <label className={labelClass}>From<input type="date" max={to || undefined} value={from} disabled={loading} onChange={(event) => setFrom(event.target.value)} className={controlClass} /></label>
           <label className={labelClass}>To<input type="date" min={from || undefined} value={to} disabled={loading} onChange={(event) => setTo(event.target.value)} className={controlClass} /></label>
-          <label className={labelClass}>Category<select value={categoryId} disabled={loading} onChange={(event) => setCategoryId(event.target.value)} className={controlClass}><option value="">All categories</option>{report.category_performance.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+          <label className={labelClass}>Category<select value={categoryId} disabled={loading} onChange={(event) => setCategoryId(event.target.value)} className={controlClass}><option value="">All categories</option>{report.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label className={labelClass}>Registration status<select value={registrationStatus} disabled={loading} onChange={(event) => setRegistrationStatus(event.target.value)} className={controlClass}><option value="">All statuses</option><option value="pending_payment">Pending payment</option><option value="confirmed">Confirmed</option><option value="cancelled">Cancelled</option><option value="transferred">Transferred</option><option value="refunded">Refunded</option><option value="expired">Expired</option></select></label>
-          <label className={labelClass}>Payment status<select value={paymentStatus} disabled={loading} onChange={(event) => setPaymentStatus(event.target.value)} className={controlClass}><option value="">All statuses</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="succeeded">Paid</option><option value="failed">Failed</option><option value="partially_refunded">Partially refunded</option><option value="refunded">Refunded</option></select></label>
+          {report.access.financial && <label className={labelClass}>Payment status<select value={paymentStatus} disabled={loading} onChange={(event) => setPaymentStatus(event.target.value)} className={controlClass}><option value="">All statuses</option><option value="pending">Pending</option><option value="processing">Processing</option><option value="succeeded">Paid</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option><option value="partially_refunded">Partially refunded</option><option value="refunded">Refunded</option><option value="expired">Expired</option></select></label>}
         </div>
         {dateRangeInvalid && <p role="alert" className="mt-3 text-sm font-medium text-red-700">The start date must be before or the same as the end date.</p>}
       </section>
@@ -142,7 +148,7 @@ export default function OrganizerEventReportsPage({ params }: { params: { eventI
         <MetricPanel title="Email delivery" entries={Object.entries(report.email_delivery).map(([status, count]) => [metricName(status), count])} />
       </section>
 
-      {report.financial && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div className="mb-4"><h2 className="text-lg font-bold text-[#071b41]">Financial summary</h2><p className="mt-1 text-sm text-slate-600">Only users with financial reporting permission can see these figures.</p></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><FinancialMetric label="Gross registration sales" value={money(report.financial.gross_registration_sales)} /><FinancialMetric label="Discounts" value={money(report.financial.discounts)} /><FinancialMetric label="Refunds" value={money(report.financial.refunds)} /><FinancialMetric label="RaceDeck and processing fees" value={money(report.financial.racedeck_fees)} /><FinancialMetric label="Net organizer revenue" value={money(report.financial.net_organizer_revenue)} /><FinancialMetric label="Successful payments" value={`${report.financial.payments.successful.toLocaleString()} / ${report.financial.payments.total.toLocaleString()}`} />{Object.entries(report.financial.payments.by_status ?? {}).map(([status, count]) => <FinancialMetric key={status} label={`${metricName(status)} payments`} value={count.toLocaleString()} />)}</div></section>}
+      {report.financial && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"><div className="mb-4"><h2 className="text-lg font-bold text-[#071b41]">Financial summary</h2><p className="mt-1 text-sm text-slate-600">Net organizer revenue is a reporting estimate after completed refunds and recorded fees; it is not a payout or settlement balance.</p></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><FinancialMetric label="Gross registration sales" value={money(report.financial.gross_registration_sales)} /><FinancialMetric label="Discounts" value={money(report.financial.discounts)} /><FinancialMetric label="Refunds" value={money(report.financial.refunds)} /><FinancialMetric label="RaceDeck and processing fees" value={money(report.financial.racedeck_fees)} /><FinancialMetric label="Net organizer revenue" value={money(report.financial.net_organizer_revenue)} /><FinancialMetric label="Successful payments" value={`${report.financial.payments.successful.toLocaleString()} / ${report.financial.payments.total.toLocaleString()}`} />{Object.entries(report.financial.payments.by_status ?? {}).map(([status, count]) => <FinancialMetric key={status} label={`${metricName(status)} payments`} value={count.toLocaleString()} />)}</div></section>}
     </div>
   </main>;
 }

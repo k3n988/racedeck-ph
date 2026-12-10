@@ -1,7 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { unstable_noStore as noStore } from 'next/cache';
-import { effectiveRegistrationAvailability } from '@/lib/events/registration-availability';
+import { effectiveCategoryAvailability, effectiveRegistrationAvailability } from '@/lib/events/registration-availability';
 import { getCategoryPricing } from '@/lib/events/category-pricing';
 import type { EventSocialLinks } from '@/lib/events/event-social-links';
 export { publicRegistrationPath } from '@/lib/public/event-paths';
@@ -63,9 +63,9 @@ export type PublicEventDetails = PublicEventCard & {
   results_available: boolean;
 };
 type EventRow = { id: string; organization_id: string; slug: string; name: string; banner_url: string | null; banner_position_x?: number | null; banner_position_y?: number | null; banner_zoom?: number | null; logo_url: string | null; logo_position_x?: number | null; logo_position_y?: number | null; logo_zoom?: number | null; description: string | null; event_date: string; start_time: string | null; venue: string | null; address: string | null; social_links: EventSocialLinks | null; registration_availability: string; registration_opens_at: string | null; registration_closes_at: string | null; assembly_time: string | null; gun_start_time: string | null; cutoff_time: string | null; overall_capacity: number | null; is_featured?: boolean; created_at?: string; lifecycle_status?: string };
-type CategoryRow = { id: string; event_id: string; name: string; category_group_name?: string | null; distance_km: number | null; registration_fee: number; early_bird_fee: number | null; early_bird_deadline: string | null; max_slots: number | null; confirmed_count: number; registration_availability: string; gun_start_time: string | null; cutoff_time: string | null };
+type CategoryRow = { id: string; event_id: string; name: string; category_group_name?: string | null; distance_km: number | null; registration_fee: number; early_bird_fee: number | null; early_bird_deadline: string | null; registration_opens_at?: string | null; registration_closes_at?: string | null; max_slots: number | null; confirmed_count: number; registration_availability: string; gun_start_time: string | null; cutoff_time: string | null };
 
-const CATEGORY_CARD_FIELDS = 'id,event_id,name,category_group_name,distance_km,registration_fee,early_bird_fee,early_bird_deadline,max_slots,confirmed_count,registration_availability,gun_start_time,cutoff_time';
+const CATEGORY_CARD_FIELDS = 'id,event_id,name,category_group_name,distance_km,registration_fee,early_bird_fee,early_bird_deadline,registration_opens_at,registration_closes_at,max_slots,confirmed_count,registration_availability,gun_start_time,cutoff_time';
 const CATEGORY_CORE_FIELDS = 'id,event_id,name,distance_km,registration_fee,max_slots,confirmed_count,registration_availability,gun_start_time,cutoff_time';
 const CATEGORY_DISPLAY_FIELDS = 'id,event_id,name,distance_km';
 
@@ -114,6 +114,8 @@ async function loadCardCategories(admin: SupabaseClient, eventIds: string[]) {
     registration_fee: Number(row.registration_fee ?? 0),
     early_bird_fee: row.early_bird_fee == null ? null : Number(row.early_bird_fee),
     early_bird_deadline: typeof row.early_bird_deadline === 'string' ? row.early_bird_deadline : null,
+    registration_opens_at: typeof row.registration_opens_at === 'string' ? row.registration_opens_at : null,
+    registration_closes_at: typeof row.registration_closes_at === 'string' ? row.registration_closes_at : null,
     max_slots: row.max_slots == null ? null : Number(row.max_slots),
     confirmed_count: Number(row.confirmed_count ?? 0),
     registration_availability: String(row.registration_availability ?? 'not_yet_open'),
@@ -152,25 +154,37 @@ async function organizerForEvent(organizationId: string) {
 }
 function card(event: EventRow, categories: CategoryRow[], organizer: { name: string; slug: string | null; logo_url: string | null } | null): PublicEventCard {
   const eventAvailability = effectiveAvailability(event);
-  const availableCategories = categories.filter((category) => (
-    ['open', 'closing_soon'].includes(category.registration_availability) ||
-    (category.registration_availability === 'not_yet_open' && ['open', 'closing_soon'].includes(eventAvailability))
-  ) && (category.max_slots === null || category.confirmed_count < category.max_slots));
-  const fees = availableCategories.map((category) => getCategoryPricing(category).amount).filter(Number.isFinite);
-  const distances = Array.from(new Set(categories.map((category) => category.distance_km).filter((value): value is number => value !== null)));
-  const categoryLabels = categories.map((category) => ({ name: category.category_group_name?.trim() || category.name.trim(), distance_km: category.distance_km }));
-  const overallCapacityReached = event.overall_capacity !== null && categories.reduce((total, category) => total + category.confirmed_count, 0) >= event.overall_capacity;
-  const categoryCapacityReached = categories.length > 0 && categories.every((category) => category.registration_availability === 'sold_out' || (category.max_slots !== null && category.confirmed_count >= category.max_slots));
-  const availability = overallCapacityReached || categoryCapacityReached ? 'sold_out' : eventAvailability;
-  const closesAt = event.registration_closes_at ? new Date(event.registration_closes_at).getTime() : null;
-  const closingSoon = availability === 'open' && closesAt !== null && closesAt > Date.now() && closesAt <= Date.now() + 7 * 24 * 60 * 60 * 1000;
-  const finalAvailability = closingSoon ? 'closing_soon' : availability;
   const today = manilaDate(new Date());
   const eventPeriod: PublicEventCard['event_period'] = event.lifecycle_status === 'completed' || event.event_date < today
     ? 'past'
     : event.lifecycle_status === 'ongoing'
       ? 'ongoing'
       : 'upcoming';
+  const categoryStates = categories.map((category) => ({ category, availability: effectiveCategoryAvailability(category, event) }));
+  const availableCategories = categoryStates.filter(({ category, availability }) => (
+    ['open', 'closing_soon'].includes(availability)
+    && (category.max_slots === null || category.confirmed_count < category.max_slots)
+  )).map(({ category }) => category);
+  const fees = availableCategories.map((category) => getCategoryPricing(category).amount).filter(Number.isFinite);
+  const distances = Array.from(new Set(categories.map((category) => category.distance_km).filter((value): value is number => value !== null)));
+  const categoryLabels = categories.map((category) => ({ name: category.category_group_name?.trim() || category.name.trim(), distance_km: category.distance_km }));
+  const overallCapacityReached = event.overall_capacity !== null && categories.reduce((total, category) => total + category.confirmed_count, 0) >= event.overall_capacity;
+  const categoriesExhausted = categories.length > 0 && categoryStates.every(({ category, availability }) => availability === 'sold_out' || (category.max_slots !== null && category.confirmed_count >= category.max_slots));
+  const noCategoryAccepting = categories.length > 0 && availableCategories.length === 0;
+  const categoriesWaitingToOpen = categories.length > 0 && categoryStates.every(({ availability }) => availability === 'not_yet_open');
+  const scheduleIsClosedOrNotOpen = ['closed', 'not_yet_open'].includes(eventAvailability);
+  const availability = eventPeriod === 'past'
+    ? 'closed'
+    : scheduleIsClosedOrNotOpen
+      ? eventAvailability
+      : overallCapacityReached || categoriesExhausted
+        ? 'sold_out'
+        : noCategoryAccepting
+          ? categoriesWaitingToOpen ? 'not_yet_open' : 'closed'
+          : eventAvailability;
+  const closesAt = event.registration_closes_at ? new Date(event.registration_closes_at).getTime() : null;
+  const closingSoon = availability === 'open' && closesAt !== null && closesAt > Date.now() && closesAt <= Date.now() + 7 * 24 * 60 * 60 * 1000;
+  const finalAvailability = closingSoon ? 'closing_soon' : availability;
   const registrationEnabled = eventPeriod !== 'past' && ['open', 'closing_soon'].includes(finalAvailability) && availableCategories.length > 0 && !overallCapacityReached;
   const priceAvailable = event.lifecycle_status !== 'completed' && !['closed', 'sold_out'].includes(finalAvailability);
   return { id: event.id, slug: event.slug, name: event.name, banner_url: event.banner_url, banner_position_x: event.banner_position_x ?? 50, banner_position_y: event.banner_position_y ?? 50, banner_zoom: event.banner_zoom ?? 1, event_date: event.event_date, venue: event.venue, address: event.address, organizer, social_links: event.social_links, distances, category_labels: categoryLabels, registration_availability: finalAvailability, registration_closes_at: event.registration_closes_at, starting_registration_fee: priceAvailable && fees.length ? Math.min(...fees) : null, registration_enabled: registrationEnabled, event_status: event.lifecycle_status ?? null, results_available: false, poster_fallback: false, event_period: eventPeriod };
@@ -397,10 +411,9 @@ export async function getPublicEventDetails(identifier: string): Promise<PublicE
       partnersLoadError = false;
     }
   }
-  const availability = effectiveAvailability(event);
   const detailPoster = event.banner_url ? null : contentImages.data?.[0]?.image_url ?? null;
   const displayEvent = { ...event, banner_url: event.banner_url ?? detailPoster };
-  const categoryViews = categories.map((category) => ({ ...category, registration_availability: ['sold_out', 'closed'].includes(category.registration_availability) ? category.registration_availability : availability, registration_fee: getCategoryPricing(category).amount, regular_registration_fee: Number(category.registration_fee), early_bird_fee: category.early_bird_fee === null ? null : Number(category.early_bird_fee), early_bird_deadline: category.early_bird_deadline, available_slots: category.max_slots === null ? null : Math.max(0, category.max_slots - category.confirmed_count) }));
+  const categoryViews = categories.map((category) => ({ ...category, registration_availability: effectiveCategoryAvailability(category, event), registration_fee: getCategoryPricing(category).amount, regular_registration_fee: Number(category.registration_fee), early_bird_fee: category.early_bird_fee === null ? null : Number(category.early_bird_fee), early_bird_deadline: category.early_bird_deadline, available_slots: category.max_slots === null ? null : Math.max(0, category.max_slots - category.confirmed_count) }));
   return { ...card(displayEvent, categories, organizer), poster_fallback: Boolean(detailPoster), description: event.description, tagline: extractTagline(event.description), logo_url: event.logo_url, logo_position_x: event.logo_position_x ?? 50, logo_position_y: event.logo_position_y ?? 50, logo_zoom: event.logo_zoom ?? 1, start_time: event.start_time, registration_opens_at: event.registration_opens_at, assembly_time: event.assembly_time, gun_start_time: event.gun_start_time, cutoff_time: event.cutoff_time, overall_capacity: event.overall_capacity, categories: categoryViews, schedules: schedules.data ?? [], routes: routes.data ?? [], content_images: contentImages.data ?? [], content_pages: (contentPages.data ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type as 'custom' | 'system', content: page.content, visible: page.is_visible, display_order: page.display_order })), kits: (kits.data ?? []).map((kit) => ({ id: kit.id, category_id: kit.category_id, name: kit.name, description: kit.description, items: kit.race_kit_items ?? [] })), partners: eventPartners, partners_load_error: partnersLoadError, organizer_details: organizer, results_available: (resultBatches.data?.length ?? 0) > 0 };
 }
 export async function getPublicResults(input: { event?: string; participant?: string; bib?: string; category?: string; page?: number }) {

@@ -9,6 +9,7 @@ export async function GET(request: Request) {
     cron_secret: Boolean(expected),
     supabase_service_role: Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY),
     resend: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
+    resend_webhook: Boolean(process.env.RESEND_WEBHOOK_SECRET),
   };
   let database = false;
   try {

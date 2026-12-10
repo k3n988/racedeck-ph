@@ -10,16 +10,18 @@ export default async function MyAccountPage() {
     ? await createAdminClient().storage.from('profile-avatars').createSignedUrl(avatarPath, 3600)
     : { data: null };
   const providers = Array.isArray(context.user.app_metadata?.providers) ? context.user.app_metadata.providers : [];
+  const passwordFlag = context.user.app_metadata?.password_enabled;
   return <MyAccountClient initialProfile={{
     firstName: profile?.first_name ?? '',
     lastName: profile?.last_name ?? '',
     mobile: profile?.mobile ?? '',
     email: context.user.email ?? '',
     emailVerified: Boolean(context.user.email_confirmed_at),
+    pendingEmail: context.user.new_email ?? null,
     avatarPath,
     avatarUrl: signedAvatar?.signedUrl ?? null,
     organizationName: membership.organization?.name ?? 'Organization',
     role: membership.role,
-    hasEmailProvider: providers.includes('email'),
+    hasPassword: typeof passwordFlag === 'boolean' ? passwordFlag : providers.includes('email'),
   }} />;
 }

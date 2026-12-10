@@ -26,6 +26,7 @@ type RegistrationSummary = {
   availability: string;
   reason: string;
   available_categories: number;
+  categories_with_remaining_capacity: number;
   total_categories: number;
   confirmed_category_slots: number;
   overall_capacity_reached: boolean;
@@ -235,7 +236,7 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
       <section aria-live="polite" className={`rounded-xl border p-4 ${availabilityTone}`}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">Participant-facing registration status</h2><span className="rounded-full bg-white/80 px-3 py-1 text-xs font-bold">{availabilityLabel}</span></div>
         <p className="mt-1 text-sm leading-6">{availabilityReason}</p>
-        {registrationSummary && <p className="mt-1 text-xs opacity-80">{registrationSummary.available_categories} of {registrationSummary.total_categories} categories currently have slots available.</p>}
+        {registrationSummary && <p className="mt-1 text-xs opacity-80">{registrationSummary.categories_with_remaining_capacity} of {registrationSummary.total_categories} categories have remaining capacity · {registrationSummary.available_categories} currently accepting registrations.</p>}
       </section>
 
       <form onSubmit={save} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -243,23 +244,24 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
         <label className="block text-sm font-medium">Public slug<input name="slug" disabled value={event.slug} className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-slate-700" /></label>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block text-sm font-medium">Manual registration setting
+          <label className="block text-sm font-medium">Manual setting <span className="font-normal text-slate-500">(used when no schedule is set)</span>
             <select name="registration_availability" value={values.registration_availability} onChange={(e) => setValues((current) => ({ ...current, registration_availability: e.target.value }))} disabled={busy || locked} className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2.5">
               <option value="not_yet_open">Not yet open</option><option value="open">Open</option><option value="closed">Closed</option><option value="sold_out">Sold out</option>
             </select>
           </label>
           <label className="block text-sm font-medium">Overall capacity
-            <input name="overall_capacity" type="number" min="1" step="1" value={values.overall_capacity} onChange={(e) => setValues((current) => ({ ...current, overall_capacity: e.target.value }))} disabled={busy || locked} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" />
+            <input name="overall_capacity" type="number" min={Math.max(1, registrationSummary?.confirmed_category_slots ?? 1)} step="1" value={values.overall_capacity} onChange={(e) => setValues((current) => ({ ...current, overall_capacity: e.target.value }))} disabled={busy || locked} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" />
+            {registrationSummary && <span className="mt-1 block text-xs font-normal text-slate-500">{registrationSummary.confirmed_category_slots.toLocaleString()} confirmed participants. Capacity cannot be set below this count.</span>}
           </label>
           <label className="block text-sm font-medium">Registration opens
-            <input name="registration_opens_at" type="datetime-local" value={values.registration_opens_at} onChange={(e) => setValues((current) => ({ ...current, registration_opens_at: e.target.value }))} disabled={busy || locked} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" />
+            <input name="registration_opens_at" type="datetime-local" max={`${event.event_date}T23:59`} value={values.registration_opens_at} onChange={(e) => setValues((current) => ({ ...current, registration_opens_at: e.target.value }))} disabled={busy || locked} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" />
           </label>
           <label className="block text-sm font-medium">Registration closes
-            <input name="registration_closes_at" type="datetime-local" value={values.registration_closes_at} onChange={(e) => setValues((current) => ({ ...current, registration_closes_at: e.target.value }))} disabled={busy || locked} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" />
+            <input name="registration_closes_at" type="datetime-local" min={values.registration_opens_at || undefined} max={`${event.event_date}T23:59`} value={values.registration_closes_at} onChange={(e) => setValues((current) => ({ ...current, registration_closes_at: e.target.value }))} disabled={busy || locked} className="mt-1 w-full rounded-lg border border-slate-300 p-2.5" />
           </label>
         </div>
 
-        <p className="text-xs leading-5 text-gray-600">Dates use Philippine time. When both dates are set, the schedule determines the participant-facing status; the manual setting is used when dates are blank. Enter both dates, or leave both blank. Registration must close after it opens and no later than the event date. Closed/full categories and the event capacity can still prevent registration.</p>
+        <p className="text-xs leading-5 text-gray-600">Dates use Philippine time. Set both dates to schedule registration, or leave both blank to use the manual setting. Registration closes after the event date; completed events cannot reopen. Closing must be after opening and no later than the event date. Category and event capacity limits still apply.</p>
         <p className="text-sm text-gray-600">Homepage featured placement is managed by RaceDeck admins.</p>
         <div className="flex flex-wrap items-center gap-3">
           <button type="submit" disabled={busy || locked || !changed} className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Saving…' : 'Save Settings'}</button>

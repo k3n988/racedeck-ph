@@ -1,0 +1,2 @@
+export const AUTOMATIC_EMAIL_RETRY_LIMIT = 5;
+export const MANUAL_REMINDER_RETRY_LIMIT = 3;

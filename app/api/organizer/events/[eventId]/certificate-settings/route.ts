@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
 import { isSafeCertificateAssetUrl } from '@/lib/certificates/asset-url';
+import { readCertificateLayout, writeCertificateLayout } from '@/lib/certificates/layout';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import type { Json } from '@/types/database.types';
@@ -29,18 +30,16 @@ const schema = z.object({
 async function authorize(eventId: string) {
   const context = await loadAuthContext();
   if (!context) return { response: NextResponse.json({ error: 'Authentication required' }, { status: 401 }) } as const;
-  const membership = context.memberships[0];
+  const supabase = await createClient();
+  const { data: event, error } = await supabase.from('events')
+    .select('id,organization_id,name,event_date,venue,logo_url')
+    .eq('id', eventId).maybeSingle();
+  if (error) return { response: NextResponse.json({ error: 'Event could not be checked' }, { status: 500 }) } as const;
+  if (!event) return { response: NextResponse.json({ error: 'Event not found' }, { status: 404 }) } as const;
+  const membership = context.memberships.find((item) => item.organization_id === event.organization_id);
   if (!membership || !(await hasPermission(membership.organization_id, 'manage_certificates', eventId))) {
     return { response: NextResponse.json({ error: 'Certificate permission required' }, { status: 403 }) } as const;
   }
-  const supabase = await createClient();
-  const { data: event, error } = await supabase.from('events')
-    .select('id,organization_id,name,event_date,logo_url')
-    .eq('id', eventId)
-    .eq('organization_id', membership.organization_id)
-    .maybeSingle();
-  if (error) return { response: NextResponse.json({ error: 'Event could not be checked' }, { status: 500 }) } as const;
-  if (!event) return { response: NextResponse.json({ error: 'Event not found' }, { status: 404 }) } as const;
   return { context, event, supabase } as const;
 }
 
@@ -82,7 +81,7 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   if (issuedCountResult.error) console.warn('Issued certificate count is unavailable', issuedCountResult.error);
   const savedSettings = settingsResult.data;
   return NextResponse.json({
-    event: { name: result.event.name, event_date: result.event.event_date, logo_url: result.event.logo_url, organizer_logo_url: organizationResult.data?.logo_url ?? null },
+    event: { name: result.event.name, event_date: result.event.event_date, venue: result.event.venue, logo_url: result.event.logo_url, organizer_logo_url: organizationResult.data?.logo_url ?? null },
     settings: savedSettings ? { ...savedSettings, category_ids: savedSettings.event_certificate_categories.map((item) => item.race_category_id) } : null,
     categories: categoriesResult.data ?? [],
     templates: templatesResult.data ?? [],
@@ -97,6 +96,27 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid certificate settings' }, { status: 400 });
 
   const categoryIds = Array.from(new Set(parsed.data.category_ids));
+  const layoutEntry = parsed.data.sponsor_logo_config.find((item): item is Record<string, unknown> => typeof item === 'object' && item !== null && !Array.isArray(item) && 'key' in item && item.key === 'racedeck_certificate_layout');
+  const rawSignatories = layoutEntry && Array.isArray(layoutEntry.signatories) ? layoutEntry.signatories : [];
+  if (rawSignatories.length > 5) return NextResponse.json({ error: 'Add no more than five certificate signatories.' }, { status: 400 });
+  if (rawSignatories.some((item) => typeof item !== 'object' || item === null || Array.isArray(item) || !('name' in item) || typeof item.name !== 'string' || !item.name.trim())) {
+    return NextResponse.json({ error: 'Enter a name for each certificate signatory.' }, { status: 400 });
+  }
+  const certificateLayout = readCertificateLayout(parsed.data.sponsor_logo_config);
+  const requiredCertificateComponents = ['eventName', 'participantName', 'eventDetails', 'verificationFooter'];
+  if (certificateLayout.hidden_components.some((component) => requiredCertificateComponents.includes(component))) {
+    return NextResponse.json({ error: 'Event name, participant details, and verification footer cannot be removed.' }, { status: 400 });
+  }
+  if (certificateLayout.signatories.some((signatory) => !signatory.name.trim())) {
+    return NextResponse.json({ error: 'Enter a name for each certificate signatory.' }, { status: 400 });
+  }
+  if (certificateLayout.signatories.some((signatory) => !isSafeCertificateAssetUrl(signatory.signature_image_reference))) {
+    return NextResponse.json({ error: 'Signature image URLs must use the configured RaceDeck/Supabase storage URL.' }, { status: 400 });
+  }
+  const normalizedSettings = {
+    ...parsed.data,
+    sponsor_logo_config: writeCertificateLayout(parsed.data.sponsor_logo_config, certificateLayout),
+  };
   if (parsed.data.enabled && !parsed.data.template_id) {
     return NextResponse.json({ error: 'Choose a certificate template before enabling certificates' }, { status: 400 });
   }
@@ -123,7 +143,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   const { data: settingsId, error } = await admin.rpc('save_event_certificate_settings', {
     p_event_id: params.eventId,
     p_organization_id: result.event.organization_id,
-    p_settings: parsed.data as unknown as Json,
+    p_settings: normalizedSettings as unknown as Json,
     p_category_ids: categoryIds,
   });
   if (error || !settingsId) {
@@ -131,5 +151,5 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     const message = error?.message.includes('eligible category') ? 'Select at least one eligible category' : 'Certificate settings could not be saved';
     return NextResponse.json({ error: message }, { status: 500 });
   }
-  return NextResponse.json({ id: settingsId, ...parsed.data, category_ids: categoryIds });
+  return NextResponse.json({ id: settingsId, ...normalizedSettings, category_ids: categoryIds });
 }

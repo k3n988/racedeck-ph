@@ -72,11 +72,23 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
     if (!setting.events) continue;
     const content = decodeReminderContent(setting.instructions, setting.events.name);
     if (content.dispatched_at) continue;
+    const eventStart = new Date(`${setting.events.event_date}T00:00:00+08:00`);
+    if (!Number.isFinite(eventStart.getTime()) || eventStart.getTime() <= now.getTime()) {
+      const { error: expiredError } = await admin.from('event_reminder_settings').update({ enabled: false })
+        .eq('id', setting.id).eq('enabled', true);
+      if (expiredError) throw expiredError;
+      continue;
+    }
     const due = dueAt(setting);
     if (!Number.isFinite(due.getTime()) || due > now) continue;
-    dueSettings += 1;
-
     const registrations = await loadAllConfirmedRegistrations(setting.event_id);
+    if (!registrations.length) {
+      const { error: emptyAudienceError } = await admin.from('event_reminder_settings').update({ enabled: false })
+        .eq('id', setting.id).eq('enabled', true);
+      if (emptyAudienceError) throw emptyAudienceError;
+      continue;
+    }
+    dueSettings += 1;
     registrationCount += registrations.length;
     const notificationType = setting.reminder_type === 'race_tomorrow'
       ? 'race_tomorrow'

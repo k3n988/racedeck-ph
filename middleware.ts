@@ -7,6 +7,9 @@ const authPrefixes = ['/login', '/organizer-register', '/forgot-password', '/res
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
   const pathname = request.nextUrl.pathname;
+  if (pathname === '/organizer/verification') {
+    return NextResponse.redirect(new URL('/organizer/organization', request.url));
+  }
   const isProtected = protectedPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
   const isAuthPage = authPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
@@ -88,7 +91,7 @@ export async function middleware(request: NextRequest) {
   if (isAuthPage && user && !isRegistrationPage && !isLoginPage) {
     const requestedNext = request.nextUrl.searchParams.get('next');
     const safeNext = requestedNext?.startsWith('/') && !requestedNext.startsWith('//') ? requestedNext : null;
-    return NextResponse.redirect(new URL(safeNext ?? '/organizer/verification', request.url));
+    return NextResponse.redirect(new URL(safeNext ?? '/organizer/dashboard', request.url));
   }
   return response;
 }

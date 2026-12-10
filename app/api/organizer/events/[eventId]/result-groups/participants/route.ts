@@ -7,10 +7,11 @@ export async function GET(request: Request, { params }: { params: { eventId: str
   const context = await loadAuthContext();
   if (!context) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   const supabase = await createClient();
-  const { data: event } = await supabase.from('events').select('id,organization_id').eq('id', params.eventId).maybeSingle();
+  const { data: event, error: eventError } = await supabase.from('events').select('id,organization_id').eq('id', params.eventId).maybeSingle();
+  if (eventError) return NextResponse.json({ error: 'Event access could not be checked.' }, { status: 500 });
   if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
   const internal = context.internalRoles.includes('admin') || context.internalRoles.includes('super_admin');
-  if (!internal && !(await hasPermission(event.organization_id, 'view_events', event.id))) return NextResponse.json({ error: 'Viewing participants requires view_events permission' }, { status: 403 });
+  if (!internal && !(await hasPermission(event.organization_id, 'upload_results', event.id))) return NextResponse.json({ error: 'Participant lookup for result entry requires upload_results permission.' }, { status: 403 });
   const query = new URL(request.url).searchParams;
   const categoryId = query.get('category');
   const division = query.get('division') ?? 'overall';

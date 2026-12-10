@@ -5,7 +5,6 @@ import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BadgeCheck,
   BarChart3,
   Building2,
   CalendarDays,
@@ -37,7 +36,6 @@ const settingsItems: { label: string; href: string; icon: LucideIcon }[] = [
   { label: 'Organization details', href: '/organizer/organization', icon: Building2 },
   { label: 'Payment profiles', href: '/organizer/payments/profile', icon: CreditCard },
   { label: 'Team Management', href: '/organizer/team-members', icon: UsersRound },
-  { label: 'Verification', href: '/organizer/verification', icon: BadgeCheck },
 ];
 
 const routeLabels: Record<string, string> = {
