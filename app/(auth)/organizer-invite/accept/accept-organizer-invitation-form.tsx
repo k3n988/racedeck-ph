@@ -74,7 +74,7 @@ export default function AcceptOrganizerInvitationForm() {
       setErrorField('email');
       return;
     }
-    if ((!submittedTokenHash && !submittedAccessToken) || submittedType !== 'invite') {
+    if ((!submittedTokenHash && !submittedAccessToken) || !['invite', 'magiclink'].includes(submittedType)) {
       setError('This invitation link is incomplete or invalid. Ask a RaceDeck administrator to resend it.');
       return;
     }
@@ -111,7 +111,7 @@ export default function AcceptOrganizerInvitationForm() {
     }
   }
 
-  const invitationInvalid = (!tokenHash && !accessToken) || invitationType !== 'invite' || !email;
+  const invitationInvalid = (!tokenHash && !accessToken) || !['invite', 'magiclink'].includes(invitationType) || !email;
   return <main className="flex min-h-screen items-center justify-center bg-[#f7f8fb] px-4 py-12 text-slate-900 sm:px-6">
     <section className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <p className="text-sm font-extrabold uppercase tracking-[0.16em] text-orange-600">RaceDeck PH</p>

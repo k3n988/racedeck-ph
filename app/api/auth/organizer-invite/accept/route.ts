@@ -8,7 +8,7 @@ const acceptanceSchema = z.object({
   email: z.string().trim().email().max(320),
   token_hash: z.string().trim().min(20).max(512).optional(),
   access_token: z.string().trim().min(32).max(4096).optional(),
-  type: z.literal('invite'),
+  type: z.enum(['invite', 'magiclink']),
   password: z.string().min(8, 'Use at least 8 characters.').max(128),
   confirm_password: z.string().min(1, 'Confirm your password.'),
 }).strict().superRefine((value, context) => {
@@ -76,7 +76,7 @@ export async function POST(request: Request) {
     user = verifiedAccess.user;
     usedAccessToken = true;
   } else if (!user && parsed.data.token_hash) {
-    const { data: verified, error: verifyError } = await supabase.auth.verifyOtp({ token_hash: parsed.data.token_hash, type: 'invite' });
+    const { data: verified, error: verifyError } = await supabase.auth.verifyOtp({ token_hash: parsed.data.token_hash, type: parsed.data.type });
     if (verifyError || !verified.user || !verified.session) {
       console.warn('Organizer invite verification failed', verifyError?.code ?? 'no_user_or_session');
       return NextResponse.json({ error: 'This invitation link is invalid, expired, or already used. Ask a RaceDeck administrator to resend it.' }, { status: 410 });

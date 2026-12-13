@@ -30,6 +30,28 @@ describe('organizer invitation token URL protection', () => {
     );
   });
 
+  it('accepts a magic-link credential for a resent organizer invitation', () => {
+    const replaceState = vi.fn();
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { href: 'https://racedeck.test/organizer-invite/accept?email=runner%40example.test#access_token=fragment-token&type=magiclink&refresh_token=refresh-token' },
+        history: { state: null, replaceState },
+      },
+    });
+
+    expect(consumeOrganizerInviteCredentialsFromUrl()).toEqual({
+      tokenHash: '',
+      accessToken: 'fragment-token',
+      type: 'magiclink',
+    });
+    expect(replaceState).toHaveBeenCalledWith(
+      null,
+      '',
+      '/organizer-invite/accept?email=runner%40example.test',
+    );
+  });
+
   it('sends no-referrer and no-store headers for the invitation page', async () => {
     const response = await middleware(new NextRequest('https://racedeck.test/organizer-invite/accept?token_hash=secret-token&type=invite'));
     expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');

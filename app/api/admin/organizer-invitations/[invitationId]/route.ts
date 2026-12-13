@@ -91,8 +91,12 @@ export async function PATCH(request: Request, { params }: { params: { invitation
     return NextResponse.json({ error: 'Invitation status changed. Refresh and try again.' }, { status: reserveError ? 503 : 409 });
   }
 
+  // The initial invite already created this Auth user. Supabase cannot issue
+  // another invite link for an existing user, so resend with a magic link;
+  // the pending organizer invitation still gates account activation below.
+  const verificationType = invitation.auth_user_id ? 'magiclink' : 'invite';
   const generated = await admin.auth.admin.generateLink({
-    type: 'invite',
+    type: verificationType,
     email: invitation.email,
     options: { redirectTo, data: { racedeck_invite_flow: 'organizer' } },
   });
@@ -118,7 +122,7 @@ export async function PATCH(request: Request, { params }: { params: { invitation
   }
   const acceptUrl = new URL(redirectTo);
   acceptUrl.searchParams.set('token_hash', hashedToken);
-  acceptUrl.searchParams.set('type', 'invite');
+  acceptUrl.searchParams.set('type', verificationType);
   const delivery = await sendOrganizerInvitationEmail(
     invitation.email,
     acceptUrl.toString(),
