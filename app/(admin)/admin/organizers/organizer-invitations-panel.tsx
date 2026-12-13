@@ -37,6 +37,14 @@ export default function OrganizerInvitationsPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [now, setNow] = useState<number | null>(null);
+
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   async function refresh() {
     setLoadError('');
@@ -133,14 +141,15 @@ export default function OrganizerInvitationsPanel() {
       {loaded && !loadError && pending.length === 0 ? <div className="flex items-center gap-3 px-4 py-4 text-sm text-slate-600"><MailPlus size={19} className="text-slate-400" aria-hidden="true" /><p>No pending organizer invitations.</p></div> : loaded && !loadError ? <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm">
         <thead className="border-b border-slate-200 bg-slate-50"><tr>{['Invited email', 'Status', 'Sent', 'Expires', 'Actions'].map((heading) => <th key={heading} className="px-3 py-2.5 text-xs font-bold uppercase tracking-wide text-slate-500 sm:px-4">{heading}</th>)}</tr></thead>
         <tbody className="divide-y divide-slate-100">{invitations.slice(0, 20).map((invitation) => {
-          const remaining = invitation.last_sent_at ? cooldownMs - (Date.now() - new Date(invitation.last_sent_at).getTime()) : 0;
+          const remaining = now !== null && invitation.last_sent_at ? cooldownMs - (now - new Date(invitation.last_sent_at).getTime()) : 0;
+          const checkingCooldown = now === null;
           return <tr key={invitation.id} className="align-middle">
             <td className="break-all px-3 py-3 font-semibold text-[#071b41] sm:px-4">{invitation.email}</td>
             <td className="px-3 py-3 sm:px-4"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold capitalize ${statusClass(invitation.status)}`}>{invitation.status.replaceAll('_', ' ')}</span></td>
             <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600 sm:px-4">{dateLabel(invitation.last_sent_at ?? invitation.created_at)}</td>
             <td className="whitespace-nowrap px-3 py-3 text-xs text-slate-600 sm:px-4">{dateLabel(invitation.expires_at)}</td>
             <td className="whitespace-nowrap px-3 py-3 sm:px-4">{invitation.status === 'pending' ? <div className="flex items-center gap-3">
-              <button type="button" disabled={busy || remaining > 0} onClick={() => void act(invitation, 'resend')} title={remaining > 0 ? 'Please wait before resending' : 'Resend invitation'} className="inline-flex items-center gap-1 font-bold text-[#102b58] hover:underline disabled:cursor-not-allowed disabled:opacity-45"><RefreshCw size={14} aria-hidden="true" />{remaining > 0 ? `Resend in ${Math.ceil(remaining / 1000)}s` : 'Resend'}</button>
+              <button type="button" disabled={busy || checkingCooldown || remaining > 0} onClick={() => void act(invitation, 'resend')} title={checkingCooldown || remaining > 0 ? 'Please wait before resending' : 'Resend invitation'} className="inline-flex items-center gap-1 font-bold text-[#102b58] hover:underline disabled:cursor-not-allowed disabled:opacity-45"><RefreshCw size={14} aria-hidden="true" />{checkingCooldown ? 'Checking…' : remaining > 0 ? `Resend in ${Math.ceil(remaining / 1000)}s` : 'Resend'}</button>
               <button type="button" disabled={busy} onClick={() => void act(invitation, 'revoke')} className="font-bold text-red-700 hover:underline disabled:opacity-50">Revoke</button>
             </div> : <span className="text-xs text-slate-400">—</span>}</td>
           </tr>;

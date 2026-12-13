@@ -16,7 +16,9 @@ const acceptanceSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['token_hash'], message: 'Use exactly one valid invitation credential.' });
   }
   if (value.password !== value.confirm_password) context.addIssue({ code: z.ZodIssueCode.custom, path: ['confirm_password'], message: 'Passwords do not match.' });
-  if (!/[a-z]/i.test(value.password) || !/[0-9]/.test(value.password)) context.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: 'Use a mix of letters and numbers.' });
+  if (!/[a-z]/i.test(value.password) || !/[0-9]/.test(value.password) || !/[^A-Za-z0-9\s]/.test(value.password)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: 'Use a mix of letters, numbers, and a special character.' });
+  }
 });
 
 function invitationTable(admin: ReturnType<typeof createAdminClient>) {

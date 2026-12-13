@@ -8,6 +8,8 @@ export type OrganizerOnboardingStatus = {
   invitedOrganizer: true;
   accountComplete: boolean;
   organizationComplete: boolean;
+  accountMissingFields: string[];
+  organizationMissingFields: string[];
   complete: boolean;
   nextPath: '/organizer/account' | '/organizer/organization' | null;
 };
@@ -16,8 +18,8 @@ const adminClient = () => createAdminClient() as unknown as SupabaseClient;
 const invitationSchemaMissing = (error: { code?: string; message?: string }) =>
   error.code === '42P01' || error.code === 'PGRST205' || error.message?.includes('organizer_invitations') === true;
 
-function isOrganizationComplete(organization: OrganizationMembership['organization']) {
-  if (!organization) return false;
+function organizationMissingFields(organization: OrganizationMembership['organization']) {
+  if (!organization) return ['organization details'];
   const row = organization as NonNullable<OrganizationMembership['organization']> & {
     address?: string | null;
     country_code?: string | null;
@@ -28,17 +30,31 @@ function isOrganizationComplete(organization: OrganizationMembership['organizati
     contact_phone?: string | null;
     contact_email?: string | null;
   };
-  const required = [row.name, row.address, row.country_code, row.city, row.postal_code, row.timezone, row.contact_person, row.contact_phone, row.contact_email];
-  if (required.some((value) => typeof value !== 'string' || !value.trim())) return false;
-  if (row.name.trim().length < 2 || row.address!.trim().length < 3 || row.city!.trim().length < 1 || row.postal_code!.trim().length < 1) return false;
-  if (!/^[+\d().\s-]{5,50}$/.test(row.contact_phone!.trim())) return false;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.contact_email!.trim())) return false;
-  try { new Intl.DateTimeFormat('en-US', { timeZone: row.timezone! }); } catch { return false; }
-  return true;
+  const missing: string[] = [];
+  const required: Array<[string, string | null | undefined]> = [
+    ['organization name', row.name], ['address', row.address], ['country', row.country_code],
+    ['city', row.city], ['ZIP code', row.postal_code], ['time zone', row.timezone],
+    ['contact name', row.contact_person], ['contact phone', row.contact_phone], ['contact email', row.contact_email],
+  ];
+  for (const [label, value] of required) {
+    if (typeof value !== 'string' || !value.trim()) missing.push(label);
+  }
+  if (row.name?.trim() && row.name.trim().length < 2) missing.push('organization name');
+  if (row.address?.trim() && row.address.trim().length < 3) missing.push('address');
+  if (row.contact_phone?.trim() && !/^[+\d().\s-]{5,50}$/.test(row.contact_phone.trim())) missing.push('valid contact phone');
+  if (row.contact_email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.contact_email.trim())) missing.push('valid contact email');
+  if (row.timezone?.trim()) {
+    try { new Intl.DateTimeFormat('en-US', { timeZone: row.timezone }); }
+    catch { missing.push('valid time zone'); }
+  }
+  return Array.from(new Set(missing));
 }
 
-function accountComplete(context: Pick<AuthContext, 'profile'>) {
-  return Boolean(context.profile?.first_name?.trim() && context.profile?.last_name?.trim());
+function accountMissingFields(context: Pick<AuthContext, 'profile'>) {
+  const missing: string[] = [];
+  if (!context.profile?.first_name?.trim()) missing.push('first name');
+  if (!context.profile?.last_name?.trim()) missing.push('last name');
+  return missing;
 }
 
 /**
@@ -60,12 +76,16 @@ export async function getOrganizerOnboardingStatus(
   if (!invitation) return null;
 
   const membership = context.memberships.find((item) => item.is_active && item.organization_id === invitation.organization_id);
-  const profileReady = accountComplete(context);
-  const organizationReady = isOrganizationComplete(membership?.organization ?? null);
+  const missingAccountFields = accountMissingFields(context);
+  const missingOrganizationFields = organizationMissingFields(membership?.organization ?? null);
+  const profileReady = missingAccountFields.length === 0;
+  const organizationReady = missingOrganizationFields.length === 0;
   return {
     invitedOrganizer: true,
     accountComplete: profileReady,
     organizationComplete: organizationReady,
+    accountMissingFields: missingAccountFields,
+    organizationMissingFields: missingOrganizationFields,
     complete: profileReady && organizationReady,
     nextPath: !profileReady ? '/organizer/account' : !organizationReady ? '/organizer/organization' : null,
   };
@@ -95,7 +115,7 @@ export async function syncOrganizerOnboardingStatus(userId: string): Promise<boo
   const profileReady = Boolean(profileResult.data?.first_name?.trim() && profileResult.data?.last_name?.trim());
   const relation = membershipResult.data?.organizations;
   const organization = (Array.isArray(relation) ? relation[0] : relation ?? null) as OrganizationMembership['organization'];
-  const complete = profileReady && isOrganizationComplete(organization);
+  const complete = profileReady && organizationMissingFields(organization).length === 0;
   const { error: updateError } = await admin.from('organizer_invitations').update({
     account_setup_completed_at: complete ? new Date().toISOString() : null,
   }).eq('id', invitation.id);

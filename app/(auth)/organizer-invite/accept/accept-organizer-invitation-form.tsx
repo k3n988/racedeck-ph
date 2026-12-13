@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, Circle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 
 type FormField = 'password' | 'confirm_password' | 'email' | null;
@@ -42,6 +42,13 @@ export default function AcceptOrganizerInvitationForm() {
   const [error, setError] = useState('');
   const [errorField, setErrorField] = useState<FormField>(null);
   const [success, setSuccess] = useState(false);
+  const passwordChecks = [
+    { label: 'At least 8 characters', valid: password.length >= 8 },
+    { label: 'At least one letter', valid: /[a-z]/i.test(password) },
+    { label: 'At least one number', valid: /[0-9]/.test(password) },
+    { label: 'At least one special character', valid: /[^A-Za-z0-9\s]/.test(password) },
+  ];
+  const passwordMeetsRequirements = passwordChecks.every((check) => check.valid);
 
   useEffect(() => {
     // Keep the one-time credential in component memory only. Repeating this
@@ -78,8 +85,8 @@ export default function AcceptOrganizerInvitationForm() {
       setError('This invitation link is incomplete or invalid. Ask a RaceDeck administrator to resend it.');
       return;
     }
-    if (password.length < 8 || !/[a-z]/i.test(password) || !/[0-9]/.test(password)) {
-      setError('Use at least 8 characters with a mix of letters and numbers.');
+    if (!passwordMeetsRequirements) {
+      setError('Meet all password requirements shown below.');
       setErrorField('password');
       return;
     }
@@ -131,7 +138,14 @@ export default function AcceptOrganizerInvitationForm() {
               <input id="invite-password" required minLength={8} maxLength={128} type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} aria-invalid={errorField === 'password'} aria-describedby="password-requirements" className="w-full rounded-lg border border-slate-300 px-3.5 py-3 pr-12 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" />
               <button type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} className="absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-500 hover:text-slate-800">{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button>
             </div>
-            <p id="password-requirements" className="mt-1.5 text-xs text-slate-500">At least 8 characters, with letters and numbers.</p>
+            <ul id="password-requirements" className="mt-2 grid grid-cols-1 gap-1 text-xs sm:grid-cols-2">
+              {passwordChecks.map((check) => {
+                const RequirementIcon = check.valid ? CheckCircle2 : Circle;
+                return <li key={check.label} className={`flex items-center gap-1.5 ${check.valid ? 'text-emerald-700' : 'text-slate-500'}`}>
+                  <RequirementIcon size={14} aria-hidden="true" />{check.label}
+                </li>;
+              })}
+            </ul>
           </div>
           <div>
             <label htmlFor="invite-confirm-password" className="mb-1.5 block text-sm font-semibold text-slate-700">Confirm password</label>

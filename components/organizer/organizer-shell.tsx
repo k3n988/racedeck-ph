@@ -8,6 +8,7 @@ import {
   BarChart3,
   Building2,
   CalendarDays,
+  CheckCircle2,
   ArrowUpRight,
   ChevronRight,
   CreditCard,
@@ -94,9 +95,10 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
         { label: 'Help', items: [{ label: 'Report an issue', href: '/organizer/report-issue', icon: LifeBuoy }] },
       ]
     : navigationGroups;
-  const visibleSettingsItems = setupIncomplete
-    ? settingsItems.filter(({ href }) => href === '/organizer/organization')
-    : settingsItems;
+  const visibleSettingsItems = settingsItems;
+  const setupStepLabel = onboardingStatus && !onboardingStatus.accountComplete
+    ? 'Step 1 of 2 · Complete your account'
+    : 'Step 2 of 2 · Complete your organization';
 
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
   const updateEventFilters = useCallback((key: string, value: string) => {
@@ -208,7 +210,10 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
         <nav className="scrollbar-hidden min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 pb-5 pt-4" aria-label="Main menu">
           {visibleNavigationGroups.map((group, index) => (
             <div key={`${group.label ?? 'main'}-${index}`}>
-              {group.label && <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-white/45">{group.label}</p>}
+              {group.label && <>
+                <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-white/45">{group.label}</p>
+                {setupIncomplete && group.label === 'First-time setup' && <p className="mb-2 px-3 text-[11px] leading-4 text-white/55">{setupStepLabel}<br />Finish both steps to create your first event.</p>}
+              </>}
               <div className="space-y-1">
                 {group.items.map(({ label, href, icon: Icon }) => {
                   const active = pathname === href || (href !== '/organizer/payments' && pathname.startsWith(`${href}/`));
@@ -222,6 +227,13 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
                     >
                       <Icon aria-hidden="true" size={18} className={active ? 'text-orange-300' : 'text-white/60'} />
                       <span className="min-w-0 flex-1">{label}</span>
+                      {setupIncomplete && onboardingStatus && (href === '/organizer/account' || href === '/organizer/organization') && (() => {
+                        const complete = href === '/organizer/account' ? onboardingStatus.accountComplete : onboardingStatus.organizationComplete;
+                        const current = href === (onboardingStatus.accountComplete ? '/organizer/organization' : '/organizer/account');
+                        return complete
+                          ? <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300"><CheckCircle2 aria-hidden="true" size={13} />Done</span>
+                          : current ? <span className="text-[10px] font-semibold text-orange-200">Next</span> : null;
+                      })()}
                       {href === '/organizer/report-issue' && unreadIssueCount > 0 && <span aria-label={`${unreadIssueCount} unread support replies`} className="rounded-full bg-orange-500 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">{unreadIssueCount > 9 ? '9+' : unreadIssueCount}</span>}
                     </Link>
                   );
@@ -230,7 +242,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
             </div>
           ))}
 
-          <div>
+          {!setupIncomplete && <div>
             <button
               type="button"
               aria-expanded={settingsOpen}
@@ -254,12 +266,12 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
                 })}
               </div>
             )}
-          </div>
+          </div>}
         </nav>
 
         <div ref={accountMenuRef} className="relative shrink-0 border-t border-white/10 p-4 sm:p-5">
           {accountMenuOpen && <div id="organizer-account-menu" role="menu" className="absolute inset-x-4 bottom-[calc(100%-0.25rem)] z-20 overflow-hidden rounded-xl border border-white/10 bg-[#192537] p-1.5 shadow-xl">
-            <Link role="menuitem" href="/organizer/account" onClick={() => { setAccountMenuOpen(false); closeMobileNav(); }} className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-white/85 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400"><UserRound aria-hidden="true" size={16} />My Account</Link>
+            {!setupIncomplete && <Link role="menuitem" href="/organizer/account" onClick={() => { setAccountMenuOpen(false); closeMobileNav(); }} className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-white/85 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400"><UserRound aria-hidden="true" size={16} />My Account</Link>}
             <Link role="menuitem" href="/auth/logout" onClick={closeMobileNav} className="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-white/65 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">Sign out</Link>
           </div>}
           <button type="button" aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-controls="organizer-account-menu" onClick={() => setAccountMenuOpen((value) => !value)} className="flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">
@@ -318,7 +330,12 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
         <div id="organizer-main-content" className="min-w-0">
           {setupIncomplete && onboardingStatus && <section aria-labelledby="organizer-setup-title" className="mx-4 mt-4 rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-950 sm:mx-6 sm:p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div><h2 id="organizer-setup-title" className="font-bold">Complete your organizer setup</h2><p className="mt-1 text-orange-900">Finish your account and organization details before you manage events or payments.</p></div>
+              <div>
+                <h2 id="organizer-setup-title" className="font-bold">Complete your organizer setup</h2>
+                <p className="mt-1 text-orange-900">Finish your account and organization details before you manage events or payments.</p>
+                {!onboardingStatus.accountComplete && <p className="mt-2 text-xs text-orange-950"><span className="font-semibold">Account needs:</span> {onboardingStatus.accountMissingFields.join(', ')}.</p>}
+                {!onboardingStatus.organizationComplete && <p className="mt-1 text-xs text-orange-950"><span className="font-semibold">Organization needs:</span> {onboardingStatus.organizationMissingFields.join(', ')}.</p>}
+              </div>
               <div className="flex flex-wrap gap-2">
                 {!onboardingStatus.accountComplete && <Link href="/organizer/account?setup=required" className="inline-flex min-h-9 items-center rounded-lg bg-orange-600 px-3 text-sm font-bold text-white hover:bg-orange-700">Complete account</Link>}
                 {!onboardingStatus.organizationComplete && <Link href="/organizer/organization?setup=required" className="inline-flex min-h-9 items-center rounded-lg border border-orange-300 bg-white px-3 text-sm font-bold text-orange-800 hover:bg-orange-100">Complete organization</Link>}
