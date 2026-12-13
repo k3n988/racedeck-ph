@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { scrubInvitationTokenFromAddressBar } from '@/app/(auth)/organizer-invite/accept/accept-organizer-invitation-form';
+import { consumeOrganizerInviteCredentialsFromUrl } from '@/app/(auth)/organizer-invite/accept/accept-organizer-invitation-form';
 import { middleware } from '@/middleware';
 
 describe('organizer invitation token URL protection', () => {
@@ -13,16 +13,20 @@ describe('organizer invitation token URL protection', () => {
     Object.defineProperty(globalThis, 'window', {
       configurable: true,
       value: {
-        location: { href: 'https://racedeck.test/organizer-invite/accept?token_hash=secret-token&type=invite&email=runner%40example.test#setup' },
+        location: { href: 'https://racedeck.test/organizer-invite/accept?token_hash=secret-token&type=invite&email=runner%40example.test#access_token=fragment-token&type=invite&refresh_token=refresh-token' },
         history: { state: { key: 'history-entry' }, replaceState },
       },
     });
 
-    expect(scrubInvitationTokenFromAddressBar()).toBe('secret-token');
+    expect(consumeOrganizerInviteCredentialsFromUrl()).toEqual({
+      tokenHash: 'secret-token',
+      accessToken: 'fragment-token',
+      type: 'invite',
+    });
     expect(replaceState).toHaveBeenCalledWith(
       { key: 'history-entry' },
       '',
-      '/organizer-invite/accept?email=runner%40example.test#setup',
+      '/organizer-invite/accept?email=runner%40example.test',
     );
   });
 

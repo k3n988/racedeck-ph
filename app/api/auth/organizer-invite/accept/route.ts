@@ -84,6 +84,9 @@ export async function POST(request: Request) {
     user = verified.user;
     shouldSignOutOnMismatch = true;
   }
+  if (!user) {
+    return NextResponse.json({ error: 'This invitation link is invalid, expired, or already used. Ask a RaceDeck administrator to resend it.' }, { status: 410 });
+  }
   if (user.email?.trim().toLowerCase() !== email || (invitation.auth_user_id && invitation.auth_user_id !== user.id)) {
     if (shouldSignOutOnMismatch) await supabase.auth.signOut();
     return NextResponse.json({ error: 'This invitation belongs to a different email address.' }, { status: 403 });
