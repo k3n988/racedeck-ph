@@ -96,10 +96,23 @@ export async function processEmailQueue(limit = 25): Promise<{ claimed: number; 
     .in('status', ['queued', 'failed']).is('provider_message_id', null)
     .lt('retry_count', AUTOMATIC_EMAIL_RETRY_LIMIT).order('queued_at').limit(Math.max(1, Math.min(limit, 100)));
   if (error) throw error;
+  const certificateMessages = (data ?? []).filter((message) => {
+    const snapshot = message.template_snapshot;
+    return typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot) && (snapshot as { type?: unknown }).type === 'certificate_ready';
+  });
+  const certificateEventIds = Array.from(new Set(certificateMessages.map((message) => message.event_id).filter((id): id is string => Boolean(id))));
+  const enabledCertificateEvents = new Set<string>();
+  if (certificateEventIds.length) {
+    const { data: enabledRows } = await admin.from('event_certificate_settings').select('event_id').in('event_id', certificateEventIds).eq('enabled', true);
+    (enabledRows ?? []).forEach((row) => enabledCertificateEvents.add(row.event_id));
+  }
   let claimed = 0;
   let accepted = 0;
   let failed = 0;
   for (const message of data ?? []) {
+    const snapshot = message.template_snapshot;
+    const isCertificate = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot) && (snapshot as { type?: unknown }).type === 'certificate_ready';
+    if (isCertificate && (!message.event_id || !enabledCertificateEvents.has(message.event_id))) continue;
     const owned = await claim(message);
     if (!owned) continue;
     claimed += 1;

@@ -48,6 +48,7 @@ export type FeaturedPublicEvent = PublicEventCard;
 export type HomepagePublicEventsData = { events: PublicEventCard[]; carouselEvents: PublicEventCard[] };
 export type HomepagePublicEventsResult = HomepagePublicEventsData & { error: boolean };
 export type PublicEventDetails = PublicEventCard & {
+  e_certificates_available?: boolean;
   description: string | null; tagline: string | null; logo_url: string | null; logo_position_x: number; logo_position_y: number; logo_zoom: number; start_time: string | null;
   registration_opens_at: string | null; assembly_time: string | null; gun_start_time: string | null;
   cutoff_time: string | null; overall_capacity: number | null;
@@ -385,7 +386,7 @@ export async function getPublicEvents(input: { search?: string; location?: strin
 export async function getPublicEventDetails(identifier: string): Promise<PublicEventDetails | null> {
   noStore();
   const event = await getVisibleEvent(identifier); if (!event) return null; const admin = createAdminClient(); const db = admin as unknown as SupabaseClient;
-  const [categories, organizer, schedules, routes, partners, kits, resultBatches, contentImages, contentPages] = await Promise.all([
+  const [categories, organizer, schedules, routes, partners, kits, resultBatches, contentImages, contentPages, certificateSettings] = await Promise.all([
     categoriesForEvent(event.id), organizerForEvent(event.organization_id),
     admin.from('event_schedules').select('id,label,scheduled_at,notes').eq('event_id', event.id).order('scheduled_at'),
     admin.from('event_routes').select('id,category_label,route_map_url,starting_point,finish_point,description').eq('event_id', event.id).order('id'),
@@ -394,6 +395,7 @@ export async function getPublicEventDetails(identifier: string): Promise<PublicE
     admin.from('result_batches').select('id').eq('event_id', event.id).eq('publication_status', 'published').limit(1),
     db.from('event_content_images').select('id,image_url,display_order').eq('event_id', event.id).order('display_order').order('created_at'),
     db.from('event_content_pages').select('page_key,title,page_type,content,is_visible,display_order').eq('event_id', event.id).eq('is_visible', true).order('display_order').order('created_at'),
+    admin.from('event_certificate_settings').select('enabled').eq('event_id', event.id).maybeSingle(),
   ]);
   let eventPartners = partners.data ?? [];
   let partnersLoadError = Boolean(partners.error);
@@ -414,7 +416,7 @@ export async function getPublicEventDetails(identifier: string): Promise<PublicE
   const detailPoster = event.banner_url ? null : contentImages.data?.[0]?.image_url ?? null;
   const displayEvent = { ...event, banner_url: event.banner_url ?? detailPoster };
   const categoryViews = categories.map((category) => ({ ...category, registration_availability: effectiveCategoryAvailability(category, event), registration_fee: getCategoryPricing(category).amount, regular_registration_fee: Number(category.registration_fee), early_bird_fee: category.early_bird_fee === null ? null : Number(category.early_bird_fee), early_bird_deadline: category.early_bird_deadline, available_slots: category.max_slots === null ? null : Math.max(0, category.max_slots - category.confirmed_count) }));
-  return { ...card(displayEvent, categories, organizer), poster_fallback: Boolean(detailPoster), description: event.description, tagline: extractTagline(event.description), logo_url: event.logo_url, logo_position_x: event.logo_position_x ?? 50, logo_position_y: event.logo_position_y ?? 50, logo_zoom: event.logo_zoom ?? 1, start_time: event.start_time, registration_opens_at: event.registration_opens_at, assembly_time: event.assembly_time, gun_start_time: event.gun_start_time, cutoff_time: event.cutoff_time, overall_capacity: event.overall_capacity, categories: categoryViews, schedules: schedules.data ?? [], routes: routes.data ?? [], content_images: contentImages.data ?? [], content_pages: (contentPages.data ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type as 'custom' | 'system', content: page.content, visible: page.is_visible, display_order: page.display_order })), kits: (kits.data ?? []).map((kit) => ({ id: kit.id, category_id: kit.category_id, name: kit.name, description: kit.description, items: kit.race_kit_items ?? [] })), partners: eventPartners, partners_load_error: partnersLoadError, organizer_details: organizer, results_available: (resultBatches.data?.length ?? 0) > 0 };
+  return { ...card(displayEvent, categories, organizer), poster_fallback: Boolean(detailPoster), description: event.description, tagline: extractTagline(event.description), logo_url: event.logo_url, logo_position_x: event.logo_position_x ?? 50, logo_position_y: event.logo_position_y ?? 50, logo_zoom: event.logo_zoom ?? 1, start_time: event.start_time, registration_opens_at: event.registration_opens_at, assembly_time: event.assembly_time, gun_start_time: event.gun_start_time, cutoff_time: event.cutoff_time, overall_capacity: event.overall_capacity, categories: categoryViews, schedules: schedules.data ?? [], routes: routes.data ?? [], content_images: contentImages.data ?? [], content_pages: (contentPages.data ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type as 'custom' | 'system', content: page.content, visible: page.is_visible, display_order: page.display_order })), kits: (kits.data ?? []).map((kit) => ({ id: kit.id, category_id: kit.category_id, name: kit.name, description: kit.description, items: kit.race_kit_items ?? [] })), partners: eventPartners, partners_load_error: partnersLoadError, organizer_details: organizer, results_available: (resultBatches.data?.length ?? 0) > 0, e_certificates_available: certificateSettings.data?.enabled === true };
 }
 export async function getPublicResults(input: { event?: string; participant?: string; bib?: string; category?: string; page?: number }) {
   const admin = createAdminClient(); const page = Math.max(1, input.page ?? 1);

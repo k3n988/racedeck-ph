@@ -7,4 +7,15 @@ supabase/.temp
 node_modules/
 .env.local
 .env.test
+.env.playwright.local
 .next/
+.next-qa/
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/

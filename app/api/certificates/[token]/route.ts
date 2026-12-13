@@ -11,7 +11,7 @@ type CertificateSnapshot = {
   title?: string; templateName?: string; presentation?: string; message?: string; eventLogo?: string | null; organizerLogo?: string | null;
   signatureImage?: string | null; signatories?: Array<{ id: string; name: string; position: string; signature_image_reference: string | null }>;
   signatoryPositions?: Record<string, CertificateSignatoryLayout>;
-  backgroundReference?: string | null; participantNamePosition?: { x: number; y: number }; elementPositions?: Partial<CertificateElementPositions>; elementProperties?: CertificateElementProperties; hiddenComponents?: CertificateComponentId[]; contentOverrides?: CertificateContentOverrides;
+  backgroundReference?: string | null; templateMode?: 'default' | 'custom'; participantNamePosition?: { x: number; y: number }; elementPositions?: Partial<CertificateElementPositions>; elementProperties?: CertificateElementProperties; hiddenComponents?: CertificateComponentId[]; contentOverrides?: CertificateContentOverrides;
 };
 
 export async function GET(_request: Request, { params }: { params: { token: string } }) {

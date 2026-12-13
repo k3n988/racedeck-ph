@@ -1,5 +1,11 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import { loadEnv } from 'vite';
 import path from 'node:path';
 
-export default defineConfig(({ mode }) => { Object.assign(process.env, loadEnv(mode, path.resolve(__dirname), '')); return { envDir: path.resolve(__dirname), resolve: { alias: { '@': path.resolve(__dirname) } }, test: { pool: 'threads', poolOptions: { threads: { singleThread: true } } } }; });
+const localIntegrationFiles = ['tests/integration.test.ts', 'tests/payment-flow.integration.test.ts', 'tests/refund.integration.test.ts'];
+
+export default defineConfig(({ mode }) => {
+  const fileEnv = loadEnv(mode, path.resolve(__dirname), '');
+  for (const [key, value] of Object.entries(fileEnv)) if (process.env[key] === undefined) process.env[key] = value;
+  return { envDir: path.resolve(__dirname), resolve: { alias: { '@': path.resolve(__dirname) } }, test: { exclude: [...configDefaults.exclude, 'tests/e2e/**', ...(process.env.RUN_LOCAL_SUPABASE_INTEGRATION === '1' ? [] : localIntegrationFiles)], pool: 'threads', poolOptions: { threads: { singleThread: true } } } };
+});

@@ -24,3 +24,9 @@ export function isSafeCertificateAssetUrl(value: string | null | undefined): boo
     && candidate.protocol === 'http:'
     && ['localhost', '127.0.0.1', '::1'].includes(candidate.hostname);
 }
+
+export function isSafeCertificateOriginalReference(value: string, organizationId: string, eventId: string): boolean {
+  const prefix = `certificate-original:${organizationId}/${eventId}/`;
+  return value.startsWith(prefix)
+    && /^certificate_original-[a-f0-9-]+\.(jpg|png|webp)$/.test(value.slice(prefix.length));
+}

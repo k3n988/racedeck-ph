@@ -25,6 +25,10 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   }
 
   const admin = createAdminClient();
+  const { data: certificateSettings, error: certificateSettingsError } = await admin.from('event_certificate_settings')
+    .select('enabled').eq('event_id', params.eventId).eq('organization_id', event.organization_id).maybeSingle();
+  if (certificateSettingsError) return NextResponse.json({ error: 'Certificate settings could not be checked.' }, { status: 500 });
+  if (!certificateSettings?.enabled) return NextResponse.json({ error: 'E-certificates are disabled for this event.' }, { status: 409 });
   const { data: message, error: messageError } = await admin.from('email_messages')
     .select('id,organization_id,event_id,registration_id,recipient_user_id,email_type,status,provider_message_id,recipient_email,provider_metadata,idempotency_key,template_version,template_snapshot,subject')
     .eq('id', parsed.data.message_id).eq('event_id', params.eventId).eq('organization_id', event.organization_id)

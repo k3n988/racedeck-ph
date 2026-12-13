@@ -860,9 +860,19 @@ export type Database = {
           },
         ]
       }
+      event_certificate_selected_participants: {
+        Row: { created_at: string; registration_id: string; settings_id: string }
+        Insert: { created_at?: string; registration_id: string; settings_id: string }
+        Update: { created_at?: string; registration_id?: string; settings_id?: string }
+        Relationships: [
+          { foreignKeyName: "event_certificate_selected_participants_registration_id_fkey"; columns: ["registration_id"]; isOneToOne: false; referencedRelation: "registrations"; referencedColumns: ["id"] },
+          { foreignKeyName: "event_certificate_selected_participants_settings_id_fkey"; columns: ["settings_id"]; isOneToOne: false; referencedRelation: "event_certificate_settings"; referencedColumns: ["id"] },
+        ]
+      }
       event_certificate_settings: {
         Row: {
           certificate_message: string | null
+          certificate_type: string
           certificate_title: string | null
           created_at: string
           eligibility_mode: Database["public"]["Enums"]["certificate_eligibility_mode"]
@@ -871,6 +881,7 @@ export type Database = {
           event_logo_reference: string | null
           id: string
           organization_id: string
+          participant_eligibility: string
           organizer_logo_reference: string | null
           signatory_name: string | null
           signatory_position: string | null
@@ -881,6 +892,7 @@ export type Database = {
         }
         Insert: {
           certificate_message?: string | null
+          certificate_type?: string
           certificate_title?: string | null
           created_at?: string
           eligibility_mode?: Database["public"]["Enums"]["certificate_eligibility_mode"]
@@ -889,6 +901,7 @@ export type Database = {
           event_logo_reference?: string | null
           id?: string
           organization_id: string
+          participant_eligibility?: string
           organizer_logo_reference?: string | null
           signatory_name?: string | null
           signatory_position?: string | null
@@ -899,6 +912,7 @@ export type Database = {
         }
         Update: {
           certificate_message?: string | null
+          certificate_type?: string
           certificate_title?: string | null
           created_at?: string
           eligibility_mode?: Database["public"]["Enums"]["certificate_eligibility_mode"]
@@ -907,6 +921,7 @@ export type Database = {
           event_logo_reference?: string | null
           id?: string
           organization_id?: string
+          participant_eligibility?: string
           organizer_logo_reference?: string | null
           signatory_name?: string | null
           signatory_position?: string | null
@@ -4196,6 +4211,7 @@ export type Database = {
           p_event_id: string
           p_organization_id: string
           p_settings: Json
+          p_registration_ids: string[]
         }
         Returns: string
       }

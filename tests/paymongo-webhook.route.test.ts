@@ -23,6 +23,7 @@ function fakeAdmin(options: { existing?: { id: string; status: string } | null; 
       const chain = {
         select() { mode = 'select'; return chain; },
         eq() { return chain; },
+        in() { mode = 'select_many'; return chain; },
         insert(value: unknown) { operations.push({ table, kind: 'insert', value }); return Promise.resolve({ error: null }); },
         upsert(value: unknown) { mode = 'upsert'; operations.push({ table, kind: 'upsert', value }); return chain; },
         update(value: unknown) { mode = 'update'; operations.push({ table, kind: 'update', value }); return chain; },
@@ -33,8 +34,9 @@ function fakeAdmin(options: { existing?: { id: string; status: string } | null; 
           return { data: null, error: null };
         },
         single: async () => ({ data: mode === 'upsert' ? { id: 'txn-test' } : null, error: null }),
-        then<TResult1 = { data: null; error: null }, TResult2 = never>(onfulfilled?: ((value: { data: null; error: null }) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null) {
-          return Promise.resolve({ data: null, error: null }).then(onfulfilled, onrejected);
+        then<TResult1 = { data: unknown; error: null }, TResult2 = never>(onfulfilled?: ((value: { data: unknown; error: null }) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null) {
+          const data = table === 'registrations' && mode === 'select_many' && options.registration ? [options.registration] : null;
+          return Promise.resolve({ data, error: null }).then(onfulfilled, onrejected);
         },
       };
       return chain;

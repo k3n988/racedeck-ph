@@ -4,9 +4,25 @@ import type { Database } from '@/types/database.types';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const types = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const PRIVATE_CERTIFICATE_BUCKET = 'certificate-originals';
+
+export async function GET(request: Request, { params }: { params: { eventId: string } }) {
+  const auth = await requireOrganizerPermission('manage_certificates', params.eventId);
+  if ('response' in auth) return auth.response;
+  const reference = new URL(request.url).searchParams.get('reference') ?? '';
+  const path = reference.startsWith('certificate-original:') ? reference.slice('certificate-original:'.length) : '';
+  const prefix = `${auth.membership.organization_id}/${params.eventId}/`;
+  if (!path.startsWith(prefix) || !/^certificate_original-[a-f0-9-]+\.(jpg|png|webp)$/.test(path.slice(prefix.length))) {
+    return NextResponse.json({ error: 'Original logo not found' }, { status: 404 });
+  }
+  const { data, error } = await auth.admin.storage.from(PRIVATE_CERTIFICATE_BUCKET).download(path);
+  if (error || !data) return NextResponse.json({ error: 'Original logo could not be loaded' }, { status: 404 });
+  return new NextResponse(data, { headers: { 'Content-Type': data.type || 'application/octet-stream', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+}
+
 export async function POST(request: Request, { params }: { params: { eventId: string } }) {
   const requestedKind = new URL(request.url).searchParams.get('kind');
-  const auth = await requireOrganizerPermission(requestedKind === 'certificate_asset' ? 'manage_certificates' : 'edit_events', params.eventId);
+  const auth = await requireOrganizerPermission(requestedKind === 'certificate_asset' || requestedKind === 'certificate_original' ? 'manage_certificates' : 'edit_events', params.eventId);
   if ('response' in auth) return auth.response;
   try {
     const { data: event, error: eventError } = await auth.admin.from('events')
@@ -20,27 +36,34 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     const kind = form.get('kind');
     const file = form.get('file');
     if (requestedKind && requestedKind !== kind) return NextResponse.json({ error: 'Upload type does not match the requested asset type.' }, { status: 400 });
-    if ((kind !== 'logo' && kind !== 'banner' && kind !== 'poster' && kind !== 'route_map' && kind !== 'content_image' && kind !== 'sponsor_logo' && kind !== 'size_chart' && kind !== 'race_kit_image' && kind !== 'merchandise' && kind !== 'certificate_asset') || !(file instanceof File) || !file.size || file.size > 10 * 1024 * 1024 || !types.has(file.type)) return NextResponse.json({ error: 'Upload a JPG, PNG, or WEBP image up to 10 MB.' }, { status: 400 });
+    if ((kind !== 'logo' && kind !== 'banner' && kind !== 'poster' && kind !== 'route_map' && kind !== 'content_image' && kind !== 'sponsor_logo' && kind !== 'size_chart' && kind !== 'race_kit_image' && kind !== 'merchandise' && kind !== 'certificate_asset' && kind !== 'certificate_original') || !(file instanceof File) || !file.size || file.size > 10 * 1024 * 1024 || !types.has(file.type)) return NextResponse.json({ error: 'Upload a JPG, PNG, or WEBP image up to 10 MB.' }, { status: 400 });
     const isSponsorLogo = kind === 'sponsor_logo';
     const isCertificateAsset = kind === 'certificate_asset';
+    const isCertificateOriginal = kind === 'certificate_original';
     const isRaceKitAsset = kind === 'race_kit_image' || kind === 'size_chart';
     const eventImagesLocked = event.lifecycle_status !== 'draft' || event.review_status === 'pending_review' || event.review_status === 'approved';
     const isEditableContentImage = kind === 'content_image' && event.review_status !== 'pending_review';
     const isEditableBanner = kind === 'banner' && event.review_status !== 'pending_review';
     const isEditableEventLogo = kind === 'logo' && event.review_status !== 'pending_review';
     const isEditablePoster = kind === 'poster' && event.review_status !== 'pending_review';
-    if ((isSponsorLogo && event.review_status === 'pending_review') || (!isSponsorLogo && !isCertificateAsset && !isRaceKitAsset && !isEditableContentImage && !isEditableBanner && !isEditableEventLogo && !isEditablePoster && eventImagesLocked)) {
+    if ((isSponsorLogo && event.review_status === 'pending_review') || (!isSponsorLogo && !isCertificateAsset && !isCertificateOriginal && !isRaceKitAsset && !isEditableContentImage && !isEditableBanner && !isEditableEventLogo && !isEditablePoster && eventImagesLocked)) {
       return NextResponse.json({ error: isSponsorLogo ? 'Sponsor logos cannot be changed while this event is under review.' : 'Event images are locked during review and after approval.' }, { status: 409 });
     }
     // The migration creates this bucket in a fresh project. Creating it here as
     // an idempotent fallback also makes an already-running project recover when
     // the storage migration was not yet applied.
-    const bucket = await auth.admin.storage.createBucket('event-assets', { public: true, fileSizeLimit: 10 * 1024 * 1024, allowedMimeTypes: Array.from(types) });
+    const bucketName = isCertificateOriginal ? PRIVATE_CERTIFICATE_BUCKET : 'event-assets';
+    const bucket = await auth.admin.storage.createBucket(bucketName, { public: !isCertificateOriginal, fileSizeLimit: 10 * 1024 * 1024, allowedMimeTypes: Array.from(types) });
     if (bucket.error && !/already exists|duplicate/i.test(bucket.error.message)) return NextResponse.json({ error: process.env.NODE_ENV === 'development' ? `Event image upload failed: ${bucket.error.message}` : 'Event image storage is not configured.' }, { status: 502 });
+    if (isCertificateOriginal) {
+      const { data: configuredBucket, error: bucketError } = await auth.admin.storage.getBucket(bucketName);
+      if (bucketError || !configuredBucket || configuredBucket.public) return NextResponse.json({ error: 'Private certificate original storage is not configured.' }, { status: 502 });
+    }
     const extension = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
     const path = `${auth.membership.organization_id}/${params.eventId}/${kind}-${crypto.randomUUID()}.${extension}`;
-    const upload = await auth.admin.storage.from('event-assets').upload(path, await file.arrayBuffer(), { contentType: file.type, upsert: false });
+    const upload = await auth.admin.storage.from(bucketName).upload(path, await file.arrayBuffer(), { contentType: file.type, upsert: false });
     if (upload.error) return NextResponse.json({ error: process.env.NODE_ENV === 'development' ? `Event image upload failed: ${upload.error.message}` : 'Event image upload failed.' }, { status: 502 });
+    if (isCertificateOriginal) return NextResponse.json({ reference: `certificate-original:${path}`, kind });
     const { data: publicUrl } = auth.admin.storage.from('event-assets').getPublicUrl(path);
     if (kind === 'poster') {
       const db = auth.admin as unknown as SupabaseClient;

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
 import { isSafeCertificateAssetUrl } from '@/lib/certificates/asset-url';
+import { formatCertificateCategoryLabel } from '@/lib/certificates/category-label';
 import { readCertificateLayout } from '@/lib/certificates/layout';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
@@ -22,22 +23,42 @@ type EligibleRegistration = {
   last_name: string;
   category_id: string;
   category_name: string;
+  category_label: string;
   result: null | { id: string; bib_id: string | null; bib_code: string | null; gun_time: string | null; overall_rank: number | null; participant_display_name: string };
 };
 
 async function loadEligibleRegistrations(admin: ReturnType<typeof createAdminClient>, eventId: string, organizationId: string, settings: {
-  eligibility_mode: 'finished_all' | 'finished_selected_categories' | 'organizer_defined'; category_ids?: string[];
+  certificate_type: 'participation' | 'completion';
+  participant_eligibility: 'confirmed_participants' | 'race_kit_claimed' | 'verified_finishers' | 'manually_selected';
+  settings_id: string;
+  category_ids: string[];
+  participant_ids?: string[];
 }): Promise<{ registrations: EligibleRegistration[] | null; error: unknown }> {
-  if (settings.eligibility_mode === 'organizer_defined') {
+  const requireResults = settings.certificate_type === 'completion' || settings.participant_eligibility === 'verified_finishers';
+  if (!requireResults) {
+    let allowedRegistrationIds: string[] | null = null;
+    if (settings.participant_eligibility === 'manually_selected') {
+      const { data, error } = await admin.from('event_certificate_selected_participants').select('registration_id').eq('settings_id', settings.settings_id);
+      if (error) return { registrations: null, error };
+      allowedRegistrationIds = data.map((row) => row.registration_id);
+      if (!allowedRegistrationIds.length) return { registrations: [], error: null };
+    }
     const registrations: EligibleRegistration[] = [];
     for (let offset = 0; ; offset += PAGE_SIZE) {
-      const { data, error } = await admin.from('registrations')
-        .select('id,registration_number,user_id,email,first_name,middle_name,last_name,category_id,race_categories!inner(name)')
+      let query = admin.from('registrations')
+        .select('id,registration_number,user_id,email,first_name,middle_name,last_name,category_id,race_categories!inner(name,category_group_name,distance_km),payments(status,amount_paid,amount_refunded),race_kit_claims(id)')
         .eq('event_id', eventId).eq('status', 'confirmed').order('id')
         .range(offset, offset + PAGE_SIZE - 1);
+      if (settings.category_ids.length) query = query.in('category_id', settings.category_ids);
+      if (allowedRegistrationIds) query = query.in('id', allowedRegistrationIds);
+      if (settings.participant_eligibility === 'race_kit_claimed') query = query.not('race_kit_claims', 'is', null);
+      const { data, error } = await query;
       if (error) return { registrations: null, error };
-      const rows = (data ?? []) as unknown as Array<Omit<EligibleRegistration, 'category_name' | 'result'> & { race_categories: { name: string } }>;
-      registrations.push(...rows.map((row) => ({ ...row, category_name: row.race_categories.name, result: null })));
+      const rows = (data ?? []) as unknown as Array<Omit<EligibleRegistration, 'category_name' | 'category_label' | 'result'> & { race_categories: { name: string; category_group_name: string | null; distance_km: number | null }; payments: Array<{ status: string; amount_paid: number; amount_refunded: number }> | null; race_kit_claims: Array<{ id: string }> | null }>;
+      registrations.push(...rows.filter((row) => {
+        const payments = row.payments ?? [];
+        return !payments.some((payment) => payment.status === 'refunded' || (payment.amount_paid > 0 && payment.amount_refunded >= payment.amount_paid));
+      }).map((row) => ({ ...row, category_name: row.race_categories.name, category_label: formatCertificateCategoryLabel(row.race_categories), result: null })));
       if (rows.length < PAGE_SIZE) break;
     }
     return { registrations, error: null };
@@ -56,18 +77,18 @@ async function loadEligibleRegistrations(admin: ReturnType<typeof createAdminCli
       .eq('event_id', eventId).eq('organization_id', organizationId).in('result_batch_id', batchIds)
       .eq('validation_status', 'valid').eq('result_status', 'finished').not('registration_id', 'is', null)
       .order('id').range(offset, offset + PAGE_SIZE - 1);
-    if (settings.eligibility_mode === 'finished_selected_categories') {
-      if (!settings.category_ids?.length) return { registrations: [], error: null };
-      query = query.in('race_category_id', settings.category_ids);
-    }
+    if (settings.category_ids.length) query = query.in('race_category_id', settings.category_ids);
     const { data, error } = await query;
     if (error) return { registrations: null, error };
     resultRows.push(...(data ?? []) as typeof resultRows);
     if ((data?.length ?? 0) < PAGE_SIZE) break;
   }
   const distinctResults = new Map<string, typeof resultRows[number]>();
+  const manuallySelectedIds = new Set(settings.participant_ids ?? []);
+  if (settings.participant_eligibility === 'manually_selected' && !manuallySelectedIds.size) return { registrations: [], error: null };
   for (const result of resultRows) {
     if (result.registration_id && result.participant_display_name && result.race_category_id && result.category_name) {
+      if (settings.participant_eligibility === 'manually_selected' && !manuallySelectedIds.has(result.registration_id)) continue;
       const current = distinctResults.get(result.registration_id);
       if (!current || (batchPriority.get(result.result_batch_id) ?? Number.MAX_SAFE_INTEGER) < (batchPriority.get(current.result_batch_id) ?? Number.MAX_SAFE_INTEGER)) {
         distinctResults.set(result.registration_id, result);
@@ -76,17 +97,29 @@ async function loadEligibleRegistrations(admin: ReturnType<typeof createAdminCli
   }
   const eligibleResults = Array.from(distinctResults.values());
   if (!eligibleResults.length) return { registrations: [], error: null };
+  const categoryIds = Array.from(new Set(eligibleResults.map((result) => result.race_category_id).filter((id): id is string => Boolean(id))));
+  const { data: categoryRows, error: categoryError } = await admin.from('race_categories')
+    .select('id,name,category_group_name,distance_km').eq('event_id', eventId).in('id', categoryIds);
+  if (categoryError) return { registrations: null, error: categoryError };
+  const categoryById = new Map((categoryRows ?? []).map((category) => [category.id, category]));
   const ids = eligibleResults.map((result) => result.registration_id as string);
   const { data: registrations, error } = await admin.from('registrations')
-    .select('id,registration_number,user_id,email,first_name,middle_name,last_name,category_id,status')
+    .select('id,registration_number,user_id,email,first_name,middle_name,last_name,category_id,status,payments(status,amount_paid,amount_refunded),race_kit_claims(id)')
     .eq('event_id', eventId).eq('status', 'confirmed').in('id', ids);
   if (error) return { registrations: null, error };
-  const byId = new Map((registrations ?? []).map((registration) => [registration.id, registration]));
+  const eligibleRegistrationRows = registrations as unknown as Array<(typeof registrations extends Array<infer T> ? T : never) & { race_kit_claims: Array<{ id: string }> | null }>;
+  const byId = new Map((eligibleRegistrationRows ?? []).map((registration) => [registration.id, registration]));
   return {
     registrations: eligibleResults.flatMap((result) => {
       const registration = byId.get(result.registration_id as string);
       if (!registration) return [];
-      return [{ ...registration, category_id: result.race_category_id as string, category_name: result.category_name as string, result: {
+      const payments = Array.isArray(registration.payments) ? registration.payments : registration.payments ? [registration.payments] : [];
+      if (payments.some((payment) => payment.status === 'refunded' || (payment.amount_paid > 0 && payment.amount_refunded >= payment.amount_paid))) return [];
+      if (settings.participant_eligibility === 'race_kit_claimed' && !registration.race_kit_claims?.length) return [];
+      const category = categoryById.get(result.race_category_id as string);
+      const categoryName = category?.name ?? result.category_name as string;
+      const categoryLabel = category ? formatCertificateCategoryLabel(category) : categoryName;
+      return [{ ...registration, category_id: result.race_category_id as string, category_name: categoryName, category_label: categoryLabel, result: {
         id: result.id,
         bib_id: result.bib_id,
         bib_code: result.bib_code,
@@ -100,6 +133,11 @@ async function loadEligibleRegistrations(admin: ReturnType<typeof createAdminCli
 }
 
 export async function POST(request: Request, { params }: { params: { eventId: string } }) {
+  const requestUrl = new URL(request.url);
+  const preflight = requestUrl.searchParams.get('preview') === '1';
+  const requestBody = await request.json().catch(() => ({})) as { registration_id?: unknown; confirm_issuance?: unknown };
+  const requestedRegistrationId = typeof requestBody.registration_id === 'string' ? requestBody.registration_id : null;
+  if (!preflight && requestBody.confirm_issuance !== true) return NextResponse.json({ error: 'Confirm certificate issuance before continuing.' }, { status: 400 });
   const context = await loadAuthContext();
   if (!context) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
   const supabase = await createClient();
@@ -107,6 +145,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     .select('id,organization_id,name,event_date,venue,logo_url').eq('id', params.eventId)
     .maybeSingle();
   if (eventError || !event) return NextResponse.json({ error: 'Event could not be loaded' }, { status: eventError ? 500 : 404 });
+  if (!event.event_date || new Date(`${event.event_date}T23:59:59+08:00`).getTime() > Date.now()) return NextResponse.json({ error: 'Certificates can only be issued after the event has ended.' }, { status: 409 });
   const membership = context.memberships.find((item) => item.organization_id === event.organization_id);
   if (!membership || !(await hasPermission(membership.organization_id, 'manage_certificates', params.eventId))) {
     return NextResponse.json({ error: 'Certificate permission required' }, { status: 403 });
@@ -115,7 +154,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   const admin = createAdminClient();
   const [{ data: settings, error: settingsError }, { data: organization, error: organizationError }] = await Promise.all([
     admin.from('event_certificate_settings')
-      .select('id,enabled,template_id,certificate_title,event_logo_reference,organizer_logo_reference,signature_image_reference,signatory_name,signatory_position,certificate_message,eligibility_mode,sponsor_logo_config,event_certificate_categories(race_category_id)')
+      .select('id,enabled,template_id,certificate_title,event_logo_reference,organizer_logo_reference,signature_image_reference,signatory_name,signatory_position,certificate_message,eligibility_mode,certificate_type,participant_eligibility,sponsor_logo_config,event_certificate_categories(race_category_id),event_certificate_selected_participants(registration_id)')
       .eq('event_id', params.eventId).eq('organization_id', event.organization_id).maybeSingle(),
     admin.from('organizations').select('name,logo_url').eq('id', event.organization_id).maybeSingle(),
   ]);
@@ -124,11 +163,14 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     return NextResponse.json({ error: 'Certificate settings could not be loaded. Apply the pending certificate module migrations.' }, { status: 500 });
   }
   if (!settings?.enabled || !settings.template_id) return NextResponse.json({ error: 'Enable certificates and save a template before issuing them.' }, { status: 409 });
-  const eligibleSettings = {
-    eligibility_mode: settings.eligibility_mode,
-    category_ids: settings.eligibility_mode === 'finished_selected_categories'
-      ? settings.event_certificate_categories.map((item) => item.race_category_id)
-      : [],
+  const eligibleSettings: Parameters<typeof loadEligibleRegistrations>[3] = {
+    settings_id: settings.id,
+    category_ids: settings.event_certificate_categories.map((item) => item.race_category_id),
+    certificate_type: settings.certificate_type === 'completion' ? 'completion' : 'participation',
+    participant_eligibility: settings.participant_eligibility === 'confirmed_participants' || settings.participant_eligibility === 'verified_finishers' || settings.participant_eligibility === 'manually_selected' || settings.participant_eligibility === 'race_kit_claimed'
+      ? settings.participant_eligibility
+      : settings.eligibility_mode === 'organizer_defined' ? 'confirmed_participants' : 'verified_finishers',
+    participant_ids: settings.event_certificate_selected_participants.map((item) => item.registration_id),
   };
 
   const { data: template, error: templateError } = await admin.from('certificate_templates')
@@ -139,14 +181,12 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     console.error('Certificate template lookup failed', templateError);
     return NextResponse.json({ error: 'The selected certificate template is unavailable.' }, { status: 409 });
   }
-  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
-    return NextResponse.json({ error: 'Certificate email delivery is not configured. Contact RaceDeck support before issuing certificates.' }, { status: 503 });
-  }
-
   const layout = readCertificateLayout(settings.sponsor_logo_config);
-  const backgroundReference = layout.background_reference ?? template.background_asset_reference;
-  const eventLogoReference = settings.event_logo_reference ?? event.logo_url ?? template.event_logo_reference;
-  const organizerLogoReference = settings.organizer_logo_reference ?? organization?.logo_url ?? template.organizer_logo_reference;
+  const customMode = layout.template_mode === 'custom';
+  if (customMode && !layout.custom_template_reference) return NextResponse.json({ error: 'Upload a custom certificate template before issuing certificates.' }, { status: 409 });
+  const backgroundReference = customMode ? layout.custom_template_reference : layout.background_reference ?? template.background_asset_reference;
+  const eventLogoReference = customMode ? null : settings.event_logo_reference ?? event.logo_url ?? template.event_logo_reference;
+  const organizerLogoReference = customMode ? null : settings.organizer_logo_reference ?? organization?.logo_url ?? template.organizer_logo_reference;
   const signatories = layout.signatories.length ? layout.signatories : (settings.signatory_name || settings.signatory_position || settings.signature_image_reference || template.signatory_name || template.signatory_position || template.signature_image_reference ? [{
     id: 'primary-signatory',
     name: settings.signatory_name ?? template.signatory_name ?? '',
@@ -176,11 +216,20 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     console.error('Eligible participants could not be loaded for certificates', eligibleError);
     return NextResponse.json({ error: 'Eligible participants could not be loaded.' }, { status: 500 });
   }
-  const participants = eligibleRegistrations.length;
-  const withEmail = eligibleRegistrations.filter((registration) => registration.email && isEmailAddress(registration.email));
-  if (!withEmail.length) return NextResponse.json({ error: 'No eligible participants have a valid email address. Update participant emails before issuing certificates.' }, { status: 409 });
+  const selectedRegistrations = requestedRegistrationId
+    ? eligibleRegistrations.filter((registration) => registration.id === requestedRegistrationId)
+    : eligibleRegistrations;
+  if (requestedRegistrationId && !selectedRegistrations.length) return NextResponse.json({ error: 'This participant does not meet the saved certificate eligibility settings.' }, { status: 409 });
+  const participants = selectedRegistrations.length;
+  const newCertificates = selectedRegistrations.filter((registration) => !existingByRegistration.has(registration.id)).length;
+  if (preflight) return NextResponse.json({ eligible_participants: participants, new_certificates: newCertificates, already_issued: participants - newCertificates });
+  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
+    return NextResponse.json({ error: 'Certificate email delivery is not configured. Contact RaceDeck support before issuing certificates.' }, { status: 503 });
+  }
+  if (!newCertificates) return NextResponse.json({ participants, certificates_issued: 0, emails_queued: 0, already_issued: participants, missing_email: 0, audit_recorded: true });
+  const withEmail = selectedRegistrations.filter((registration) => registration.email && isEmailAddress(registration.email));
 
-  const eligibleRegistrationIds = new Set(withEmail.map((registration) => registration.id));
+  const eligibleRegistrationIds = new Set(selectedRegistrations.map((registration) => registration.id));
   for (const [registrationId, certificate] of Array.from(existingByRegistration.entries())) {
     if (certificate.status !== 'generated' || !eligibleRegistrationIds.has(registrationId)) continue;
     const { data: issuedCertificate, error: issueError } = await admin.from('certificates').update({
@@ -203,8 +252,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   let issued = previouslyGenerated;
   let queued = 0;
   const missingEmail = participants - withEmail.length;
-  for (let offset = 0; offset < withEmail.length; offset += PAGE_SIZE) {
-    const registrations = withEmail.slice(offset, offset + PAGE_SIZE);
+  for (let offset = 0; offset < selectedRegistrations.length; offset += PAGE_SIZE) {
+    const registrations = selectedRegistrations.slice(offset, offset + PAGE_SIZE);
     const missing = registrations.filter((registration) => !existingByRegistration.has(registration.id));
     for (let index = 0; index < missing.length; index += 100) {
       const batch = missing.slice(index, index + 100);
@@ -216,8 +265,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
           participant,
           event: event.name,
           venue: event.venue ?? '',
-          category: registration.category_name,
-          date: event.event_date ? new Date(`${event.event_date}T12:00:00+08:00`).toLocaleDateString('en-PH', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Manila' }) : '',
+          category: registration.category_label,
+          date: event.event_date ? new Date(`${event.event_date}T12:00:00+08:00`).toLocaleDateString('en-PH', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Manila' }) : '',
           bib: registration.result?.bib_code ?? '',
           finishTime: registration.result?.gun_time ?? '',
           rank: registration.result?.overall_rank ? String(registration.result.overall_rank) : '',
@@ -229,11 +278,15 @@ export async function POST(request: Request, { params }: { params: { eventId: st
           signatories,
           signatoryPositions: layout.signatory_positions,
           elementPositions: layout.element_positions,
-          hiddenComponents: layout.hidden_components,
+          hiddenComponents: customMode ? Array.from(new Set([...layout.hidden_components, 'eventLogo', 'organizerLogo', 'eventName', 'templateName', 'certificateTitle', 'presentation', 'eventDetails', 'raceResults', 'certificateMessage', 'signatories'])) : layout.hidden_components,
+          templateMode: layout.template_mode,
           contentOverrides: layout.content_overrides,
           elementProperties: layout.element_properties,
-          title: settings.certificate_title || (settings.eligibility_mode === 'organizer_defined' ? 'Certificate of Participation' : 'Certificate of Completion'),
-          presentation: settings.eligibility_mode === 'organizer_defined' ? 'In recognition of your participation in' : 'For successfully completing',
+          title: settings.certificate_title || (settings.certificate_type === 'completion' ? 'Certificate of Completion' : 'Certificate of Participation'),
+          presentation: 'Proudly presented to',
+          recognition: settings.certificate_type === 'participation'
+            ? `For participating in the ${layout.content_overrides.eventName || event.name}`
+            : `For successfully completing the ${layout.content_overrides.eventName || event.name}`,
           message: settings.certificate_message ?? template.certificate_message ?? '',
           templateName: template.name,
           templateVersion: template.version,
@@ -266,7 +319,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
           template_snapshot: snapshot,
           document_storage_reference: null,
           generated_by: context.user.id,
-          generation_metadata: { certificate_type: registration.result ? 'achievement' : 'participation', template_name: template.name },
+          generation_metadata: { certificate_type: settings.certificate_type, template_name: template.name },
           status: 'issued' as const,
         };
       });
@@ -310,6 +363,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     }
 
     const emailRows = registrations.flatMap((registration) => {
+      if (!registration.email || !isEmailAddress(registration.email)) return [];
       const certificate = existingByRegistration.get(registration.id);
       if (!certificate) return [];
       const downloadUrl = new URL(`/api/certificates/${certificate.verification_token}`, request.url).toString();
@@ -344,8 +398,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     event_id: params.eventId,
     action: 'certificates_issued',
     resource_type: 'certificate',
-    new_values: { eligibility_mode: settings.eligibility_mode, eligible_participants: participants, certificates_issued: issued, emails_queued: queued, missing_email: missingEmail },
+    new_values: { certificate_type: settings.certificate_type, participant_eligibility: settings.participant_eligibility, eligible_participants: participants, certificates_issued: issued, emails_queued: queued, missing_email: missingEmail, requested_registration_id: requestedRegistrationId },
   });
   if (auditError) console.error('Certificate issuance audit record could not be written', auditError);
-  return NextResponse.json({ participants, certificates_issued: issued, emails_queued: queued, missing_email: missingEmail, already_issued: Math.max(withEmail.length - issued, 0), audit_recorded: !auditError }, { status: 200 });
+  return NextResponse.json({ participants, certificates_issued: issued, emails_queued: queued, missing_email: missingEmail, already_issued: Math.max(participants - issued, 0), audit_recorded: !auditError }, { status: 200 });
 }
