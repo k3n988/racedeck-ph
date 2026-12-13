@@ -10,7 +10,7 @@ async function run(request: Request) {
   return NextResponse.json({ jobs, failed }, { status: failed ? 207 : 200 });
 }
 
-// Vercel Cron invokes configured routes with GET requests.
+// Supabase Cron invokes this endpoint over HTTPS with the CRON_SECRET bearer token.
 export async function GET(request: Request) {
   return run(request);
 }
