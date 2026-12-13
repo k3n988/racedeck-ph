@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AdminPage, DataTable, Money, StatusBadge } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dateTime = (value: string) => new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' });
 
 export default async function AdminParticipantDetails({ params }: { params: { participantId: string } }) {
+  await requireInternalRoleManagement();
   if (!UUID.test(params.participantId)) notFound();
   const db = createAdminClient();
   const result = await db.from('registrations').select('id,registration_number,user_id,checkout_group_id,first_name,middle_name,last_name,gender,birthdate,email,mobile,address,emergency_contact_name,emergency_contact_number,emergency_contact_relationship,shirt_size,competition_classification,status,created_at,events(id,name,event_date),race_categories(name,distance_km,registration_fee,early_bird_fee,early_bird_deadline),bibs!registrations_bib_id_fkey(bib_code),payments(id,status,amount_due,amount_paid,amount_refunded,currency,metadata,created_at)').eq('id', params.participantId).maybeSingle();

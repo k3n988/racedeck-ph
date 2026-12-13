@@ -4,6 +4,7 @@ import { CreditCard } from 'lucide-react';
 import { AdminPage, AdminPagination, DataTable, Money, StatusBadge } from '@/components/admin/admin-ui';
 import { adminDateRange, adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import TransactionFilters from './transaction-filters';
 
 export const dynamic = 'force-dynamic';
@@ -16,6 +17,7 @@ const shortenName = (value: string) => {
 };
 
 export default async function AdminTransactionsPage({ searchParams }: { searchParams?: { q?: string; status?: string; from?: string; to?: string; page?: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const status = STATUSES.find((value) => value === searchParams?.status) ?? 'all';

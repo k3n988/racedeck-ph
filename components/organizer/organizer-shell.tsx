@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { RegistrationsHeaderContext, type RegistrationHeaderActions, useRegistrationsHeader } from './registrations-header-context';
+import type { OrganizerOnboardingStatus } from '@/lib/auth/organizer-onboarding';
 
 const navigationGroups: { label?: string; items: { label: string; href: string; icon: LucideIcon }[] }[] = [
   { items: [{ label: 'Dashboard', href: '/organizer/dashboard', icon: LayoutDashboard }] },
@@ -63,7 +64,7 @@ function pageTitle(pathname: string) {
   return routeLabels[segment] ?? segment.replaceAll('-', ' ');
 }
 
-function OrganizerShellContent({ children, email, organizationId, displayName, organizationRole, avatarUrl }: { children: React.ReactNode; email?: string; organizationId: string; displayName: string; organizationRole: string; avatarUrl?: string | null }) {
+function OrganizerShellContent({ children, email, organizationId, displayName, organizationRole, avatarUrl, onboardingStatus }: { children: React.ReactNode; email?: string; organizationId: string; displayName: string; organizationRole: string; avatarUrl?: string | null; onboardingStatus?: OrganizerOnboardingStatus | null }) {
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -83,6 +84,19 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
     ? `/organizer/events/${eventIdForPreview}/preview`
     : null;
   const settingsActive = settingsItems.some(({ href }) => pathname === href || pathname.startsWith(`${href}/`));
+  const setupIncomplete = Boolean(onboardingStatus && !onboardingStatus.complete);
+  const visibleNavigationGroups = setupIncomplete
+    ? [
+        { label: 'First-time setup', items: [
+          { label: 'My Account', href: '/organizer/account', icon: UserRound },
+          { label: 'Organization details', href: '/organizer/organization', icon: Building2 },
+        ] },
+        { label: 'Help', items: [{ label: 'Report an issue', href: '/organizer/report-issue', icon: LifeBuoy }] },
+      ]
+    : navigationGroups;
+  const visibleSettingsItems = setupIncomplete
+    ? settingsItems.filter(({ href }) => href === '/organizer/organization')
+    : settingsItems;
 
   const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
   const updateEventFilters = useCallback((key: string, value: string) => {
@@ -192,7 +206,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
         </div>
 
         <nav className="scrollbar-hidden min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 pb-5 pt-4" aria-label="Main menu">
-          {navigationGroups.map((group, index) => (
+          {visibleNavigationGroups.map((group, index) => (
             <div key={`${group.label ?? 'main'}-${index}`}>
               {group.label && <p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-white/45">{group.label}</p>}
               <div className="space-y-1">
@@ -230,7 +244,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
             </button>
             {settingsOpen && (
               <div id="organizer-settings-links" className="ml-4 mt-1 space-y-1 border-l border-white/15 pl-3">
-                {settingsItems.map(({ label, href, icon: Icon }) => {
+                {visibleSettingsItems.map(({ label, href, icon: Icon }) => {
                   const active = pathname === href || pathname.startsWith(`${href}/`);
                   return (
                     <Link key={href} href={href} onClick={closeMobileNav} aria-current={active ? 'page' : undefined} className={`flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-400 ${active ? 'bg-orange-500/15 font-semibold text-orange-200' : 'text-white/65 hover:bg-white/10 hover:text-white'}`}>
@@ -301,13 +315,24 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
 
           </div>
         </header>
-        <div id="organizer-main-content" className="min-w-0">{children}</div>
+        <div id="organizer-main-content" className="min-w-0">
+          {setupIncomplete && onboardingStatus && <section aria-labelledby="organizer-setup-title" className="mx-4 mt-4 rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-950 sm:mx-6 sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div><h2 id="organizer-setup-title" className="font-bold">Complete your organizer setup</h2><p className="mt-1 text-orange-900">Finish your account and organization details before you manage events or payments.</p></div>
+              <div className="flex flex-wrap gap-2">
+                {!onboardingStatus.accountComplete && <Link href="/organizer/account?setup=required" className="inline-flex min-h-9 items-center rounded-lg bg-orange-600 px-3 text-sm font-bold text-white hover:bg-orange-700">Complete account</Link>}
+                {!onboardingStatus.organizationComplete && <Link href="/organizer/organization?setup=required" className="inline-flex min-h-9 items-center rounded-lg border border-orange-300 bg-white px-3 text-sm font-bold text-orange-800 hover:bg-orange-100">Complete organization</Link>}
+              </div>
+            </div>
+          </section>}
+          {children}
+        </div>
       </div>
     </div>
   );
 }
 
-export default function OrganizerShell({ children, email, organizationId, displayName, organizationRole, avatarUrl }: { children: React.ReactNode; email?: string; organizationId: string; displayName: string; organizationRole: string; avatarUrl?: string | null }) {
+export default function OrganizerShell({ children, email, organizationId, displayName, organizationRole, avatarUrl, onboardingStatus }: { children: React.ReactNode; email?: string; organizationId: string; displayName: string; organizationRole: string; avatarUrl?: string | null; onboardingStatus?: OrganizerOnboardingStatus | null }) {
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [actions, setActions] = useState<RegistrationHeaderActions | null>(null);
@@ -316,7 +341,7 @@ export default function OrganizerShell({ children, email, organizationId, displa
   const [headerAction, setHeaderAction] = useState<React.ReactNode | null>(null);
   return (
     <RegistrationsHeaderContext.Provider value={{ fromDate, toDate, setFromDate, setToDate, actions, setActions, dashboardControls, setDashboardControls, reportsControls, setReportsControls, headerAction, setHeaderAction }}>
-        <OrganizerShellContent email={email} organizationId={organizationId} displayName={displayName} organizationRole={organizationRole} avatarUrl={avatarUrl}>{children}</OrganizerShellContent>
+        <OrganizerShellContent email={email} organizationId={organizationId} displayName={displayName} organizationRole={organizationRole} avatarUrl={avatarUrl} onboardingStatus={onboardingStatus}>{children}</OrganizerShellContent>
     </RegistrationsHeaderContext.Provider>
   );
 }

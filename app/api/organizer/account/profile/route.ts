@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { loadAuthContext } from '@/lib/auth/permissions';
 import { createClient } from '@/lib/supabase/server';
+import { syncOrganizerOnboardingStatus } from '@/lib/auth/organizer-onboarding';
 
 const profileSchema = z.object({
   first_name: z.string().trim().min(1).max(80),
@@ -26,5 +27,11 @@ export async function PATCH(request: Request) {
     updated_at: new Date().toISOString(),
   }).eq('id', context.user.id).select('first_name,last_name,mobile').maybeSingle();
   if (error || !data) return NextResponse.json({ error: 'Your profile could not be saved. Please try again.' }, { status: 500 });
-  return NextResponse.json({ profile: data });
+  try {
+    const setupComplete = await syncOrganizerOnboardingStatus(context.user.id);
+    return NextResponse.json({ profile: data, next: setupComplete === false ? '/organizer/organization?setup=required' : null });
+  } catch (syncError) {
+    console.error('Organizer onboarding status could not be synchronized', syncError);
+    return NextResponse.json({ profile: data });
+  }
 }

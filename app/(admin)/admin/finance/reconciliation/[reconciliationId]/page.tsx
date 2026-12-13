@@ -2,12 +2,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AdminPage, Money, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 
 export const dynamic = 'force-dynamic';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) : 'Not recorded';
 
 export default async function ReconciliationDetails({ params }: { params: { reconciliationId: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   if (!UUID.test(params.reconciliationId)) notFound();
   const db = createAdminClient();
   const result = await db.from('finance_reconciliation_records').select('id,reconciliation_reference,organization_id,reconciliation_period_start,reconciliation_period_end,gateway_provider,gateway_reported_gross_amount,recorded_gross_payments,refunds_amount,net_collected_amount,gateway_reported_net_collected_amount,platform_fees_amount,processing_fees_amount,other_adjustments_amount,organizer_split_amount,discrepancy_amount,discrepancy_status,status,reconciled_by,reconciled_at,notes,created_at,updated_at,organizations(name)').eq('id', params.reconciliationId).maybeSingle();

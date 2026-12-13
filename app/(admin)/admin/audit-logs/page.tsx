@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { FileClock, TriangleAlert } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import { AdminPage, AdminPagination, DataTable, StatCard } from '@/components/admin/admin-ui';
 import { adminDateRange, adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import AuditLogFilters from './audit-log-filters';
@@ -13,6 +14,7 @@ const dateTime = (value: string) => new Date(value).toLocaleString('en-PH', { ti
 const abbreviate = (value: string | null) => value ? `${value.slice(0, 8)}…` : '—';
 
 export default async function AdminAuditLogsPage({ searchParams }: { searchParams?: { q?: string; module?: string; from?: string; to?: string; page?: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const resourceType = modules.find((value) => value === searchParams?.module);

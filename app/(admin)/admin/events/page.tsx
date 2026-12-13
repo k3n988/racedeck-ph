@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { CalendarDays } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import { AdminPage, AdminPagination, DataTable, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import EventFilters from './event-filters';
 
@@ -13,6 +14,7 @@ const EVENT_FILTERS = ['all', 'review:not_submitted', 'review:pending_review', '
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function AdminEventsPage({ searchParams }: { searchParams?: { review?: string; status?: string; q?: string; event?: string; page?: string; rows?: string } }) {
+  await requireInternalRoleManagement();
   const db = createAdminClient();
   const statusFilter = EVENT_FILTERS.find((value) => value === searchParams?.status) ?? 'all';
   const eventId = UUID.test(searchParams?.event ?? '') ? searchParams!.event! : '';
@@ -72,7 +74,7 @@ export default async function AdminEventsPage({ searchParams }: { searchParams?:
         <td className="whitespace-nowrap px-4 py-3 text-sm text-slate-600">{new Date(event.event_date).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila' })}</td>
         <td className="px-4 py-3"><StatusBadge value={event.review_status} /></td>
         <td className="px-4 py-3"><StatusBadge value={event.lifecycle_status} /></td>
-        <td className="whitespace-nowrap px-4 py-3"><Link href={`/admin/events/${event.id}`} className="font-bold text-orange-600 hover:underline">{event.review_status === 'pending_review' ? 'Review' : 'View'} ?</Link></td>
+        <td className="whitespace-nowrap px-4 py-3"><Link href={`/admin/events/${event.id}`} className="font-bold text-orange-600 hover:underline">{event.review_status === 'pending_review' ? 'Review' : 'View'} &rarr;</Link></td>
       </tr>) : <tr><td colSpan={8} className="px-4 py-10 text-center"><div className="mx-auto flex max-w-md flex-col items-center"><span className="grid h-12 w-12 place-items-center rounded-full bg-slate-100 text-slate-500"><CalendarDays size={23} aria-hidden="true" /></span><p className="mt-3 font-bold text-[#071b41]">{search ? 'No events match this search' : pendingOnly ? 'Review queue is clear' : statusFilter !== 'all' ? 'No events match this status' : 'No events yet'}</p><p className="mt-1 text-sm text-slate-500">{search ? 'Try another event name.' : pendingOnly ? 'New organizer submissions will appear here.' : statusFilter !== 'all' ? 'Choose another event status or clear the filters.' : 'Events will appear when organizers create them.'}</p>{(search || statusFilter !== 'all' || eventId) && <Link href={pendingOnly ? '/admin/events?review=pending_review' : '/admin/events'} className="mt-4 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:border-orange-400">Clear filters</Link>}</div></td></tr>}
     </DataTable>}
 

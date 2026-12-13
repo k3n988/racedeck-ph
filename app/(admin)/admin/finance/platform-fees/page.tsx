@@ -4,6 +4,7 @@ import { CreditCard } from 'lucide-react';
 import { AdminPage, AdminPagination, DataTable, Money, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import { adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import PlatformFeeFilters from './platform-fee-filters';
 
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const date = (value: string | null) => value ? new Date(value).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' }) : '—';
 
 export default async function AdminPlatformFeesPage({ searchParams }: { searchParams?: { q?: string; status?: string; page?: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const status = statuses.find((item) => item === searchParams?.status);

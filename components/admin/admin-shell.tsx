@@ -21,6 +21,7 @@ const groups = [
     { label: 'Refunds', href: '/admin/finance/refunds', icon: RotateCcw },
     { label: 'Platform Fees', href: '/admin/finance/platform-fees', icon: Percent },
     { label: 'Reconciliation', href: '/admin/finance/reconciliation', icon: Scale },
+    { label: 'Payment Operations', href: '/admin/payment-operations', icon: CreditCard },
   ] },
   { label: 'Platform', items: [
     { label: 'Email Delivery', href: '/admin/email-delivery', icon: Mail },
@@ -44,7 +45,7 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
     ...group,
     items: group.items.filter(({ href }) => {
       if (hasAdminAccess) return true;
-      if (href.startsWith('/admin/finance/')) return internalRoles.includes('finance');
+      if (href.startsWith('/admin/finance/') || href === '/admin/payment-operations') return internalRoles.includes('finance');
       if (href === '/admin/support' || href === '/admin/issues') return internalRoles.includes('support');
       if (href === '/admin/audit-logs') return internalRoles.includes('finance');
       return false;

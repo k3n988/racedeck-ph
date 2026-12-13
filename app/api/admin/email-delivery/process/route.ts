@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
-import { requireInternalAccess } from '@/lib/auth/rbac';
+import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { processEmailQueue } from '@/lib/email/email.service';
 
 export async function POST() {
-  const context = await requireInternalAccess();
+  const access = await requireInternalApiRoles(['admin', 'super_admin']);
+  if ('response' in access) return access.response;
+  const context = access.context;
   try {
     const result = await processEmailQueue(25);
     const admin = createAdminClient();

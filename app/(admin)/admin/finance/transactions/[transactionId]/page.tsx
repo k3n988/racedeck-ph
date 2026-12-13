@@ -2,12 +2,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AdminPage, DataTable, Money, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 
 export const dynamic = 'force-dynamic';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dateTime = (value: string) => new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' });
 
 export default async function AdminTransactionDetails({ params }: { params: { transactionId: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   if (!UUID.test(params.transactionId)) notFound();
   const db = createAdminClient();
   const result = await db.from('payments').select('id,registration_id,event_id,organization_id,amount_due,amount_paid,amount_refunded,currency,status,gateway,gateway_payment_id,failure_code,failure_message,created_at,paid_at,updated_at,registrations(first_name,middle_name,last_name,email,registration_number,status),events(name,event_date),organizations(name)').eq('id', params.transactionId).maybeSingle();

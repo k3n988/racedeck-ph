@@ -1,0 +1,15 @@
+<div style="margin:0;background:#f7f8fb;padding:32px 16px;font-family:Arial,sans-serif;color:#0b2348">
+  <div style="max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;background:#fff;padding:32px">
+    <p style="margin:0 0 8px;color:#ea580c;font-size:13px;font-weight:700;letter-spacing:2px;text-transform:uppercase">RaceDeck PH</p>
+    <h1 style="margin:0 0 18px;font-size:24px;line-height:1.25">You're invited to join RaceDeck PH</h1>
+    {{ if eq .Data.racedeck_invite_flow "organizer" }}
+    <p style="margin:0 0 16px;color:#475569;line-height:1.6">You have been invited to create an organizer account on RaceDeck PH.</p>
+    <p style="margin:0 0 24px;color:#475569;line-height:1.6">Accept your invitation, create your password, and complete your organizer profile to start managing your race events.</p>
+    <a href="{{ .RedirectTo }}&amp;token_hash={{ .TokenHash }}&amp;type=invite" style="display:inline-block;border-radius:9px;background:#ea580c;padding:13px 20px;color:#fff;font-size:15px;font-weight:700;text-decoration:none">Accept Invitation</a>
+    {{ else }}
+    <p style="margin:0 0 16px;color:#475569;line-height:1.6">You have been invited to join RaceDeck PH. Accept the invitation to finish setting up your account and access the role assigned to you.</p>
+    <a href="{{ .ConfirmationURL }}" style="display:inline-block;border-radius:9px;background:#ea580c;padding:13px 20px;color:#fff;font-size:15px;font-weight:700;text-decoration:none">Accept Invitation</a>
+    {{ end }}
+    <p style="margin:24px 0 0;border-top:1px solid #e2e8f0;padding-top:18px;color:#64748b;font-size:13px;line-height:1.6">If you weren't expecting this invitation, you can ignore this email. Do not forward the invitation link; it is private to your email address and expires.</p>
+  </div>
+</div>

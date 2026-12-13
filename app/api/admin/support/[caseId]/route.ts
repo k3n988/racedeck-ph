@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireInternalAccess } from '@/lib/auth/rbac';
+import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const updateSchema = z.object({
@@ -10,7 +10,9 @@ const updateSchema = z.object({
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function PATCH(request: Request, { params }: { params: { caseId: string } }) {
-  const context = await requireInternalAccess();
+  const access = await requireInternalApiRoles(['support', 'admin', 'super_admin']);
+  if ('response' in access) return access.response;
+  const context = access.context;
   if (!uuid.test(params.caseId)) return NextResponse.json({ error: 'Invalid case reference.' }, { status: 400 });
   const parsed = updateSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'Enter a valid status and resolution note.' }, { status: 400 });

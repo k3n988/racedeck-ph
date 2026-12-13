@@ -4,6 +4,7 @@ import { requireOrganizationContext } from '@/lib/auth/rbac';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
+import { syncOrganizerOnboardingStatus } from '@/lib/auth/organizer-onboarding';
 
 const countryCodes = new Set(ORGANIZATION_COUNTRY_CODES);
 const validTimezone = (timezone: string) => {
@@ -63,7 +64,7 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
-  const { membership } = await requireOrganizationContext();
+  const { context, membership } = await requireOrganizationContext();
   if (membership.role !== 'owner') return NextResponse.json({ error: 'Owner permission required' }, { status: 403 });
 
   const parsed = profileSchema.safeParse(await request.json().catch(() => null));
@@ -88,6 +89,9 @@ export async function PUT(request: Request) {
     console.error('Organization profile save failed', error);
     return NextResponse.json({ error: process.env.NODE_ENV === 'development' ? `Organization details could not be saved: ${error.message}` : 'Organization details could not be saved' }, { status: 500 });
   }
+  let setupComplete: boolean | null = null;
+  try { setupComplete = await syncOrganizerOnboardingStatus(context.user.id); }
+  catch (syncError) { console.error('Organizer onboarding status could not be synchronized', syncError); }
   const socialLinks = data.social_links && typeof data.social_links === 'object' && !Array.isArray(data.social_links) ? data.social_links : {};
-  return NextResponse.json({ ...data, facebook_url: typeof socialLinks.facebook === 'string' ? socialLinks.facebook : '' });
+  return NextResponse.json({ ...data, facebook_url: typeof socialLinks.facebook === 'string' ? socialLinks.facebook : '', setupComplete });
 }

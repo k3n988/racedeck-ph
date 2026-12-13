@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
-import { requireInternalAccess } from '@/lib/auth/rbac';
+import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { recoverPayMongoWebhooks } from '@/lib/payments/webhook-recovery.service';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export async function POST(_request: Request, { params }: { params: { webhookId: string } }) {
-  await requireInternalAccess();
+  const access = await requireInternalApiRoles(['finance', 'admin', 'super_admin']);
+  if ('response' in access) return access.response;
   const admin = createAdminClient();
   const { data: event } = await admin.from('payment_webhook_events').select('id,status').eq('id', params.webhookId).eq('gateway', 'paymongo').maybeSingle();
   if (!event) return NextResponse.json({ error: 'Payment webhook event not found' }, { status: 404 });

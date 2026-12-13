@@ -5,6 +5,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 const types = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const PRIVATE_CERTIFICATE_BUCKET = 'certificate-originals';
+const uploadKinds = new Set(['logo', 'banner', 'poster', 'route_map', 'content_image', 'sponsor_logo', 'size_chart', 'race_kit_image', 'merchandise', 'certificate_asset', 'certificate_original']);
 
 export async function GET(request: Request, { params }: { params: { eventId: string } }) {
   const auth = await requireOrganizerPermission('manage_certificates', params.eventId);
@@ -22,9 +23,16 @@ export async function GET(request: Request, { params }: { params: { eventId: str
 
 export async function POST(request: Request, { params }: { params: { eventId: string } }) {
   const requestedKind = new URL(request.url).searchParams.get('kind');
-  const auth = await requireOrganizerPermission(requestedKind === 'certificate_asset' || requestedKind === 'certificate_original' ? 'manage_certificates' : 'edit_events', params.eventId);
+  if (!requestedKind || !uploadKinds.has(requestedKind)) return NextResponse.json({ error: 'Choose a valid upload type.' }, { status: 400 });
+  const requiredPermission = requestedKind === 'certificate_asset' || requestedKind === 'certificate_original' ? 'manage_certificates' : 'edit_events';
+  const auth = await requireOrganizerPermission(requiredPermission, params.eventId);
   if ('response' in auth) return auth.response;
   try {
+    const form = await request.formData();
+    const kind = form.get('kind');
+    const file = form.get('file');
+    if (kind !== requestedKind) return NextResponse.json({ error: 'Upload type does not match the requested asset type.' }, { status: 400 });
+    if (!(file instanceof File) || !file.size || file.size > 10 * 1024 * 1024 || !types.has(file.type)) return NextResponse.json({ error: 'Upload a JPG, PNG, or WEBP image up to 10 MB.' }, { status: 400 });
     const { data: event, error: eventError } = await auth.admin.from('events')
       .select('lifecycle_status,review_status')
       .eq('id', params.eventId)
@@ -32,11 +40,6 @@ export async function POST(request: Request, { params }: { params: { eventId: st
       .maybeSingle();
     if (eventError) return errorResponse(eventError, 'Checking event asset access');
     if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
-    const form = await request.formData();
-    const kind = form.get('kind');
-    const file = form.get('file');
-    if (requestedKind && requestedKind !== kind) return NextResponse.json({ error: 'Upload type does not match the requested asset type.' }, { status: 400 });
-    if ((kind !== 'logo' && kind !== 'banner' && kind !== 'poster' && kind !== 'route_map' && kind !== 'content_image' && kind !== 'sponsor_logo' && kind !== 'size_chart' && kind !== 'race_kit_image' && kind !== 'merchandise' && kind !== 'certificate_asset' && kind !== 'certificate_original') || !(file instanceof File) || !file.size || file.size > 10 * 1024 * 1024 || !types.has(file.type)) return NextResponse.json({ error: 'Upload a JPG, PNG, or WEBP image up to 10 MB.' }, { status: 400 });
     const isSponsorLogo = kind === 'sponsor_logo';
     const isCertificateAsset = kind === 'certificate_asset';
     const isCertificateOriginal = kind === 'certificate_original';

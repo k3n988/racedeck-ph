@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireInternalAccess } from '@/lib/auth/rbac';
+import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { requestPayMongoRefund } from '@/lib/payments/refund.service';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { adminDateRange, adminPageNumber, adminSearch } from '@/lib/admin/list-query';
@@ -10,7 +10,8 @@ const PAGE_SIZE = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(request: Request) {
-  await requireInternalAccess();
+  const access = await requireInternalApiRoles(['finance', 'admin', 'super_admin']);
+  if ('response' in access) return access.response;
   const params = new URL(request.url).searchParams;
   const status = params.get('status') ?? '';
   if (status && !(statuses as readonly string[]).includes(status)) return NextResponse.json({ error: 'Choose a valid refund status.' }, { status: 400 });
@@ -47,7 +48,9 @@ const refundInput = z.object({
 });
 
 export async function POST(request: Request) {
-  const context = await requireInternalAccess();
+  const access = await requireInternalApiRoles(['finance', 'admin', 'super_admin']);
+  if ('response' in access) return access.response;
+  const context = access.context;
   const idempotencyKey = request.headers.get('idempotency-key')?.trim();
   if (!idempotencyKey || idempotencyKey.length > 255) return NextResponse.json({ error: 'A valid Idempotency-Key header is required' }, { status: 400 });
   const parsed = refundInput.safeParse(await request.json().catch(() => null));

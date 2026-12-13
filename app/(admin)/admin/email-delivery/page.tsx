@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { AlertTriangle, MailX } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import { AdminPage, AdminPagination, DataTable, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import EmailDeliveryFilters from './email-delivery-filters';
 
@@ -10,6 +11,7 @@ const statuses = ['queued', 'sending', 'delivered', 'failed', 'bounced', 'suppre
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
 export default async function AdminEmailPage({ searchParams }: { searchParams?: { q?: string; status?: string; page?: string } }) {
+  await requireInternalRoleManagement();
   const db = createAdminClient();
   const search = searchParams?.q?.replace(/[^a-zA-Z0-9\s@._-]/g, ' ').trim().slice(0, 100) ?? '';
   const status = statuses.find((item) => item === searchParams?.status);

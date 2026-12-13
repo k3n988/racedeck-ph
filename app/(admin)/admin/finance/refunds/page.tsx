@@ -4,6 +4,7 @@ import { RotateCcw } from 'lucide-react';
 import { AdminPage, AdminPagination, DataTable, Money, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import { adminDateRange, adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import RefundRequestForm from './refund-request-form';
 import RefundFilters from './refund-filters';
 
@@ -14,6 +15,7 @@ const STATUSES = ['all', 'pending', 'processing', 'succeeded', 'failed', 'cancel
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
 export default async function AdminRefundsPage({ searchParams }: { searchParams?: { q?: string; status?: string; from?: string; to?: string; page?: string; payment?: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const status = STATUSES.find((value) => value === searchParams?.status) ?? 'all';
@@ -82,7 +84,7 @@ export default async function AdminRefundsPage({ searchParams }: { searchParams?
         <td className="px-4 py-3"><StatusBadge value={row.status} /></td>
         <td className="break-all px-4 py-3 font-mono text-xs">{row.gateway_refund_id || '?'}</td>
         <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{dateTime(row.created_at)}<span className="block">Processed: {dateTime(row.processed_at)}</span></td>
-        <td className="px-4 py-3"><Link href={`/admin/finance/transactions/${row.payment_id}`} className="font-bold text-orange-600 hover:underline">View payment ?</Link></td>
+        <td className="px-4 py-3"><Link href={`/admin/finance/transactions/${row.payment_id}`} className="font-bold text-orange-600 hover:underline">View payment &rarr;</Link></td>
       </tr>) : <tr><td colSpan={8} className="px-4 py-10 text-center"><div className="mx-auto flex max-w-md flex-col items-center"><RotateCcw size={28} className="text-slate-400" aria-hidden="true" /><p className="mt-3 font-bold text-[#071b41]">No refund records found</p><p className="mt-1 text-sm text-slate-500">{search || status !== 'all' || from || to ? 'Try adjusting the filters.' : 'Refund requests will appear here when they are submitted.'}</p>{(search || status !== 'all' || from || to) && <Link href="/admin/finance/refunds" className="mt-4 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:border-orange-400">Clear filters</Link>}</div></td></tr>}
     </DataTable>}
 

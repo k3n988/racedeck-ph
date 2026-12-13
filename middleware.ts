@@ -7,6 +7,10 @@ const authPrefixes = ['/login', '/organizer-register', '/forgot-password', '/res
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
   const pathname = request.nextUrl.pathname;
+  if (pathname === '/organizer-invite/accept') {
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    response.headers.set('Cache-Control', 'no-store');
+  }
   if (pathname === '/organizer/verification') {
     return NextResponse.redirect(new URL('/organizer/organization', request.url));
   }

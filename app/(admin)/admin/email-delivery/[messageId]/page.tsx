@@ -1,12 +1,14 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import { AdminPage, DataTable, StatusBadge } from '@/components/admin/admin-ui';
 
 export const dynamic = 'force-dynamic';
 const displayTime = (value: string | null) => value ? new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
 export default async function EmailMessageDetailPage({ params }: { params: { messageId: string } }) {
+  await requireInternalRoleManagement();
   const db = createAdminClient();
   const { data: message, error } = await db.from('email_messages').select('id,recipient_email,email_type,subject,status,retry_count,provider_message_id,failure_reason,queued_at,sent_at,delivered_at,updated_at,events(name),organizations(name),registrations(registration_number)').eq('id', params.messageId).maybeSingle();
   if (error) return <AdminPage showHeading title="Email message" description="Inspect the delivery record and provider timeline."><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">Email delivery details could not be loaded.</p></AdminPage>;

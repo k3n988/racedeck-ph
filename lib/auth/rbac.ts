@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { NextResponse } from 'next/server';
 import { redirect } from 'next/navigation';
 import {
   hasInternalRole,
@@ -49,10 +50,28 @@ export async function requireInternalAccess() {
   return context;
 }
 
-export async function requireInternalRoleManagement() {
+/** Enforce internal-role access in a server page/layout before privileged queries run. */
+export async function requireInternalRoles(allowedRoles: readonly InternalRole[]) {
   const context = await requireAuth();
-  if (!context.internalRoles.some((role) => role === 'admin' || role === 'super_admin')) {
+  if (!context.internalRoles.some((role) => allowedRoles.includes(role))) {
     redirect('/login?error=forbidden');
   }
   return context;
+}
+
+/** API route guard for internal roles. Unlike page guards, this returns JSON
+ * errors instead of redirecting a fetch request to the login page. */
+export async function requireInternalApiRoles(allowedRoles: readonly InternalRole[]) {
+  const context = await loadAuthContext();
+  if (!context) {
+    return { response: NextResponse.json({ error: 'Authentication required' }, { status: 401 }) } as const;
+  }
+  if (!context.internalRoles.some((role) => allowedRoles.includes(role))) {
+    return { response: NextResponse.json({ error: 'Permission required' }, { status: 403 }) } as const;
+  }
+  return { context } as const;
+}
+
+export async function requireInternalRoleManagement() {
+  return requireInternalRoles(['admin', 'super_admin']);
 }

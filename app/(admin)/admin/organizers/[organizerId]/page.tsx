@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { Building2, ExternalLink, FileText } from 'lucide-react';
 import { AdminPage, StatusBadge } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import OrganizerReviewActions from './organizer-review-actions';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,7 @@ function webUrl(value: string | null) {
 }
 
 export default async function AdminOrganizerDetails({ params }: { params: { organizerId: string } }) {
+  await requireInternalRoleManagement();
   const db = createAdminClient();
   const [organizationResult, verificationResult, eventsResult] = await Promise.all([
     db.from('organizations').select('id,name,slug,description,logo_url,account_status,verification_status,contact_person,contact_email,contact_phone,address,city,state_province,postal_code,country_code,website,created_at').eq('id', params.organizerId).maybeSingle(),

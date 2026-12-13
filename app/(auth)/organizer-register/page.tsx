@@ -1,42 +1,15 @@
-"use client";
-
-import { ToastFeedback } from '@/components/toast-feedback';
-import { FormEvent, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import Link from 'next/link';
 
 export default function OrganizerRegisterPage() {
-  const supabase = createClient();
-  const [form, setForm] = useState({ firstName: "", lastName: "", organization: "", email: "", password: "" });
-  const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    if (busy) return;
-    event.preventDefault(); setBusy(true); setMessage("");
-    const { data, error } = await supabase.auth.signUp({ email: form.email, password: form.password, options: {
-      emailRedirectTo: `${window.location.origin}/auth/callback?next=/organizer/organization`,
-      data: { first_name: form.firstName, last_name: form.lastName, account_type: "organizer", organization_name: form.organization },
-    }});
-    setBusy(false);
-    if (error) { setBusy(false); setMessage(error.message); return; }
-    if (!data.user) { setBusy(false); setMessage("Supabase did not create the account. Check the configured Supabase project and try again."); return; }
-    if (data.user.identities?.length === 0) { setBusy(false); setMessage("This email is already registered. Use the Organizer sign-in page or a different email."); return; }
-    if (data.session) {
-      const provisionResponse = await fetch("/api/auth/provision", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organizationName: form.organization }) });
-      if (!provisionResponse.ok) { setBusy(false); setMessage("Account was created, but organizer setup could not be completed. Please try signing in again or contact support."); return; }
-      await supabase.auth.signOut();
-      window.location.assign("/organizer/organization");
-    }
-    setMessage("Organizer account created. Check your email, verify it, then sign in to continue.");
-    window.setTimeout(() => window.location.assign("/login?registered=1"), 1200);
-  }
-  return <main className="mx-auto flex min-h-screen max-w-md items-center p-6"><form onSubmit={submit} className="w-full space-y-4">
-    <p className="text-sm font-semibold uppercase tracking-[0.18em] text-orange-600">Organizer Portal</p>
-    <h1 className="text-2xl font-semibold">Create your organizer account</h1>
-    <input required placeholder="Your first name" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="w-full rounded border p-3" />
-    <input required placeholder="Your last name" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} className="w-full rounded border p-3" />
-    <input required placeholder="Organization name" value={form.organization} onChange={(e) => setForm({ ...form, organization: e.target.value })} className="w-full rounded border p-3" />
-    <input required type="email" autoComplete="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="w-full rounded border p-3" />
-    <input required minLength={8} type="password" autoComplete="new-password" placeholder="Password (8+ characters)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="w-full rounded border p-3" />
-    <button disabled={busy} className="w-full rounded bg-black p-3 text-white disabled:opacity-50">{busy ? "Creating…" : "Create organizer account"}</button>
-    {message && <ToastFeedback message={String(message)} tone="info"><p role="status" className="text-sm">{message}</p></ToastFeedback>}<p className="text-sm">Already registered? <a href="/login" className="underline">Sign in</a></p>
-  </form></main>;
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#f7f8fb] px-4 py-12 text-slate-900 sm:px-6">
+      <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <p className="text-sm font-bold uppercase tracking-[0.16em] text-orange-600">RaceDeck PH</p>
+        <h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-900">Organizer accounts are invitation only</h1>
+        <p className="mt-3 text-sm leading-6 text-slate-600">A RaceDeck Super Admin must invite you by email before you can set up an organizer account. Open the secure invitation link we sent you to continue.</p>
+        <p className="mt-5 text-sm text-slate-600">Already activated your account?</p>
+        <Link href="/login" className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-orange-600 px-4 py-3 font-bold text-white transition hover:bg-orange-700 focus-visible:outline focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2">Go to organizer login</Link>
+      </section>
+    </main>
+  );
 }

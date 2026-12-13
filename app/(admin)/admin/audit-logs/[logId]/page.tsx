@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AdminPage, StatusBadge } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 
 export const dynamic = 'force-dynamic';
 const timestamp = (value: string) => new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'full', timeStyle: 'medium' });
@@ -14,6 +15,7 @@ function redact(value: unknown, key = ''): unknown {
 }
 
 export default async function AuditLogDetailPage({ params }: { params: { logId: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   const db = createAdminClient();
   const { data: log, error } = await db.from('audit_logs').select('id,actor_user_id,actor_role_context,action,resource_type,resource_id,organization_id,event_id,previous_values,new_values,metadata,ip_address,user_agent,occurred_at').eq('id', params.logId).maybeSingle();
   if (error) return <AdminPage showHeading compactTop compactSections title="Audit record" description="Inspect an immutable platform audit entry."><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Audit record could not be loaded.</p></AdminPage>;

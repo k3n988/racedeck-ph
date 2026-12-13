@@ -4,6 +4,7 @@ import { AlertTriangle } from 'lucide-react';
 import { AdminPage, AdminPagination, DataTable, Money, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import { adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import ReconciliationFilters from './reconciliation-filters';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,7 @@ const statuses = ['pending', 'matched', 'discrepancy', 'reviewed'] as const;
 const date = (value: string) => new Date(value).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium' });
 
 export default async function AdminReconciliationPage({ searchParams }: { searchParams?: { q?: string; status?: string; page?: string } }) {
+  await requireInternalRoles(['finance', 'admin', 'super_admin']);
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const status = statuses.find((item) => item === searchParams?.status);

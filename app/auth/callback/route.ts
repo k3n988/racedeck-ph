@@ -14,9 +14,8 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.redirect(new URL('/login?error=session_missing', request.url));
 
-  const metadata = user.user_metadata ?? {};
   try {
-    await provisionUser(user, metadata.account_type === 'organizer' && typeof metadata.organization_name === 'string' ? metadata.organization_name : undefined);
+    await provisionUser(user);
   } catch {
     return NextResponse.redirect(new URL('/login?error=profile_setup_failed', request.url));
   }

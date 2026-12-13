@@ -1,8 +1,8 @@
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
+import { redirect } from 'next/navigation';
 import { AlertCircle, LifeBuoy } from 'lucide-react';
 import { AdminPage, AdminPagination, DataTable, StatusBadge } from '@/components/admin/admin-ui';
-import { loadAuthContext } from '@/lib/auth/permissions';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import { ticketReference } from '@/lib/issues/issue-access';
@@ -15,8 +15,7 @@ const categories = ['registration', 'payments', 'event_setup', 'reports_data', '
 const dateTime = (value: string) => new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 
 export default async function AdminIssuesPage({ searchParams }: { searchParams?: { q?: string; status?: string; impact?: string; category?: string; page?: string } }) {
-  const context = await loadAuthContext();
-  if (!context?.internalRoles.some((role) => ['support', 'admin', 'super_admin'].includes(role))) notFound();
+  await requireInternalRoles(['support', 'admin', 'super_admin']);
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const status = statuses.find((item) => item === searchParams?.status) ?? '';

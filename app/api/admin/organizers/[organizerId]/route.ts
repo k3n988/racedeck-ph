@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { requireInternalAccess } from '@/lib/auth/rbac';
-import { loadAuthContext } from '@/lib/auth/permissions';
+import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 const reviewSchema = z.object({
@@ -13,7 +12,8 @@ const reviewSchema = z.object({
 });
 
 export async function GET(_request: Request, { params }: { params: { organizerId: string } }) {
-  await requireInternalAccess();
+  const authorization = await requireInternalApiRoles(['admin', 'super_admin']);
+  if ('response' in authorization) return authorization.response;
   const admin = createAdminClient();
   const { data, error } = await admin.from('organizer_verifications').select('*,organizations!inner(*)').eq('organization_id', params.organizerId).maybeSingle();
   if (error) return NextResponse.json({ error: 'Application could not be loaded' }, { status: 500 });
@@ -28,9 +28,9 @@ export async function GET(_request: Request, { params }: { params: { organizerId
 }
 
 export async function PATCH(request: Request, { params }: { params: { organizerId: string } }) {
-  await requireInternalAccess();
-  const context = await loadAuthContext();
-  if (!context) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const authorization = await requireInternalApiRoles(['admin', 'super_admin']);
+  if ('response' in authorization) return authorization.response;
+  const { context } = authorization;
   const parsed = reviewSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid review decision' }, { status: 400 });
   const admin = createAdminClient();

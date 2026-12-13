@@ -3,6 +3,7 @@ import { AlertCircle, ArrowRight, CalendarDays, CheckCircle2, MailWarning, Scale
 import { adminDateRange } from '@/lib/admin/list-query';
 import { createAdminClient } from '@/lib/supabase/admin';
 import DashboardFilters from './dashboard-filters';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,6 +58,7 @@ function formatCurrencyTotals(totals: Map<string, number>) {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function AdminDashboardPage({ searchParams }: { searchParams?: { from?: string; to?: string; event?: string } }) {
+  await requireInternalRoleManagement();
   const db = createAdminClient();
   const from = searchParams?.from ?? '';
   const to = searchParams?.to ?? '';

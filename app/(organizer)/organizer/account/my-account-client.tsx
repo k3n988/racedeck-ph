@@ -16,7 +16,7 @@ type SecurityDialog = 'email' | 'password' | 'sessions' | null;
 const inputClass = 'mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-100 disabled:bg-slate-50';
 
 async function readResponse(response: Response) {
-  const result = await response.json().catch(() => ({})) as { error?: string; message?: string; pendingEmail?: string; profile?: { first_name: string; last_name: string; mobile: string | null }; avatarUrl?: string | null; avatarPath?: string | null };
+  const result = await response.json().catch(() => ({})) as { error?: string; message?: string; pendingEmail?: string; next?: string | null; profile?: { first_name: string; last_name: string; mobile: string | null }; avatarUrl?: string | null; avatarPath?: string | null };
   if (!response.ok) throw new Error(result.error ?? 'Something went wrong. Please try again.');
   return result;
 }
@@ -140,6 +140,7 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
       const result = await readResponse(response);
       const next = { ...profile, firstName: result.profile!.first_name, lastName: result.profile!.last_name, mobile: result.profile!.mobile ?? '' };
       setProfile(next); setDraft({ firstName: next.firstName, lastName: next.lastName, mobile: next.mobile }); setMessage('Profile saved.'); router.refresh();
+      if (result.next) router.push(result.next);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Profile could not be saved.'); }
     finally { setBusy(false); }
   }

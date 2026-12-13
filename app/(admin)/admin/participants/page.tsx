@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { Users } from 'lucide-react';
 import { AdminPage, AdminPagination, DataTable, StatCard, StatusBadge, Money } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import { adminDateRange, adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import ParticipantFilters from './participant-filters';
 
@@ -14,6 +15,7 @@ const PAYMENT_STATUSES = ['all', 'succeeded', 'pending', 'processing', 'failed',
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function AdminParticipantsPage({ searchParams }: { searchParams?: { q?: string; status?: string; from?: string; to?: string; organizer?: string; event?: string; payment_status?: string; page?: string; rows?: string } }) {
+  await requireInternalRoleManagement();
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const status = STATUSES.find((value) => value === searchParams?.status) ?? 'all';
@@ -79,7 +81,7 @@ export default async function AdminParticipantsPage({ searchParams }: { searchPa
           <td className="px-4 py-4"><p className="whitespace-nowrap font-mono text-xs">{row.registration_number}</p><StatusBadge value={row.status} />{row.bibs?.bib_code && <p className="mt-1 text-xs text-slate-500">Bib {row.bibs.bib_code}</p>}</td>
           <td className="px-4 py-4">{row.payments ? <><StatusBadge value={row.payments.status} />{Number(row.payments.amount_paid) > 0 && <p className="mt-1 text-xs text-slate-500"><Money value={Number(row.payments.amount_paid)} currency={row.payments.currency} /> paid</p>}</> : <span className="text-xs text-slate-500">No payment record</span>}</td>
           <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-500">{new Date(row.created_at).toLocaleDateString('en-PH', { timeZone: 'Asia/Manila' })}</td>
-          <td className="px-4 py-4"><Link href={`/admin/participants/${row.id}`} className="font-bold text-orange-600 hover:underline">View details ?</Link></td>
+          <td className="px-4 py-4"><Link href={`/admin/participants/${row.id}`} className="font-bold text-orange-600 hover:underline">View details &rarr;</Link></td>
         </tr>) : <tr><td colSpan={7} className="px-4 py-10 text-center"><div className="mx-auto flex max-w-md flex-col items-center"><span className="grid h-12 w-12 place-items-center rounded-full bg-orange-50 text-orange-600"><Users size={23} aria-hidden="true" /></span><p className="mt-3 font-bold text-[#071b41]">No registrations found</p><p className="mt-1 text-sm text-slate-500">{search || status !== 'all' || from || to || organizer || event || paymentStatus !== 'all' ? 'Try adjusting the filters.' : 'Registrations will appear here when participants sign up.'}</p>{(search || status !== 'all' || from || to || organizer || event || paymentStatus !== 'all') && <Link href="/admin/participants" className="mt-4 inline-flex rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:border-orange-400">Clear filters</Link>}</div></td></tr>}
       </DataTable>
     </section>}

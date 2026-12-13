@@ -6,6 +6,7 @@ import { Check, Copy, Trash2 } from 'lucide-react';
 import Image from 'next/image';
 import { ORGANIZATION_COUNTRY_CODES, ORGANIZATION_TIMEZONES } from '@/lib/organization/countries';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
+import { useRouter } from 'next/navigation';
 
 type OrganizationForm = {
   name: string;
@@ -45,6 +46,7 @@ const labelClass = 'block text-sm font-semibold text-slate-800';
 type OrganizationSummary = { role: string; staff_count: number; event_count: number; currency: string };
 
 export default function OrganizationPage() {
+  const router = useRouter();
   const { setHeaderAction } = useRegistrationsHeader();
   const [form, setForm] = useState<OrganizationForm>(emptyForm);
   const [savedForm, setSavedForm] = useState<OrganizationForm>(emptyForm);
@@ -144,6 +146,10 @@ export default function OrganizationPage() {
       if (!response.ok) throw new Error(body.error ?? 'Organization details could not be saved.');
       setSavedForm(form);
       setNotice('Organization details saved.');
+      if (body.setupComplete === true && new URLSearchParams(window.location.search).get('setup') === 'required') {
+        router.replace('/organizer/dashboard');
+        router.refresh();
+      }
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Organization details could not be saved.');
     } finally {

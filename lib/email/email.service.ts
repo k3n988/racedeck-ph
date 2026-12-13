@@ -8,6 +8,50 @@ import type { Database } from '@/types/database.types';
 type EmailRow = Database['public']['Tables']['email_messages']['Row'];
 
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character] ?? character)); }
+
+/**
+ * Deliver a one-time organizer invite resend through the already-configured
+ * Resend provider without persisting its bearer token in email_messages.
+ */
+export async function sendOrganizerInvitationEmail(recipientEmail: string, invitationUrl: string, idempotencyKey: string) {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM;
+  if (!apiKey || !from) return { ok: false as const, reason: 'not_configured' as const };
+  let destination: URL;
+  let site: URL;
+  try {
+    destination = new URL(invitationUrl);
+    site = new URL(process.env.NEXT_PUBLIC_SITE_URL ?? '');
+  } catch {
+    return { ok: false as const, reason: 'invalid_url' as const };
+  }
+  const secure = destination.protocol === 'https:';
+  const localDev = process.env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1', '::1'].includes(destination.hostname);
+  if (destination.origin !== site.origin || (!secure && !localDev) || destination.pathname !== '/organizer-invite/accept') {
+    return { ok: false as const, reason: 'invalid_url' as const };
+  }
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify({
+        from,
+        to: [recipientEmail],
+        subject: "You're invited to join RaceDeck PH",
+        html: `<div style="margin:0;background:#f7f8fb;padding:32px 16px;font-family:Arial,sans-serif;color:#0b2348"><div style="max-width:560px;margin:0 auto;border:1px solid #e2e8f0;border-radius:16px;background:#fff;padding:32px"><p style="margin:0 0 8px;color:#ea580c;font-size:13px;font-weight:700;letter-spacing:2px;text-transform:uppercase">RaceDeck PH</p><h1 style="margin:0 0 18px;font-size:24px;line-height:1.25">You're invited to join RaceDeck PH</h1><p style="margin:0 0 16px;color:#475569;line-height:1.6">You have been invited to create an organizer account on RaceDeck PH.</p><p style="margin:0 0 24px;color:#475569;line-height:1.6">Accept your invitation, create your password, and complete your organizer profile to start managing your race events.</p><a href="${escapeHtml(destination.toString())}" style="display:inline-block;border-radius:9px;background:#ea580c;padding:13px 20px;color:#fff;font-size:15px;font-weight:700;text-decoration:none">Accept Invitation</a><p style="margin:24px 0 0;border-top:1px solid #e2e8f0;padding-top:18px;color:#64748b;font-size:13px;line-height:1.6">If you weren't expecting this invitation, you can ignore this email. Do not forward the invitation link; it is private to your email address and expires.</p></div></div>`,
+      }),
+    });
+    if (!response.ok) return { ok: false as const, reason: 'delivery_failed' as const };
+    return { ok: true as const };
+  } catch {
+    return { ok: false as const, reason: 'delivery_failed' as const };
+  }
+}
+
 function renderBody(message: EmailRow): string {
   const snapshot = message.template_snapshot;
   const content = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AdminPage, StatusBadge } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import CaseWorkflow from './case-workflow';
 
 export const dynamic = 'force-dynamic';
@@ -9,6 +10,7 @@ const formatDate = (value: string | null) => value ? new Date(value).toLocaleStr
 const reference = (value: string | null) => value ? value.slice(0, 8) : '—';
 
 export default async function SupportCasePage({ params }: { params: { caseId: string } }) {
+  await requireInternalRoles(['support', 'admin', 'super_admin']);
   const db = createAdminClient();
   const { data: item, error } = await db.from('support_cases').select('id,case_reference,requester_user_id,requester_organization_id,assigned_staff_user_id,case_type,subject,description,organization_id,event_id,registration_id,payment_id,refund_id,status,priority,resolution_notes,opened_at,updated_at,resolved_at,closed_at,organizations!support_cases_organization_id_fkey(name),events(name),registrations(registration_number,email)').eq('id', params.caseId).maybeSingle();
   if (error) return <AdminPage showHeading title="Support case" description="Review and update this support issue."><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-5 text-sm text-red-800">Support case details could not be loaded.</p></AdminPage>;

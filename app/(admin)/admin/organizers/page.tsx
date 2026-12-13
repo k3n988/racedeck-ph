@@ -3,7 +3,9 @@ import { redirect } from 'next/navigation';
 import { Clock3, Search, UsersRound } from 'lucide-react';
 import { AdminPage, DataTable, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import OrganizerFilters from './organizer-filters';
+import OrganizerInvitationsPanel from './organizer-invitations-panel';
 
 export const dynamic = 'force-dynamic';
 const PAGE_SIZE = 20;
@@ -12,6 +14,7 @@ const STATUSES = ['all', 'pending_review', 'needs_changes', 'approved', 'rejecte
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function AdminOrganizersPage({ searchParams }: { searchParams?: { status?: string; q?: string; event?: string; page?: string; rows?: string } }) {
+  const context = await requireInternalRoleManagement();
   const db = createAdminClient();
   const status = STATUSES.find((value) => value === searchParams?.status) ?? 'all';
   const eventId = UUID.test(searchParams?.event ?? '') ? searchParams!.event! : '';
@@ -48,6 +51,7 @@ export default async function AdminOrganizersPage({ searchParams }: { searchPara
   const pagination = !listing.error && total > 0 ? <nav aria-label="Organization pages" className="flex flex-wrap items-center justify-between gap-3 text-sm"><div className="flex flex-wrap items-center gap-4"><span className="text-slate-500">Showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} of {total.toLocaleString()}</span><form method="get" className="flex items-center gap-2"><input type="hidden" name="status" value={status} />{eventId && <input type="hidden" name="event" value={eventId} />}{search && <input type="hidden" name="q" value={search} />}<label htmlFor="organizer-page-size" className="text-slate-600">Rows</label><select id="organizer-page-size" name="rows" defaultValue={pageSize} className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-700 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100">{PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}</select><button type="submit" className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:border-orange-400">Apply</button></form></div><div className="flex items-center gap-2"><span className="px-2 text-slate-600">Page {page} of {Math.ceil(total / pageSize)}</span>{page > 1 && <Link href={urlFor(page - 1)} className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold">Previous</Link>}{page * pageSize < total && <Link href={urlFor(page + 1)} className="rounded-lg border border-slate-300 bg-white px-4 py-2 font-semibold">Next</Link>}</div></nav> : null;
 
   return <AdminPage eyebrow="Platform / Management" title="Organizers" description="" compactTop compactSections>
+    {context.internalRoles.includes('super_admin') && <OrganizerInvitationsPanel />}
     <OrganizerFilters status={status} search={search} events={eventOptions.data ?? []} eventId={eventId} />
     <section aria-label="Organization summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard label="All organizations" value={totalCount.error ? '—' : (totalCount.count ?? 0).toLocaleString()} detail="Organization accounts" />

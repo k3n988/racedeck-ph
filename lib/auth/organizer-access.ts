@@ -2,6 +2,7 @@ import 'server-only';
 import { NextResponse } from 'next/server';
 import { loadAuthContext, membershipHasPermission } from '@/lib/auth/permissions';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getOrganizerOnboardingStatus } from '@/lib/auth/organizer-onboarding';
 
 export async function requireOrganizerPermission(permission: string, eventId?: string) {
   const context = await loadAuthContext();
@@ -19,6 +20,14 @@ export async function requireOrganizerPermission(permission: string, eventId?: s
     membershipHasPermission(item, permission, eventId)
   );
   if (!membership) return { response: NextResponse.json({ error: 'Permission required' }, { status: 403 }) } as const;
+  const onboarding = await getOrganizerOnboardingStatus(context);
+  if (onboarding?.nextPath) {
+    return { response: NextResponse.json({
+      error: 'Complete your account and organization setup before using organizer operations.',
+      code: 'organizer_setup_required',
+      next: `${onboarding.nextPath}?setup=required`,
+    }, { status: 403 }) } as const;
+  }
   return { context, membership, admin } as const;
 }
 export function errorResponse(error: unknown, operation = 'Organizer request') {

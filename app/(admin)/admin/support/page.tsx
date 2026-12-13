@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { AlertTriangle, LifeBuoy } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { requireInternalRoles } from '@/lib/auth/rbac';
 import { AdminPage, AdminPagination, DataTable, StatCard, StatusBadge } from '@/components/admin/admin-ui';
 import { adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import SupportFilters from './support-filters';
@@ -13,6 +14,7 @@ const priorities = ['urgent', 'high', 'normal', 'low'] as const;
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
 export default async function AdminSupportPage({ searchParams }: { searchParams?: { q?: string; status?: string; priority?: string; page?: string } }) {
+  await requireInternalRoles(['support', 'admin', 'super_admin']);
   const db = createAdminClient();
   const search = adminSearch(searchParams?.q);
   const status = statuses.find((item) => item === searchParams?.status);
