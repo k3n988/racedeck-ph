@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { createClient as createSupabaseClient } from '@supabase/supabase-js';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { sendOrganizerInvitationEmail } from '@/lib/email/email.service';
 import { organizerInviteExpiry, organizerInviteRedirect, writeOrganizerInvitationAudit, type OrganizerInvitation } from '@/lib/auth/organizer-invitations';
 
 const actionSchema = z.object({ action: z.enum(['resend', 'revoke']) }).strict();
@@ -13,6 +13,15 @@ const RESEND_COOLDOWN_MS = 5 * 60 * 1000;
 
 function invitationTable(admin: ReturnType<typeof createAdminClient>) {
   return (admin as unknown as SupabaseClient).from('organizer_invitations');
+}
+
+function createAuthEmailClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) throw new Error('Supabase Auth email configuration is missing');
+  return createSupabaseClient(url, anonKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
 }
 
 export async function PATCH(request: Request, { params }: { params: { invitationId: string } }) {
@@ -66,11 +75,6 @@ export async function PATCH(request: Request, { params }: { params: { invitation
     return NextResponse.json({ error: 'Invitation service is unavailable. Try again shortly.' }, { status: 503 });
   }
   if ((count ?? 0) >= 10) return NextResponse.json({ error: 'Invitation limit reached. Try again later.' }, { status: 429 });
-  // Avoid consuming/rotating the Auth invite token when the application email
-  // provider is not configured (common in local QA).
-  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
-    return NextResponse.json({ error: 'Resending requires the existing email provider to be configured.' }, { status: 503 });
-  }
   let redirectTo: string;
   try { redirectTo = organizerInviteRedirect(invitation.email); }
   catch (error) {
@@ -91,49 +95,48 @@ export async function PATCH(request: Request, { params }: { params: { invitation
     return NextResponse.json({ error: 'Invitation status changed. Refresh and try again.' }, { status: reserveError ? 503 : 409 });
   }
 
-  // The initial invite already created this Auth user. Supabase cannot issue
-  // another invite link for an existing user, so resend with a magic link;
-  // the pending organizer invitation still gates account activation below.
-  const verificationType = invitation.auth_user_id ? 'magiclink' : 'invite';
-  const generated = await admin.auth.admin.generateLink({
-    type: verificationType,
-    email: invitation.email,
-    options: { redirectTo, data: { racedeck_invite_flow: 'organizer' } },
-  });
-  const hashedToken = generated.data.properties?.hashed_token;
-  if (generated.error || !hashedToken || !generated.data.user) {
+  // Resend through Supabase Auth's configured SMTP provider. Existing invite
+  // users receive a magic link; a not-yet-created account gets a normal invite.
+  let authUserId = invitation.auth_user_id;
+  let authError: { code?: string } | null = null;
+  try {
+    if (invitation.auth_user_id) {
+      const { error } = await createAuthEmailClient().auth.signInWithOtp({
+        email: invitation.email,
+        options: {
+          emailRedirectTo: redirectTo,
+          shouldCreateUser: false,
+          data: { racedeck_invite_flow: 'organizer' },
+        },
+      });
+      authError = error;
+    } else {
+      const { data, error } = await admin.auth.admin.inviteUserByEmail(invitation.email, {
+        redirectTo,
+        data: { racedeck_invite_flow: 'organizer' },
+      });
+      authError = error;
+      authUserId = data.user?.id ?? null;
+    }
+  } catch (error) {
+    authError = error && typeof error === 'object' && 'code' in error ? { code: String(error.code) } : {};
+  }
+  if (authError || !authUserId) {
     await table.update({
-      ...(generated.data.user ? { auth_user_id: generated.data.user.id } : {}),
       last_sent_at: invitation.last_sent_at,
       expires_at: invitation.expires_at,
       resend_count: invitation.resend_count,
     }).eq('id', invitation.id).eq('status', 'pending').eq('resend_count', nextResendCount);
-    console.error('Organizer invitation token could not be regenerated', generated.error?.code ?? 'missing_token');
-    return NextResponse.json({ error: 'A new invitation link could not be generated. Try again shortly.' }, { status: 502 });
+    console.error('Organizer invitation resend through Supabase Auth failed', authError?.code ?? 'no_user_returned');
+    return NextResponse.json({ error: 'Supabase Auth could not send the invitation email. Check its email delivery settings and try again.' }, { status: 502 });
   }
-  // Persist the Auth identity before attempting delivery. If delivery fails,
-  // the invitation remains retryable against the same unconfirmed account.
-  const { data: linked, error: linkError } = await table.update({ auth_user_id: generated.data.user.id })
+  const { data: linked, error: linkError } = await table.update({ auth_user_id: authUserId })
     .eq('id', invitation.id).eq('status', 'pending').eq('resend_count', nextResendCount)
     .select(INVITATION_SELECT).maybeSingle();
   if (linkError || !linked) {
     console.error('Organizer invitation Auth account could not be linked for resend', linkError);
     return NextResponse.json({ error: 'Invitation status changed. Refresh and try again.' }, { status: linkError ? 503 : 409 });
   }
-  const acceptUrl = new URL(redirectTo);
-  acceptUrl.searchParams.set('token_hash', hashedToken);
-  acceptUrl.searchParams.set('type', verificationType);
-  const delivery = await sendOrganizerInvitationEmail(
-    invitation.email,
-    acceptUrl.toString(),
-    `organizer-invitation:${invitation.id}:resend:${nextResendCount}`,
-  );
-  if (!delivery.ok) {
-    await table.update({ last_sent_at: invitation.last_sent_at, expires_at: invitation.expires_at, resend_count: invitation.resend_count }).eq('id', invitation.id).eq('status', 'pending').eq('resend_count', nextResendCount);
-    const notConfigured = delivery.reason === 'not_configured';
-    return NextResponse.json({ error: notConfigured ? 'Resending requires the existing email provider to be configured.' : 'Invitation email could not be delivered. Try again shortly.' }, { status: notConfigured ? 503 : 502 });
-  }
-
   const updated = linked as OrganizerInvitation;
   try {
     await writeOrganizerInvitationAudit(authorization.context.user.id, updated, 'organizer_invitation_resent', { status: 'pending', resend_count: invitation.resend_count });
