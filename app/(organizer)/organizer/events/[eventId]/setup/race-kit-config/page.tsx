@@ -6,6 +6,7 @@ import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { ChevronDown, PackageCheck, Plus } from 'lucide-react';
 import { parseVariantOptions, variantOptionsPayload } from '@/lib/events/variant-options';
 import { isValidRaceKitImage, MAX_RACE_KIT_ITEM_DESCRIPTION_LENGTH, MAX_RACE_KIT_PICKUP_LOCATIONS, MAX_RACE_KIT_PRODUCT_IMAGES, MAX_RACE_KIT_PRODUCT_VARIANTS, RACE_KIT_CLAIMING_ITEM, RACE_KIT_DELIVERY_OPTION } from '@/lib/events/race-kit';
+import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
 
 type KitImage = { url: string; file?: File };
 type Item = {
@@ -93,7 +94,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     const body = new FormData();
     body.append('kind', kind);
     body.append('file', file);
-    const response = await fetch(`/api/organizer/events/${params.eventId}/assets`, { method: 'POST', body });
+    const response = await fetch(eventAssetUploadUrl(params.eventId, kind), { method: 'POST', body });
     const result = await response.json().catch(() => ({}));
     if (!response.ok || typeof result.url !== 'string') throw new Error(result.error ?? 'Race kit image could not be uploaded.');
     return result.url as string;

@@ -3,6 +3,7 @@
 import { ToastFeedback } from '@/components/toast-feedback';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Handshake, Plus, Trash2 } from 'lucide-react';
+import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
 
 type Partner = { id: string; name: string; logo_url: string | null; partner_type: string | null; display_order: number | null };
 const tiers = ['Presented By', 'Official Partners', 'Supported By'] as const;
@@ -44,7 +45,7 @@ export function PartnersManager({ eventId, disabled = false }: { eventId: string
         const form = new FormData();
         form.set('file', logo);
         form.set('kind', 'sponsor_logo');
-        const upload = await fetch(`/api/organizer/events/${eventId}/assets`, { method: 'POST', body: form });
+        const upload = await fetch(eventAssetUploadUrl(eventId, 'sponsor_logo'), { method: 'POST', body: form });
         const uploadBody = await upload.json().catch(() => ({}));
         if (!upload.ok || !uploadBody.url) throw new Error(uploadBody.error ?? 'Sponsor logo could not be uploaded.');
         logoUrl = uploadBody.url;

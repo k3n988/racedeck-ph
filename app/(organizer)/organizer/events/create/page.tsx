@@ -17,6 +17,7 @@ import { manilaDateTimeToIso } from "@/lib/events/category-pricing";
 import { variantOptionsPayload } from "@/lib/events/variant-options";
 import { RACE_KIT_CLAIMING_ITEM, RACE_KIT_DELIVERY_OPTION } from "@/lib/events/race-kit";
 import { DEFAULT_PARTICIPANT_WAIVER_CONTENT, DEFAULT_PARTICIPANT_WAIVER_TITLE, eventWaiverContentForTitle } from "@/lib/events/default-participant-waiver";
+import { eventAssetUploadUrl } from "@/lib/events/event-asset-upload";
 
 type KitItem = { kind: "product" | "inclusion"; name: string; description: string; quantity: number; variants: string[]; variantSlots: Record<string, string>; productImages: UploadValue[]; referenceImage: UploadValue };
 type IncludedProduct = KitItem & { id: string; appliesTo: "all" | "selected"; categoryIds: string[] };
@@ -786,7 +787,7 @@ export default function CreateEventPage() {
     const data = new FormData();
     data.append("file", file);
     data.append("kind", kind);
-    const response = await fetch(`/api/organizer/events/${eventId}/assets`, {
+    const response = await fetch(eventAssetUploadUrl(eventId, kind), {
       method: "POST",
       body: data,
     });
@@ -1024,7 +1025,9 @@ export default function CreateEventPage() {
           throw new Error(
             categoryBody.error ?? "A category could not be saved.",
           );
-        const sharedProducts = includedProducts.filter((product) => product.name.trim() && productAppliesToCategory(product, category.id)).map(({ id: _id, appliesTo: _appliesTo, categoryIds: _categoryIds, ...item }) => item);
+        const sharedProducts = includedProducts
+          .filter((product) => product.name.trim() && productAppliesToCategory(product, category.id))
+          .map(({ kind, name, description, quantity, variants, variantSlots, productImages, referenceImage }) => ({ kind, name, description, quantity, variants, variantSlots, productImages, referenceImage }));
         const items = [...category.kitItems, ...sharedProducts].filter((item) => item.name.trim());
         if (items.length) await saveKit(eventId, categoryBody.id, `${categoryGroup?.name.trim() ? `${categoryGroup.name.trim()} · ` : ""}${Number(category.distance)}K Race Kit`, items, uploadedKitAssets);
       }

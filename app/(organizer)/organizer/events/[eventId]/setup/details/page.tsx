@@ -11,6 +11,7 @@ import { BannerFrameEditor, type BannerFrame } from '@/components/organizer/bann
 import { PartnersManager } from '../partners-manager';
 import { validateInlineImage } from '@/lib/rich-text-content';
 import { composeEventDescription, splitEventDescription } from '@/lib/events/event-description';
+import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
 
 type Event = {
   id: string;
@@ -158,7 +159,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
     const data = new FormData();
     data.append('file', file);
     data.append('kind', 'content_image');
-    const response = await fetch(`/api/organizer/events/${params.eventId}/assets`, { method: 'POST', body: data });
+    const response = await fetch(eventAssetUploadUrl(params.eventId, 'content_image'), { method: 'POST', body: data });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error ?? 'Image upload failed. Try again.');
     if (typeof body.url !== 'string' || !body.url) throw new Error('Image upload completed without a usable URL.');
@@ -210,7 +211,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
         const data = new FormData();
         data.append('file', file);
         data.append('kind', 'poster');
-        const response = await fetch(`/api/organizer/events/${params.eventId}/assets`, { method: 'POST', body: data });
+        const response = await fetch(eventAssetUploadUrl(params.eventId, 'poster'), { method: 'POST', body: data });
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.error ?? 'Event poster upload failed.');
         if (typeof body.url !== 'string' || !body.url) throw new Error('Poster upload completed without a usable URL.');
@@ -251,7 +252,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
       const data = new FormData();
       data.append('file', file);
       data.append('kind', 'logo');
-      const response = await fetch(`/api/organizer/events/${params.eventId}/assets`, { method: 'POST', body: data });
+      const response = await fetch(eventAssetUploadUrl(params.eventId, 'logo'), { method: 'POST', body: data });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Event logo could not be uploaded.');
       if (typeof body.url !== 'string' || !body.url) throw new Error('Logo upload completed without a usable image URL.');
@@ -278,7 +279,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
       const data = new FormData();
       data.append('file', file);
       data.append('kind', 'banner');
-      const response = await fetch(`/api/organizer/events/${params.eventId}/assets`, { method: 'POST', body: data });
+      const response = await fetch(eventAssetUploadUrl(params.eventId, 'banner'), { method: 'POST', body: data });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Banner image could not be uploaded.');
       if (typeof body.url !== 'string' || !body.url) throw new Error('Banner upload completed without a usable image URL.');

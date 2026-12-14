@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ToastFeedback } from '@/components/toast-feedback';
 import { parseVariantOptions, type VariantOption, variantOptionsPayload } from '@/lib/events/variant-options';
+import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
 
 const MAX_VARIANTS = 40;
 const MAX_IMAGES = 8;
@@ -176,7 +177,7 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
       const data = new FormData();
       data.append('file', image.file);
       data.append('kind', 'merchandise');
-      const response = await fetch(`/api/organizer/events/${params.eventId}/assets`, { method: 'POST', body: data });
+      const response = await fetch(eventAssetUploadUrl(params.eventId, 'merchandise'), { method: 'POST', body: data });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.url) throw new Error(body.error ?? `Could not upload ${image.file.name}.`);
       urls.push(body.url as string);

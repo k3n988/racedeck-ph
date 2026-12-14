@@ -9,6 +9,7 @@ import { CertificateHistoryPanel } from './certificate-history-panel';
 import { CertificateTextColorPicker } from './certificate-text-color-picker';
 import { LogoAdjustModal, type LogoCropConfig } from './logo-adjust-modal';
 import { formatCertificateCategoryLabel } from '@/lib/certificates/category-label';
+import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
 
 type Category = { id: string; name: string; category_group_name?: string | null; distance_km?: number | null };
 type ParticipantOption = { id: string; name: string };
@@ -828,7 +829,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
         const formData = new FormData();
         formData.append('file', upload.file);
         formData.append('kind', 'certificate_asset');
-        const uploadResponse = await fetch(`/api/organizer/events/${params.eventId}/assets?kind=certificate_asset`, { method: 'POST', body: formData });
+        const uploadResponse = await fetch(eventAssetUploadUrl(params.eventId, 'certificate_asset'), { method: 'POST', body: formData });
         const uploadData = await uploadResponse.json().catch(() => ({}));
         if (!uploadResponse.ok || !uploadData.url) throw new Error(uploadData.error ?? `The ${key.replaceAll('_', ' ')} image could not be uploaded.`);
         savedSettings[key] = uploadData.url;
@@ -837,7 +838,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
         const formData = new FormData();
         formData.append('file', backgroundUpload.file);
         formData.append('kind', 'certificate_asset');
-        const uploadResponse = await fetch(`/api/organizer/events/${params.eventId}/assets?kind=certificate_asset`, { method: 'POST', body: formData });
+        const uploadResponse = await fetch(eventAssetUploadUrl(params.eventId, 'certificate_asset'), { method: 'POST', body: formData });
         const uploadData = await uploadResponse.json().catch(() => ({}));
         if (!uploadResponse.ok || !uploadData.url) throw new Error(uploadData.error ?? 'Certificate background could not be uploaded.');
         const currentLayout = readCertificateLayout(savedSettings.sponsor_logo_config);
@@ -855,7 +856,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
         const formData = new FormData();
         formData.append('file', upload.file);
         formData.append('kind', 'certificate_asset');
-        const uploadResponse = await fetch(`/api/organizer/events/${params.eventId}/assets?kind=certificate_asset`, { method: 'POST', body: formData });
+        const uploadResponse = await fetch(eventAssetUploadUrl(params.eventId, 'certificate_asset'), { method: 'POST', body: formData });
         const uploadData = await uploadResponse.json().catch(() => ({}));
         if (!uploadResponse.ok || !uploadData.url) throw new Error(uploadData.error ?? 'A signatory signature could not be uploaded.');
         signatory.signature_image_reference = uploadData.url;
@@ -899,7 +900,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
     const formData = new FormData();
     formData.append('file', file);
     formData.append('kind', kind);
-    const response = await fetch(`/api/organizer/events/${params.eventId}/assets?kind=${kind}`, { method: 'POST', body: formData });
+    const response = await fetch(eventAssetUploadUrl(params.eventId, kind), { method: 'POST', body: formData });
     const data = await response.json().catch(() => ({}));
     const reference = kind === 'certificate_original' ? data.reference : data.url;
     if (!response.ok || !reference) throw new Error(data.error ?? 'The logo could not be uploaded.');
