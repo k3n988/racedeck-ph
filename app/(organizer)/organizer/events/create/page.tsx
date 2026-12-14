@@ -19,9 +19,11 @@ import { RACE_KIT_CLAIMING_ITEM, RACE_KIT_DELIVERY_OPTION } from "@/lib/events/r
 import { DEFAULT_PARTICIPANT_WAIVER_CONTENT, DEFAULT_PARTICIPANT_WAIVER_TITLE, eventWaiverContentForTitle } from "@/lib/events/default-participant-waiver";
 
 type KitItem = { kind: "product" | "inclusion"; name: string; description: string; quantity: number; variants: string[]; variantSlots: Record<string, string>; productImages: UploadValue[]; referenceImage: UploadValue };
+type IncludedProduct = KitItem & { id: string; appliesTo: "all" | "selected"; categoryIds: string[] };
 type SimpleInclusionDraft = { name: string; description: string; editingIndex: number | null };
 type MerchandiseItem = { name: string; description: string; unitPrice: string; variants: string[]; variantSlots: Record<string, string>; images: UploadValue[] };
 type Category = {
+  id: string;
   // Persisted as the participant-facing category group name when group mode is selected.
   name: string;
   groupId: string | null;
@@ -57,7 +59,7 @@ function RegistrationQuestionPreview({ question }: { question: RegistrationQuest
 
   return (
     <fieldset className="min-w-0 text-sm text-slate-800">
-      <legend className="font-semibold">{question.label.trim() || "Your question will appear here"}{question.is_required && <span className="text-orange-600"> *</span>}</legend>
+      <legend className="font-semibold">{question.label.trim() || "Enter a question above to preview it"}{question.is_required && <span className="text-orange-600"> *</span>}</legend>
       {question.field_type === "short_text" && <input aria-label={`Preview answer for ${question.label || "question"}`} value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Enter your answer" className={input} />}
       {question.field_type === "long_text" && <textarea aria-label={`Preview answer for ${question.label || "question"}`} value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Enter your answer" rows={3} className={input} />}
       {question.field_type === "dropdown" && <select aria-label={`Preview answer for ${question.label || "question"}`} value={answer} onChange={(event) => setAnswer(event.target.value)} className={input}><option value="">Select an option</option>{choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}</select>}
@@ -106,6 +108,7 @@ const input =
   "mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 caret-slate-900 outline-none [color-scheme:light] placeholder:text-slate-400 focus:border-orange-500 focus:ring-2 focus:ring-orange-100 disabled:bg-slate-100 disabled:text-slate-500";
 const emptyUpload = (): UploadValue => ({ url: "", file: null });
 const emptyKitItem = (kind: KitItem["kind"] = "product"): KitItem => ({ kind, name: "", description: "", quantity: 1, variants: [], variantSlots: {}, productImages: [], referenceImage: emptyUpload() });
+const emptyIncludedProduct = (): IncludedProduct => ({ ...emptyKitItem("product"), id: crypto.randomUUID(), appliesTo: "all", categoryIds: [] });
 const emptyMerchandiseItem = (): MerchandiseItem => ({ name: "", description: "", unitPrice: "", variants: [], variantSlots: {}, images: [] });
 const hasValidOptionalVariantSlots = (variants: string[], variantSlots: Record<string, string>) => variants.every((variant) => {
   const value = variantSlots[variant]?.trim();
@@ -114,6 +117,7 @@ const hasValidOptionalVariantSlots = (variants: string[], variantSlots: Record<s
 const hasRichContent = (value: string) => Boolean(value.replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim());
 const toEventSlug = (value: string) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const emptyCategory = (groupId: string | null = null, name = ""): Category => ({
+  id: crypto.randomUUID(),
   name,
   groupId,
   distance: "",
@@ -262,11 +266,10 @@ function KitItemEditor({ item, onChange, onRemove }: { item: KitItem; onChange: 
     setVariantDraft("");
   };
   return <article className="mt-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-    <div className="mb-3 flex items-center justify-between gap-3"><div><h4 className="font-bold text-[#071b41]">{item.kind === "inclusion" ? "Simple inclusion" : "Included product"}</h4>{item.kind === "product" && <p className="text-xs text-slate-500">Product with selectable options.</p>}</div><button type="button" onClick={onRemove} className="rounded-lg px-2 py-1 text-sm font-bold text-red-600 hover:bg-red-50">Remove</button></div>
+    <div className="mb-3 flex items-center justify-between gap-3"><div><h4 className="font-bold text-[#071b41]">{item.kind === "inclusion" ? "Simple inclusion" : "Included product"}</h4>{item.kind === "product" && <p className="text-xs text-slate-500">Participants choose a size, color, or other option.</p>}</div><button type="button" onClick={onRemove} className="rounded-lg px-2 py-1 text-sm font-bold text-red-600 hover:bg-red-50">Remove</button></div>
     <div className="grid gap-3 md:grid-cols-2">
       <label className="block text-sm font-semibold text-slate-700">{item.kind === "inclusion" ? "Inclusion name" : "Product name"}<input value={item.name} onChange={(event) => onChange({ ...item, name: event.target.value })} placeholder={item.kind === "inclusion" ? "e.g. E-certificate or Sports headband" : "e.g. Race singlet"} maxLength={160} className={input} /></label>
       <label className="block text-sm font-semibold text-slate-700">Description <span className="font-normal text-slate-400">(optional)</span><input value={item.description} onChange={(event) => onChange({ ...item, description: event.target.value })} placeholder={item.kind === "inclusion" ? "Add any helpful details" : "Add fabric, fit, or other helpful details"} maxLength={1000} className={input} /></label>
-      {item.kind === "product" && <label className="block max-w-48 text-sm font-semibold text-slate-700">Quantity included<input type="number" min="1" max="100" step="1" value={item.quantity} onChange={(event) => onChange({ ...item, quantity: Number(event.target.value) })} className={input} /></label>}
     </div>
     {item.kind === "product" && <><div className="mt-4">
       <label className="block text-sm font-semibold text-slate-700">Available variants <span className="font-normal text-slate-400">(sizes, colors, or other options)</span></label>
@@ -327,6 +330,7 @@ export default function CreateEventPage() {
   const [bannerFrame, setBannerFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [logoFrame, setLogoFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [categories, setCategories] = useState<Category[]>([]);
+  const [includedProducts, setIncludedProducts] = useState<IncludedProduct[]>([]);
   const [simpleInclusionDrafts, setSimpleInclusionDrafts] = useState<Record<number, SimpleInclusionDraft>>({});
   const [categoryMode, setCategoryMode] = useState<"groups" | "distances" | null>(null);
   const [categoryGroups, setCategoryGroups] = useState<CategoryGroup[]>([]);
@@ -422,7 +426,9 @@ export default function CreateEventPage() {
   const touchField = (key: string) => setTouchedFields((current) => current[key] ? current : { ...current, [key]: true });
   const shouldShowFieldError = (key: string, stepIndex: number) => Boolean(touchedFields[key] || attemptedSteps[stepIndex]);
   const addRegistrationQuestion = (section_key: RegistrationQuestion['section_key']) => setRegistrationQuestions((current) => [...current, {
-    id: crypto.randomUUID(), section_key, label: '', field_type: section_key === 'health' ? 'multi_select' : 'radio', is_required: false, options: [], other_option: false, optionDraft: '',
+    id: crypto.randomUUID(), section_key,
+    label: section_key === 'health' ? 'Do you have any medical conditions or allergies we should know about?' : 'What running club or team are you part of?',
+    field_type: section_key === 'health' ? 'multi_select' : 'radio', is_required: false, options: [], other_option: false, optionDraft: '',
   }]);
   const updateRegistrationQuestion = (id: string, changes: Partial<RegistrationQuestion>) => setRegistrationQuestions((current) => current.map((question) => question.id === id ? { ...question, ...changes } : question));
   const updatePage = (id: string, changes: Partial<EventPage>) =>
@@ -431,6 +437,11 @@ export default function CreateEventPage() {
     );
   const addCategoryGroup = () => setCategoryGroups((current) => [...current, { id: crypto.randomUUID(), name: "" }]);
   const addDistanceToGroup = (group: CategoryGroup) => setCategories((current) => [...current, emptyCategory(group.id, group.name)]);
+  const removeCategory = (index: number) => {
+    const remainingIds = categories.filter((_, categoryIndex) => categoryIndex !== index).map((category) => category.id);
+    setCategories((current) => current.filter((_, categoryIndex) => categoryIndex !== index));
+    setIncludedProducts((current) => current.map((product) => product.appliesTo === "selected" ? { ...product, categoryIds: product.categoryIds.filter((id) => remainingIds.includes(id)) } : product));
+  };
   const updateCategoryGroup = (groupId: string, changes: Partial<CategoryGroup>) => {
     setCategoryGroups((current) => current.map((group) => group.id === groupId ? { ...group, ...changes } : group));
     if (changes.name !== undefined) setCategories((current) => current.map((category) => category.groupId === groupId ? { ...category, name: changes.name! } : category));
@@ -468,7 +479,8 @@ export default function CreateEventPage() {
       : null,
     [categories],
   );
-  const categoryHasRequiredInclusion = (category: Category) => category.kitItems.some((item) => Boolean(item.name.trim()));
+  const productAppliesToCategory = (product: IncludedProduct, categoryId: string) => product.appliesTo === "all" || product.categoryIds.includes(categoryId);
+  const categoryHasRequiredInclusion = (category: Category) => category.kitItems.some((item) => Boolean(item.name.trim())) || includedProducts.some((product) => Boolean(product.name.trim()) && productAppliesToCategory(product, category.id));
   const categoryIsValid = (category: Category) => {
     const opensLocal = form.registrationOpen ? `${form.registrationOpen}T00:00` : '';
     const closesLocal = form.registrationClose ? `${form.registrationClose}T23:59` : '';
@@ -492,7 +504,7 @@ export default function CreateEventPage() {
       earlyBirdWindowValid,
     );
   };
-  const hasPhysicalRaceKit = categories.flatMap((category) => category.kitItems).some((item) => item.kind === "product" && Boolean(item.name.trim())) || merchandise.some((item) => Boolean(item.name.trim()));
+  const hasPhysicalRaceKit = includedProducts.some((item) => Boolean(item.name.trim())) || categories.flatMap((category) => category.kitItems).some((item) => item.kind === "product" && Boolean(item.name.trim())) || merchandise.some((item) => Boolean(item.name.trim()));
   const pickupLocationsReady = !hasPhysicalRaceKit || kitClaimingLocations.length > 0 || raceKitDeliveryEnabled;
   const categoriesReady = Boolean(categoryMode) && categories.length > 0 && categories.every(categoryIsValid) && (categoryMode !== "groups" || categoryGroups.every((group) => group.name.trim() && categories.some((category) => category.groupId === group.id))) && pickupLocationsReady;
   const manilaToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -505,7 +517,7 @@ export default function CreateEventPage() {
     const label = question.label.trim();
     if (!label || label.length > 160) return false;
     if (!["dropdown", "radio", "multi_select"].includes(question.field_type)) return true;
-    const choices = [...question.options, ...(question.other_option ? ["Other (please specify)"] : [])];
+    const choices = [...question.options, ...(question.field_type === "multi_select" && question.other_option ? ["Other (please specify)"] : [])];
     return !question.optionDraft.trim() && choices.length >= 2 && choices.every((choice) => Boolean(choice.trim()) && choice.length <= 160) && new Set(choices.map((choice) => choice.trim().toLowerCase())).size === choices.length;
   });
   const normalizedCategoryKeys = categories.map((category) => `${(categoryMode === "groups" ? categoryGroups.find((group) => group.id === category.groupId)?.name : "")?.trim().toLocaleLowerCase() || ""}|${Number(category.distance) || ""}`);
@@ -538,6 +550,7 @@ export default function CreateEventPage() {
     { label: "Event date is today or later", stepIndex: 1, complete: Boolean(form.eventDate && form.eventDate >= manilaToday) },
     { label: "Venue and complete address", stepIndex: 1, complete: Boolean(form.venue.trim() && form.address.trim()) },
     { label: "Event description", stepIndex: 3, complete: Boolean((eventPages.find((page) => page.id === "event-details")?.content || form.description).replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/gi, ' ').trim()) },
+    { label: "At least one event poster", stepIndex: 3, complete: posters.length >= 1 },
     { label: "Registration opening and closing dates are valid", stepIndex: 1, complete: registrationWindowValid },
     { label: "Race categories and inclusions are complete", stepIndex: 2, complete: categoriesReady },
     { label: "Facebook link is provided; any extra contact links are valid", stepIndex: 0, complete: contactFieldsValid },
@@ -550,7 +563,7 @@ export default function CreateEventPage() {
     Boolean(form.name.trim() && contactFieldsValid),
     Boolean(form.eventDate && form.venue.trim() && form.address.trim()),
     categoriesReady,
-    hasRichContent(eventPages.find((page) => page.id === "event-details")?.content || ""),
+    hasRichContent(eventPages.find((page) => page.id === "event-details")?.content || "") && posters.length >= 1,
     registrationQuestionsReady,
     eventWaiverContentForTitle(waiverContent, form.name).length <= 10000,
     ready && submissionReady,
@@ -598,7 +611,7 @@ export default function CreateEventPage() {
         if (!category.distance.trim() || !Number.isFinite(Number(category.distance)) || Number(category.distance) <= 0 || Number(category.distance) > 9999.99) errors.push(`${categoryLabel}: enter a distance greater than 0 and no more than 9,999.99 km.`);
         if (category.capacity.trim() && (!Number.isInteger(Number(category.capacity)) || Number(category.capacity) <= 0 || Number(category.capacity) > 2147483647)) errors.push(`${categoryLabel}: capacity must be a positive whole number or left blank for unlimited slots.`);
         if (!category.fee.trim() || !Number.isFinite(Number(category.fee)) || Number(category.fee) < 0 || Number(category.fee) > 99999999.99) errors.push(`${categoryLabel}: enter a registration fee from PHP 0 to PHP 99,999,999.99.`);
-        if (!categoryHasRequiredInclusion(category)) errors.push(`${categoryLabel}: add at least one named simple inclusion or included product in this distance’s Inclusions section.`);
+        if (!categoryHasRequiredInclusion(category)) errors.push(`${categoryLabel}: add a simple inclusion or apply an included product to this race option.`);
         if (category.earlyBirdEnabled) {
           if (!category.earlyBirdFee.trim() || !Number.isFinite(Number(category.earlyBirdFee)) || Number(category.earlyBirdFee) < 0 || Number(category.earlyBirdFee) >= Number(category.fee)) errors.push(`${categoryLabel}: Early Bird price must be a valid amount lower than the regular registration fee.`);
           const deadline = manilaDateTimeToIso(category.earlyBirdDeadline);
@@ -619,11 +632,10 @@ export default function CreateEventPage() {
       if (!capacityValid) errors.push("Combined category capacity exceeds the supported maximum. Lower one or more category capacities.");
       categories.forEach((category, categoryIndex) => category.kitItems.forEach((item, itemIndex) => {
         const itemLabel = `${categoryErrorName(category, categoryIndex)} · ${item.kind === "inclusion" ? `Simple inclusion ${itemIndex + 1}` : `Included product ${itemIndex + 1}`}${item.name.trim() ? ` “${item.name.trim()}”` : ""}`;
-        const started = Boolean(item.name.trim() || item.description.trim() || item.quantity !== 1 || item.variants.length || item.productImages.length || item.referenceImage.file || item.referenceImage.url);
+        const started = Boolean(item.name.trim() || item.description.trim() || item.variants.length || item.productImages.length || item.referenceImage.file || item.referenceImage.url);
         if (started && !item.name.trim()) errors.push(`${itemLabel}: enter a name or remove this empty item.`);
         if (item.name.trim().length > 160) errors.push(`${itemLabel}: name must be 160 characters or fewer.`);
         if (item.description.trim().length > 1000) errors.push(`${itemLabel}: description must be 1,000 characters or fewer.`);
-        if (started && (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100)) errors.push(`${itemLabel}: quantity must be a whole number from 1 to 100.`);
         if (item.kind === "product") {
           if (item.variants.some((variant) => !variant.trim())) errors.push(`${itemLabel}: remove or complete each blank choice.`);
           if (item.name.trim().toLowerCase() !== "race kit claiming" && item.variants.some((variant) => variant.length > 80)) errors.push(`${itemLabel}: each choice must be 80 characters or fewer.`);
@@ -634,6 +646,21 @@ export default function CreateEventPage() {
           if (!item.productImages.every(validImage) || !validImage(item.referenceImage)) errors.push(`${itemLabel}: images must be JPG, PNG, or WEBP and no larger than 10 MB each.`);
         }
       }));
+      includedProducts.forEach((item, index) => {
+        const itemLabel = `Included product ${index + 1}${item.name.trim() ? ` “${item.name.trim()}”` : ""}`;
+        const started = Boolean(item.name.trim() || item.description.trim() || item.variants.length || item.productImages.length || item.referenceImage.file || item.referenceImage.url);
+        if (started && !item.name.trim()) errors.push(`${itemLabel}: enter a product name or remove this product.`);
+        if (item.name.trim().length > 160) errors.push(`${itemLabel}: name must be 160 characters or fewer.`);
+        if (item.description.trim().length > 1000) errors.push(`${itemLabel}: description must be 1,000 characters or fewer.`);
+        if (item.appliesTo === "selected" && !categories.some((category) => item.categoryIds.includes(category.id))) errors.push(`${itemLabel}: choose at least one race option or apply it to all options.`);
+        if (item.variants.some((variant) => !variant.trim())) errors.push(`${itemLabel}: remove or complete each blank choice.`);
+        if (item.variants.some((variant) => variant.length > 80)) errors.push(`${itemLabel}: each choice must be 80 characters or fewer.`);
+        if (new Set(item.variants.map((variant) => variant.trim().toLowerCase())).size !== item.variants.length) errors.push(`${itemLabel}: remove duplicate choices.`);
+        if (item.variants.length > 40) errors.push(`${itemLabel}: use no more than 40 choices.`);
+        if (!hasValidOptionalVariantSlots(item.variants, item.variantSlots)) errors.push(`${itemLabel}: each entered slot count must be a whole number from 0 to 1,000,000.`);
+        if (item.productImages.length > 8) errors.push(`${itemLabel}: upload no more than 8 product photos.`);
+        if (!item.productImages.every(validImage) || !validImage(item.referenceImage)) errors.push(`${itemLabel}: images must be JPG, PNG, or WEBP and no larger than 10 MB each.`);
+      });
       if (hasPhysicalRaceKit && kitClaimingLocationDraft.trim()) errors.push("Race kit claiming: add the typed location to the options list or clear the input.");
       if (hasPhysicalRaceKit && kitClaimingLocations.length === 0 && !raceKitDeliveryEnabled) errors.push("Race kit claiming: add at least one pickup location or enable Race Kit Delivery for included products or optional merchandise.");
       if (hasPhysicalRaceKit && kitClaimingLocations.length > 40) errors.push("Race kit claiming: use no more than 40 pickup locations.");
@@ -664,6 +691,7 @@ export default function CreateEventPage() {
       if (eventPages.length > 12) errors.push("An event can have no more than 12 content tabs.");
       if (eventPages.some((page) => page.title.trim().length === 0 || page.title.trim().length > 80)) errors.push("Each content tab title must be 1 to 80 characters.");
       if (eventPages.some((page) => richContentLength(page.content) > MAX_RICH_CONTENT_LENGTH)) errors.push("Each content page must be 50,000 characters or fewer, excluding temporary image upload data.");
+      if (posters.length < 1) errors.push("Upload at least one event poster.");
       if (!posters.every(validImage)) errors.push("Event posters must be JPG, PNG, or WEBP images up to 10 MB each.");
       const contentWithDataImages = eventPages.flatMap((page) => Array.from(page.content.matchAll(/src=[\"'](data:image\/[^\"']+)[\"']/gi), (match) => ({ page: page.title, source: match[1] })));
       for (const item of contentWithDataImages) {
@@ -681,7 +709,7 @@ export default function CreateEventPage() {
         if (!question.label.trim()) errors.push(`Question ${number}: enter a question label.`);
         if (question.label.trim().length > 160) errors.push(`Question ${number}: keep the label to 160 characters or fewer.`);
         if (['dropdown', 'radio', 'multi_select'].includes(question.field_type)) {
-          const choices = [...question.options, ...(question.other_option ? ['Other (please specify)'] : [])];
+          const choices = [...question.options, ...(question.field_type === 'multi_select' && question.other_option ? ['Other (please specify)'] : [])];
           if (question.optionDraft.trim()) errors.push(`Question ${number}: save or clear the unfinished answer choice.`);
           if (choices.length < 2) errors.push(`Question ${number}: add at least two answer choices.`);
           if (choices.some((choice) => !choice.trim() || choice.length > 160)) errors.push(`Question ${number}: choices must be 1 to 160 characters long.`);
@@ -811,7 +839,7 @@ export default function CreateEventPage() {
       return {
         item_code: `${categoryId ?? "shared"}-${index + 1}-${itemName.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}`,
         item_name: itemName,
-        quantity: item.quantity,
+        quantity: 1,
         details: { kind: item.kind === "inclusion" ? "text_inclusion" : "product", description: item.description.trim() || null, variants: item.kind === "product" ? variantOptionsPayload(item.variants, item.variantSlots) : [], product_image_urls: productImageUrls, reference_image_url: referenceImageUrl },
         is_required: item.kind === "product" && item.variants.length > 0,
         is_active: true,
@@ -863,7 +891,7 @@ export default function CreateEventPage() {
       setStep(2);
       return;
     }
-    const incompleteKit = categories.flatMap((category) => category.kitItems).some((item) => item.name.trim() && item.kind === "product" && (item.variants.length > 40 || !hasValidOptionalVariantSlots(item.variants, item.variantSlots) || item.productImages.length > 8));
+    const incompleteKit = includedProducts.some((item) => item.name.trim() && (item.variants.length > 40 || !hasValidOptionalVariantSlots(item.variants, item.variantSlots) || item.productImages.length > 8));
     if (incompleteKit) {
       updateAttemptedStep(2);
       setMessage("");
@@ -996,7 +1024,8 @@ export default function CreateEventPage() {
           throw new Error(
             categoryBody.error ?? "A category could not be saved.",
           );
-        const items = category.kitItems.filter((item) => item.name.trim());
+        const sharedProducts = includedProducts.filter((product) => product.name.trim() && productAppliesToCategory(product, category.id)).map(({ id: _id, appliesTo: _appliesTo, categoryIds: _categoryIds, ...item }) => item);
+        const items = [...category.kitItems, ...sharedProducts].filter((item) => item.name.trim());
         if (items.length) await saveKit(eventId, categoryBody.id, `${categoryGroup?.name.trim() ? `${categoryGroup.name.trim()} · ` : ""}${Number(category.distance)}K Race Kit`, items, uploadedKitAssets);
       }
       for (let index = 0; index < registrationQuestions.length; index += 1) {
@@ -1449,26 +1478,21 @@ export default function CreateEventPage() {
                     <p className="-mt-2 text-xs text-slate-500 sm:col-span-2">Category start and course cut-off times are optional. Leave them blank when the category follows the event schedule.</p>
                   </div>
                   <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
-                    <h3 className="font-bold text-[#071b41]">Inclusions for {[group?.name.trim(), category.distance.trim() ? `${category.distance}K` : ""].filter(Boolean).join(" · ") || "this race option"} <span className="text-orange-600">*</span></h3>
-                    <p className="mt-1 text-sm text-slate-600">These items are included for this race option. Participants choose product sizes during registration.</p>
+                    <h3 className="font-bold text-[#071b41]">Simple inclusions for {[group?.name.trim(), category.distance.trim() ? `${category.distance}K` : ""].filter(Boolean).join(" · ") || "this race option"} <span className="text-orange-600">*</span></h3>
+                    <p className="mt-1 text-sm text-slate-600">Add items included in the registration fee that do not need a size or option.</p>
                     <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 sm:p-4">
+                      <p className="mb-3 text-xs text-slate-600">Examples: finisher medal, race bib, and e-certificate.</p>
                       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-                        <label className="block text-sm font-semibold text-slate-700">Inclusion name<input value={simpleInclusionDrafts[index]?.name ?? ""} onChange={(event) => setSimpleInclusionDrafts((current) => ({ ...current, [index]: { ...(current[index] ?? { name: "", description: "", editingIndex: null }), name: event.target.value } }))} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveSimpleInclusion(index); } }} placeholder="e.g. E-certificate or Sports headband" maxLength={160} className={`${input} mt-1`} /></label>
+                        <label className="block text-sm font-semibold text-slate-700">Inclusion name<input value={simpleInclusionDrafts[index]?.name ?? ""} onChange={(event) => setSimpleInclusionDrafts((current) => ({ ...current, [index]: { ...(current[index] ?? { name: "", description: "", editingIndex: null }), name: event.target.value } }))} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveSimpleInclusion(index); } }} placeholder="e.g. Finisher medal, race bib, e-certificate" maxLength={160} className={`${input} mt-1`} /></label>
                         <div className="flex gap-2"><button type="button" disabled={!simpleInclusionDrafts[index]?.name.trim()} onClick={() => saveSimpleInclusion(index)} className="min-h-10 rounded-lg border border-orange-300 bg-white px-3 py-2 text-sm font-bold text-orange-700 hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50">{simpleInclusionDrafts[index]?.editingIndex !== null && simpleInclusionDrafts[index]?.editingIndex !== undefined ? "Save" : "+ Add inclusion"}</button>{simpleInclusionDrafts[index]?.editingIndex !== null && simpleInclusionDrafts[index]?.editingIndex !== undefined && <button type="button" onClick={() => setSimpleInclusionDrafts((current) => ({ ...current, [index]: { name: "", description: "", editingIndex: null } }))} className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-600">Cancel</button>}</div>
                       </div>
                       {category.kitItems.some((item) => item.kind === "inclusion") ? <div className="mt-3 flex flex-wrap gap-2" aria-label="Added simple inclusions">{category.kitItems.map((item, itemIndex) => item.kind === "inclusion" ? <span key={`inclusion-chip-${itemIndex}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-white py-1 pl-3 pr-1 text-sm text-slate-700 shadow-sm"><span className="max-w-64 truncate">{item.name || "Unnamed inclusion"}</span><button type="button" onClick={() => setSimpleInclusionDrafts((current) => ({ ...current, [index]: { name: item.name, description: item.description, editingIndex: itemIndex } }))} aria-label={`Edit ${item.name || "inclusion"}`} className="rounded-full px-2 py-1 text-xs font-semibold text-[#0b2b5b] hover:bg-slate-100">Edit</button><button type="button" onClick={() => { setCategories((current) => current.map((entry, categoryIndex) => categoryIndex === index ? { ...entry, kitItems: entry.kitItems.filter((_, kitIndex) => kitIndex !== itemIndex) } : entry)); setSimpleInclusionDrafts((current) => current[index]?.editingIndex === itemIndex ? { ...current, [index]: { name: "", description: "", editingIndex: null } } : current); }} aria-label={`Remove ${item.name || "inclusion"}`} className="grid h-7 w-7 place-items-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={14} aria-hidden="true" /></button></span> : null)}</div> : <p className="mt-3 text-xs text-slate-500">Added inclusions will appear here.</p>}
                     </div>
-                    {category.kitItems.map((item, itemIndex) => item.kind === "product" ? <KitItemEditor key={`product-${itemIndex}`} item={item} onChange={(value) => setCategories((current) => current.map((entry, categoryIndex) => categoryIndex === index ? { ...entry, kitItems: entry.kitItems.map((kit, kitIndex) => kitIndex === itemIndex ? value : kit) } : entry))} onRemove={() => setCategories((current) => current.map((entry, categoryIndex) => categoryIndex === index ? { ...entry, kitItems: entry.kitItems.filter((_, kitIndex) => kitIndex !== itemIndex) } : entry))} /> : null)}
                     {attemptedSteps[2] && !categoryHasRequiredInclusion(category) && <p className="mt-3 text-sm font-semibold text-red-600" role="alert">Add at least one simple inclusion or included product.</p>}
-                    <div className="mt-3"><button type="button" onClick={() => setCategories((current) => current.map((entry, categoryIndex) => categoryIndex === index ? { ...entry, kitItems: [...entry.kitItems, emptyKitItem("product")] } : entry))} className="rounded-lg border border-orange-300 px-3 py-2 text-sm font-bold text-orange-700">+ Add product with choices</button></div>
                   </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      setCategories((current) =>
-                        current.filter((_, itemIndex) => itemIndex !== index),
-                      )
-                    }
+                    onClick={() => removeCategory(index)}
                     className="mt-4 text-left text-sm font-bold text-red-600"
                   >
                     Remove distance
@@ -1487,6 +1511,21 @@ export default function CreateEventPage() {
                 + {categories.length === 0 ? "Add first distance" : "Add another distance"}
               </button>}
               </section>
+
+              {categoryMode && categories.length > 0 && <section className="rounded-2xl border border-orange-200 bg-orange-50/30 p-4 shadow-sm sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div><h3 className="font-bold text-[#071b41]">Included products with choices</h3><p className="mt-1 max-w-2xl text-sm text-slate-600">Add each product once, then choose all race options or only the distances that include it. Use this for a finisher shirt or singlet with participant-selected sizes.</p></div>
+                  <button type="button" onClick={() => setIncludedProducts((current) => [...current, emptyIncludedProduct()])} className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-bold text-white hover:bg-orange-700">+ Add included product</button>
+                </div>
+                {includedProducts.length === 0 ? <p className="mt-4 rounded-xl border border-dashed border-orange-200 bg-white p-4 text-sm text-slate-500">No shared products yet. Add a product once to apply it across one or more race options.</p> : <div className="mt-4 space-y-4">{includedProducts.map((product) => <div key={product.id} className="rounded-xl border border-orange-200 bg-white p-3 sm:p-4">
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-end">
+                    <label className="block text-sm font-semibold text-slate-700">Applies to<select value={product.appliesTo} onChange={(event) => setIncludedProducts((current) => current.map((item) => item.id === product.id ? { ...item, appliesTo: event.target.value as IncludedProduct["appliesTo"] } : item))} className={input}><option value="all">All race options</option><option value="selected">Selected race options</option></select></label>
+                    <p className="text-xs text-slate-500">Included in the registration fee. Participants choose a size or option during registration.</p>
+                  </div>
+                  {product.appliesTo === "selected" && <fieldset className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3"><legend className="px-1 text-sm font-semibold text-slate-700">Choose race options</legend><div className="flex flex-wrap gap-2">{categories.map((category, categoryIndex) => <label key={category.id} className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"><input type="checkbox" checked={product.categoryIds.includes(category.id)} onChange={(event) => setIncludedProducts((current) => current.map((item) => item.id === product.id ? { ...item, categoryIds: event.target.checked ? [...item.categoryIds, category.id] : item.categoryIds.filter((id) => id !== category.id) } : item))} className="h-4 w-4 accent-orange-600" />{categoryErrorName(category, categoryIndex)}</label>)}</div>{!categories.some((category) => product.categoryIds.includes(category.id)) && <p className="mt-2 text-xs font-medium text-red-700">Select at least one race option.</p>}</fieldset>}
+                  <KitItemEditor item={product} onChange={(value) => setIncludedProducts((current) => current.map((item) => item.id === product.id ? { ...item, ...value } : item))} onRemove={() => setIncludedProducts((current) => current.filter((item) => item.id !== product.id))} />
+                </div>)}</div>}
+              </section>}
 
               {categoryMode && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-[#071b41]">Race Kit Claiming</h3><p className="mt-1 max-w-2xl text-sm text-slate-600">Add the places where participants can collect their included race kit. You can also let them choose delivery to their registration address.</p></div><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{kitClaimingLocations.length} locations</span></div>
@@ -1623,7 +1662,7 @@ export default function CreateEventPage() {
                   </div>
                 ))}
               <div className="rounded-xl border border-slate-200 p-4">
-                <Upload label="Event posters" value={posters} multiple onChange={(file, url) => setPosters((current) => [...current, { file, url }])} onRemove={(index) => setPosters((current) => { const removed = current[index]; if (removed?.url.startsWith("blob:")) URL.revokeObjectURL(removed.url); return current.filter((_, currentIndex) => currentIndex !== index); })} />
+                <Upload label="Event posters" value={posters} required error={attemptedSteps[3] && posters.length < 1 ? "Upload at least one event poster." : undefined} multiple onChange={(file, url) => setPosters((current) => [...current, { file, url }])} onRemove={(index) => setPosters((current) => { const removed = current[index]; if (removed?.url.startsWith("blob:")) URL.revokeObjectURL(removed.url); return current.filter((_, currentIndex) => currentIndex !== index); })} />
                 {posters.length > 0 && <div className="mt-3 flex flex-wrap gap-2">{posters.map((poster, index) => <button type="button" key={`${poster.url}-${index}`} onClick={() => setPosters((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="rounded border border-red-200 px-2 py-1 text-xs font-bold text-red-700">Remove poster {index + 1}</button>)}</div>}
               </div>
             </div>
@@ -1636,7 +1675,7 @@ export default function CreateEventPage() {
                   <p className="text-sm text-slate-600">Choose which standard details to collect. Required fields stay required when selected; optional fields can be left blank. Add event-specific questions below.</p>
                   <div className="mt-4 flex flex-wrap gap-2">
                     <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700">
-                      <input type="checkbox" checked={registrationPersonalFields.length === personalInformationFields.length} onChange={(event) => setRegistrationPersonalFields(event.target.checked ? personalInformationFields.map((field) => field.key) : [])} className="h-4 w-4 accent-orange-600" />
+                      <input type="checkbox" checked={personalInformationFields.every((field) => registrationPersonalFields.includes(field.key))} onChange={(event) => setRegistrationPersonalFields(event.target.checked ? personalInformationFields.map((field) => field.key) : [])} className="h-4 w-4 accent-orange-600" />
                       Select all
                     </label>
                     {personalInformationFields.map((field) => (
@@ -1664,7 +1703,7 @@ export default function CreateEventPage() {
                     <div className="space-y-4">
                       {sectionQuestions.map((question, index) => {
                         const hasChoices = ["dropdown", "radio", "multi_select"].includes(question.field_type);
-                        const choices = [...question.options, ...(question.other_option ? ["Other (please specify)"] : [])];
+                        const choices = [...question.options, ...(question.field_type === "multi_select" && question.other_option ? ["Other (please specify)"] : [])];
                         return (
                           <article key={question.id} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1673,15 +1712,15 @@ export default function CreateEventPage() {
                             </div>
                             <div className="mt-3 grid gap-4 sm:grid-cols-2">
                               <label className="block text-sm font-semibold text-slate-700">Question<input maxLength={160} value={question.label} onBlur={() => touchField(`question-${question.id}-label`)} aria-invalid={Boolean(shouldShowFieldError(`question-${question.id}-label`, 4) && (!question.label.trim() || question.label.trim().length > 160))} onChange={(event) => updateRegistrationQuestion(question.id, { label: event.target.value })} placeholder={sectionKey === "health" ? "e.g. Select any medical conditions that apply" : "e.g. Which running club are you part of?"} className={`${input} ${shouldShowFieldError(`question-${question.id}-label`, 4) && (!question.label.trim() || question.label.trim().length > 160) ? "border-red-500 focus:border-red-500 focus:ring-red-100" : ""}`} />{shouldShowFieldError(`question-${question.id}-label`, 4) && !question.label.trim() && <span role="alert" className="mt-1 block text-xs font-medium text-red-700">Enter a question.</span>}{shouldShowFieldError(`question-${question.id}-label`, 4) && question.label.trim().length > 160 && <span role="alert" className="mt-1 block text-xs font-medium text-red-700">Keep the question to 160 characters or fewer.</span>}</label>
-                              <label className="block text-sm font-semibold text-slate-700">Answer type<select value={question.field_type} onChange={(event) => { const field_type = event.target.value as RegistrationQuestion["field_type"]; updateRegistrationQuestion(question.id, { field_type, ...(!["dropdown", "radio", "multi_select"].includes(field_type) ? { options: [], other_option: false, optionDraft: "" } : field_type !== "multi_select" ? { other_option: false } : {}) }); }} className={input}><option value="short_text">Short answer</option><option value="long_text">Paragraph</option><option value="yes_no">Yes / No</option><option value="dropdown">Dropdown list (choose one)</option><option value="radio">Radio choices (choose one)</option><option value="multi_select">Multiple-choice buttons (choose any)</option></select></label>
+                              <label className="block text-sm font-semibold text-slate-700">Answer type<select value={question.field_type} onChange={(event) => updateRegistrationQuestion(question.id, { field_type: event.target.value as RegistrationQuestion["field_type"] })} className={input}><option value="short_text">Short answer</option><option value="long_text">Paragraph</option><option value="yes_no">Yes / No</option><option value="dropdown">Dropdown list (choose one)</option><option value="radio">Radio choices (choose one)</option><option value="multi_select">Multiple-choice buttons (choose any)</option></select></label>
                             </div>
                             <label className="mt-4 inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={question.is_required} onChange={(event) => updateRegistrationQuestion(question.id, { is_required: event.target.checked })} className="h-4 w-4 accent-orange-600" /> Require participants to answer</label>
                             {question.field_type === "yes_no" && <p className="mt-3 text-sm text-slate-600">Yes and No are added automatically. See the participant preview below.</p>}
                             {hasChoices && <div className="mt-4 rounded-lg bg-slate-50 p-3">
                               <p className="text-sm font-bold text-[#071b41]">Answer choices <span className="font-normal text-slate-500">(add at least two)</span></p>
-                              {choices.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">{choices.map((choice, choiceIndex) => <li key={`${choice}-${choiceIndex}`} className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700">{choice}{question.other_option && choiceIndex === choices.length - 1 ? <span className="text-xs text-slate-400">(opens text answer)</span> : <button type="button" onClick={() => updateRegistrationQuestion(question.id, { options: question.options.filter((_, optionIndex) => optionIndex !== choiceIndex) })} aria-label={`Remove choice ${choice}`} className="font-bold text-red-600">×</button>}</li>)}</ul>}
+                              {choices.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">{choices.map((choice, choiceIndex) => <li key={`${choice}-${choiceIndex}`} className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700">{choice}{question.field_type === "multi_select" && question.other_option && choiceIndex === choices.length - 1 ? <span className="text-xs text-slate-400">(opens text answer)</span> : <button type="button" onClick={() => updateRegistrationQuestion(question.id, { options: question.options.filter((_, optionIndex) => optionIndex !== choiceIndex) })} aria-label={`Remove choice ${choice}`} className="font-bold text-red-600">×</button>}</li>)}</ul>}
                               <div className="mt-3 flex flex-col gap-2 sm:flex-row"><input maxLength={160} value={question.optionDraft} onChange={(event) => updateRegistrationQuestion(question.id, { optionDraft: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); const value = question.optionDraft.trim(); if (value && !choices.some((choice) => choice.toLowerCase() === value.toLowerCase())) updateRegistrationQuestion(question.id, { options: [...question.options, value], optionDraft: "" }); } }} placeholder="Add an answer choice" className={`${input} mt-0`} /><button type="button" disabled={!question.optionDraft.trim() || choices.some((choice) => choice.toLowerCase() === question.optionDraft.trim().toLowerCase())} onClick={() => updateRegistrationQuestion(question.id, { options: [...question.options, question.optionDraft.trim()], optionDraft: "" })} className="min-h-10 shrink-0 rounded-lg border border-orange-300 px-4 text-sm font-bold text-orange-700 disabled:opacity-50">Add choice</button></div>
-                              {question.field_type === "multi_select" && <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={question.other_option} onChange={(event) => updateRegistrationQuestion(question.id, { other_option: event.target.checked })} className="h-4 w-4 accent-orange-600" /> Include ?Other (please specify)? with a text field</label>}
+                              {question.field_type === "multi_select" && <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={question.other_option} onChange={(event) => updateRegistrationQuestion(question.id, { other_option: event.target.checked })} className="h-4 w-4 accent-orange-600" /> Include an &quot;Other (please specify)&quot; option with a text field</label>}
                             </div>}
                           </article>
                         );

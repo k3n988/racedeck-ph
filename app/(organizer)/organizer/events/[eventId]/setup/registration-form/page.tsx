@@ -123,7 +123,7 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
             <p className="mt-1 text-sm leading-6 text-slate-600">Choose which standard participant details to collect. Selected required fields stay required; optional fields can be left blank. Add event-specific questions below.</p>
             <div className="mt-4 flex flex-wrap gap-2">
               <label className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700">
-                <input type="checkbox" aria-label="Select all standard participant fields" checked={personalFields.length === PERSONAL_INFORMATION_FIELDS.length} onChange={(event) => setPersonalFields(event.target.checked ? [...DEFAULT_PERSONAL_INFORMATION_FIELDS] : [])} className="h-4 w-4 accent-orange-600" />
+                <input type="checkbox" aria-label="Select all standard participant fields" checked={PERSONAL_INFORMATION_FIELDS.every((field) => personalFields.includes(field.key))} onChange={(event) => setPersonalFields(event.target.checked ? PERSONAL_INFORMATION_FIELDS.map((field) => field.key) : [])} className="h-4 w-4 accent-orange-600" />
                 Select all
               </label>
               {PERSONAL_INFORMATION_FIELDS.map((field) => <label key={field.key} className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700">

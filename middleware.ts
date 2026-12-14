@@ -3,6 +3,15 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 const protectedPrefixes = ['/organizer', '/admin', '/api/admin'];
 const authPrefixes = ['/login', '/organizer-register', '/forgot-password', '/reset-password'];
+const unauthenticatedAuthCodes = new Set(['invalid_token', 'session_not_found', 'refresh_token_not_found']);
+
+function isUnauthenticatedAuthError(error: unknown) {
+  if (!error || typeof error !== 'object') return false;
+  const authError = error as { name?: unknown; status?: unknown; code?: unknown };
+  return authError.name === 'AuthSessionMissingError'
+    || authError.status === 401
+    || (typeof authError.code === 'string' && unauthenticatedAuthCodes.has(authError.code));
+}
 
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -38,14 +47,18 @@ export async function middleware(request: NextRequest) {
   let user = null;
   try {
     const { data, error } = await supabase.auth.getUser();
-    if (error) {
+    if (error && !isUnauthenticatedAuthError(error)) {
       if (isProtected) return new NextResponse('Authentication is temporarily unavailable. Please try again shortly.', { status: 503 });
       return response;
     }
     user = data.user;
-  } catch {
-    if (isProtected) return new NextResponse('Authentication is temporarily unavailable. Please try again shortly.', { status: 503 });
-    return response;
+  } catch (error) {
+    if (isUnauthenticatedAuthError(error)) {
+      user = null;
+    } else {
+      if (isProtected) return new NextResponse('Authentication is temporarily unavailable. Please try again shortly.', { status: 503 });
+      return response;
+    }
   }
 
   if (isProtected && !user) {

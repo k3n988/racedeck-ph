@@ -282,7 +282,7 @@ export default function OrganizationPage() {
             <p className="text-xs text-slate-600">{hasChanges ? 'Unsaved changes' : 'All changes saved'} <span className="ml-1 text-orange-600">* Required fields</span></p>
             <div className="ml-auto flex items-center gap-2">
               <button type="button" onClick={() => { setForm(savedForm); setError(''); setNotice(''); }} disabled={!hasChanges || saving || uploading} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
-              <button type="submit" disabled={saving || uploading || missingRequired || !hasChanges} className="h-9 rounded-md bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
+              <button type="submit" disabled={saving || uploading || missingRequired || !hasChanges} className="h-9 rounded-md bg-orange-600 px-4 text-sm font-semibold text-white hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
             </div>
           </div>
         </form>
