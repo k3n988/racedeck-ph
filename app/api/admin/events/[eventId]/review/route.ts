@@ -10,6 +10,7 @@ const schema = z.object({
 }).refine((value) => value.decision === 'approved' || Boolean(value.feedback), {
   message: 'Feedback is required when requesting changes or rejecting an event',
 });
+const eventIdSchema = z.string().uuid();
 
 export async function POST(request: Request, { params }: { params: { eventId: string } }) {
   const context = await loadAuthContext();
@@ -17,6 +18,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   if (!context.internalRoles.some((role) => role === 'admin' || role === 'super_admin')) {
     return NextResponse.json({ error: 'RaceDeck admin permission required' }, { status: 403 });
   }
+  if (!eventIdSchema.safeParse(params.eventId).success) return NextResponse.json({ error: 'Invalid event ID' }, { status: 400 });
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid review' }, { status: 400 });
 

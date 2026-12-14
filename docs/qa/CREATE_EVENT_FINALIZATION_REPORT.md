@@ -31,6 +31,7 @@ This matrix covers the supported high-level fields and their primary persistence
 - Updated Create Event uploads for event logo, banner, poster, inline content image, product image, and size-chart image.
 - Updated Manage Event uploads for logo, banner, poster, content image, race-kit image, size chart, merchandise, sponsor logo, and certificate assets.
 - Added `lib/events/event-asset-upload.test.ts` to cover supported kinds and query/path encoding.
+- Added a Create Event progress bar that advances as planned database writes and uploads complete. It stays below 100% until all operations succeed and shows the current save stage while waiting.
 
 The API enforces upload type, JPEG/PNG/WEBP, a 10 MB maximum, event ownership, and organizer permissions. Poster records are removed if their database insert fails. Logo/banner object cleanup on a subsequent event-row update failure remains a data-integrity improvement.
 
@@ -62,7 +63,7 @@ The API enforces upload type, JPEG/PNG/WEBP, a 10 MB maximum, event ownership, a
 | Source audit by Lead, Developer, QA, UI/UX, and Security roles | Completed; findings recorded above. UI/UX findings are static only. |
 | TypeScript (`npm run typecheck`) | Passed after helper integration. |
 | Lint (`npm run lint`) | Passed with existing image/performance and hook-dependency warnings; no lint errors remain. |
-| Production build (`npm run build`) | Passed. |
+| Production build (`npm run build`) | Passed after a transient page-data lookup failure on the first run; the immediate rerun completed. |
 | `git diff --check` | Passed; Git only reported line-ending conversion notices for edited Windows files. |
 | Asset URL regression test | Added, not executed: Vitest/esbuild could not read the project config under the current sandbox permissions (`Access is denied`). |
 | Unit/integration tests | Not run. |

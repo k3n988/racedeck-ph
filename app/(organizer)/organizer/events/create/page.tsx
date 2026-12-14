@@ -308,6 +308,8 @@ export default function CreateEventPage() {
   const [submissionAttempted, setSubmissionAttempted] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [saveProgress, setSaveProgress] = useState(0);
+  const saveProgressTracker = useRef({ completed: 0, total: 1 });
   const [draftEventId, setDraftEventId] = useState<string | null>(null);
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [organizationSlug, setOrganizationSlug] = useState("");
@@ -424,6 +426,11 @@ export default function CreateEventPage() {
     key: K,
     value: (typeof form)[K],
   ) => setForm((current) => ({ ...current, [key]: value }));
+  const completeSaveTask = () => {
+    const tracker = saveProgressTracker.current;
+    tracker.completed = Math.min(tracker.completed + 1, tracker.total);
+    setSaveProgress(Math.min(99, Math.max(1, Math.floor((tracker.completed / tracker.total) * 100))));
+  };
   const touchField = (key: string) => setTouchedFields((current) => current[key] ? current : { ...current, [key]: true });
   const shouldShowFieldError = (key: string, stepIndex: number) => Boolean(touchedFields[key] || attemptedSteps[stepIndex]);
   const addRegistrationQuestion = (section_key: RegistrationQuestion['section_key']) => setRegistrationQuestions((current) => [...current, {
@@ -794,6 +801,7 @@ export default function CreateEventPage() {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error ?? `${kind} upload failed`);
     if (typeof body.url !== "string" || !body.url) throw new Error(`${kind} upload completed without a usable image URL.`);
+    completeSaveTask();
     return body.url as string;
   }
   async function uploadInlineContentImages(eventId: string, content: string, pageKey: string) {
@@ -855,12 +863,14 @@ export default function CreateEventPage() {
     const config = await configResponse.json().catch(() => ({}));
     if (!configResponse.ok || !config.id) throw new Error(config.error ?? "Race kit configuration could not be saved.");
     if ((config.race_kit_items ?? []).length !== payloadItems.length) throw new Error("The database did not confirm all race kit items. Reopen the event and retry saving the kit.");
+    completeSaveTask();
     const verifyResponse = await fetch(`/api/organizer/events/${eventId}/race-kit-config`);
     const verifyBody = await verifyResponse.json().catch(() => ({}));
     const savedConfig = (verifyBody.configs ?? []).find((entry: { id: string; category_id: string | null }) => entry.id === config.id && entry.category_id === categoryId);
     if (!verifyResponse.ok || !savedConfig || (savedConfig.race_kit_items ?? []).length !== payloadItems.length) {
       throw new Error("Race kit inclusions were not confirmed in the event setup. Reopen Categories & Pricing and save the kit again.");
     }
+    completeSaveTask();
   }
   async function createEvent() {
     if (draftEventId) {
@@ -899,6 +909,34 @@ export default function CreateEventPage() {
       setStep(2);
       return;
     }
+    const plannedCategoryItems = categories.map((category) => [
+      ...category.kitItems,
+      ...includedProducts.filter((product) => product.name.trim() && productAppliesToCategory(product, category.id)),
+    ].filter((item) => item.name.trim()));
+    const kitFiles = new Set<File>();
+    for (const item of plannedCategoryItems.flat()) {
+      if (item.kind !== "product") continue;
+      if (item.referenceImage.file) kitFiles.add(item.referenceImage.file);
+      for (const image of item.productImages) if (image.file) kitFiles.add(image.file);
+    }
+    const contentPagesWillSave = eventPages.some((page) => page.type === "custom" || page.content.trim());
+    const inlineImageUploads = eventPages.reduce((count, page) => count + Array.from(page.content.matchAll(/src=(["'])data:image\/(jpeg|png|webp);base64,[^"']+\1/gi)).length, 0);
+    const savedMerchandise = merchandise.filter((item) => item.name.trim());
+    const savedSponsors = Object.values(sponsors).flat().filter((sponsor) => sponsor.name.trim());
+    const registrationOptionRequests = registrationQuestions.reduce((count, question) => count + question.options.length + (question.field_type === "multi_select" && question.other_option ? 1 : 0), 0);
+    const plannedSaveTasks = 1
+      + (waiverContent.trim() ? 2 : 0)
+      + Number(Boolean(form.logo.file)) + Number(Boolean(form.banner.file))
+      + 1 + inlineImageUploads + Number(contentPagesWillSave)
+      + categories.length
+      + plannedCategoryItems.filter((items) => items.length > 0).length * 2 + kitFiles.size
+      + registrationQuestions.length + registrationOptionRequests
+      + (hasPhysicalRaceKit ? 2 : 0)
+      + savedMerchandise.reduce((count, item) => count + 1 + item.images.filter((image) => image.file).length, 0)
+      + posters.filter((poster) => poster.file).length
+      + savedSponsors.reduce((count, sponsor) => count + 1 + Number(Boolean(sponsor.logo.file)), 0);
+    saveProgressTracker.current = { completed: 0, total: Math.max(1, plannedSaveTasks) };
+    setSaveProgress(1);
     setBusy(true);
     setMessage("Creating event...");
     let createdEventId: string | null = null;
@@ -930,6 +968,7 @@ export default function CreateEventPage() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.event?.id)
         throw new Error(body.error ?? "Event could not be created.");
+      completeSaveTask();
       const eventId = body.event.id as string;
       createdEventId = eventId;
       setDraftEventId(eventId);
@@ -942,6 +981,7 @@ export default function CreateEventPage() {
         });
         const waiver = await waiverResponse.json().catch(() => ({}));
         if (!waiverResponse.ok || !waiver.id) throw new Error(waiver.error ?? "Event waiver could not be saved.");
+        completeSaveTask();
         const publishResponse = await fetch(`/api/organizer/events/${eventId}/waiver`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -949,6 +989,7 @@ export default function CreateEventPage() {
         });
         const publishedWaiver = await publishResponse.json().catch(() => ({}));
         if (!publishResponse.ok || publishedWaiver.status !== "published") throw new Error(publishedWaiver.error ?? "Event waiver could not be activated.");
+        completeSaveTask();
       }
       setMessage("Saving event logo and banner...");
       // Save primary artwork immediately after the draft exists. Later setup
@@ -981,6 +1022,7 @@ export default function CreateEventPage() {
       });
       const detailsBody = await detailsResponse.json().catch(() => ({}));
       if (!detailsResponse.ok) throw new Error(detailsBody.error ?? "Event description could not be saved.");
+      completeSaveTask();
       if (detailsBody.banner_frame_saved === false && (bannerFrame.x !== 50 || bannerFrame.y !== 50 || bannerFrame.zoom !== 1)) {
         throw new Error("The selected banner position was not saved. Apply the pending Supabase banner framing migration, then reopen the draft to set its position.");
       }
@@ -995,6 +1037,7 @@ export default function CreateEventPage() {
         });
         const contentBody = await contentResponse.json().catch(() => ({}));
         if (!contentResponse.ok) throw new Error(contentBody.error ?? "Event content could not be saved.");
+        completeSaveTask();
       }
       // Reuse uploaded asset URLs when an organizer selects the same local
       // file for more than one category item.
@@ -1025,6 +1068,7 @@ export default function CreateEventPage() {
           throw new Error(
             categoryBody.error ?? "A category could not be saved.",
           );
+        completeSaveTask();
         const sharedProducts = includedProducts
           .filter((product) => product.name.trim() && productAppliesToCategory(product, category.id))
           .map(({ kind, name, description, quantity, variants, variantSlots, productImages, referenceImage }) => ({ kind, name, description, quantity, variants, variantSlots, productImages, referenceImage }));
@@ -1047,6 +1091,7 @@ export default function CreateEventPage() {
         });
         const savedField = await fieldResponse.json().catch(() => ({}));
         if (!fieldResponse.ok || !savedField.id) throw new Error(savedField.error ?? `Registration question “${question.label.trim()}” could not be saved.`);
+        completeSaveTask();
         const optionLabels = [...question.options, ...(question.field_type === 'multi_select' && question.other_option ? ['Other (please specify)'] : [])];
         for (let optionIndex = 0; optionIndex < optionLabels.length; optionIndex += 1) {
           const label = optionLabels[optionIndex];
@@ -1057,6 +1102,7 @@ export default function CreateEventPage() {
           });
           const savedOption = await optionResponse.json().catch(() => ({}));
           if (!optionResponse.ok) throw new Error(savedOption.error ?? `An answer choice for “${question.label.trim()}” could not be saved.`);
+          completeSaveTask();
         }
       }
       if (hasPhysicalRaceKit) {
@@ -1078,6 +1124,7 @@ export default function CreateEventPage() {
         const saved = await fetch(`/api/organizer/events/${eventId}/merchandise`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: item.name.trim(), description: item.description.trim() || null, unit_price: Number(item.unitPrice), variants: variantOptionsPayload(item.variants, item.variantSlots), image_urls: imageUrls, display_order: index }) });
         const savedBody = await saved.json().catch(() => ({}));
         if (!saved.ok) throw new Error(savedBody.error ?? "Additional merchandise could not be saved.");
+        completeSaveTask();
       }
       for (const poster of posters)
         if (poster.file) await uploadAsset(eventId, "poster", poster.file);
@@ -1104,7 +1151,9 @@ export default function CreateEventPage() {
               `${sponsor.name.trim()} (${tier}) could not be saved: ${body.error ?? "check the event's Sponsors & Partners setup and retry."}`,
             );
           }
+          completeSaveTask();
         }
+      setSaveProgress(100);
       setMessage("Draft created. Review the event, then submit it for RaceDeck approval.");
       router.push(`/organizer/events/${eventId}/preview`);
     } catch (error) {
@@ -1838,6 +1887,16 @@ export default function CreateEventPage() {
               >
                 {busy ? "Creating..." : "Create Draft Event"}
               </button>
+              {busy && <section aria-label="Event creation progress" aria-live="polite" className="mt-4 max-w-2xl rounded-xl border border-orange-200 bg-orange-50 p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-slate-800">{message || "Creating your event draft..."}</p>
+                  <span className="shrink-0 text-sm font-bold tabular-nums text-orange-700">{saveProgress}%</span>
+                </div>
+                <div role="progressbar" aria-label="Event creation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={saveProgress} className="mt-3 h-2.5 overflow-hidden rounded-full bg-orange-100">
+                  <div className="h-full rounded-full bg-orange-600 transition-[width] duration-300 ease-out" style={{ width: `${saveProgress}%` }} />
+                </div>
+                <p className="mt-2 text-xs text-slate-600">Keep this page open while RaceDeck saves your event and uploads its images.</p>
+              </section>}
             </div>
           )}
           <div className="mt-8 flex justify-between border-t pt-5">
