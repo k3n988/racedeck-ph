@@ -6,7 +6,9 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { CalendarDays, ChevronRight, Clock3, LockKeyhole, Pencil, PhoneCall, ShoppingCart, Tag, Users, Zap } from "lucide-react";
 import { EMERGENCY_CONTACT_RELATIONSHIPS } from "@/lib/registrations/emergency-contact";
 import { parseVariantOptions } from "@/lib/events/variant-options";
-import { bannerFrameStyle } from "@/lib/events/banner-frame";
+import { getPublicRegistrationInfo } from "@/lib/public/registration-info-cache";
+import { EventBanner } from "@/components/public/event-banner";
+import type { EventTheme } from "@/lib/public/event-theme";
 import type { CheckoutPaymentMethod } from "@/lib/payments/gateway.interface";
 
 type Option = {
@@ -549,6 +551,7 @@ export default function RegisterPage({
   params: { eventId: string };
 }) {
   const [data, setData] = useState<RegistrationInfo | null>(null);
+  const [bannerTheme, setBannerTheme] = useState<EventTheme | null>(null);
   const [registrants, setRegistrants] = useState<RegistrantDraft[]>(() => [blankRegistrant("registrant-1")]);
   const [promoCode, setPromoCode] = useState("");
   const [promoStatus, setPromoStatus] = useState("");
@@ -574,11 +577,8 @@ export default function RegisterPage({
     let cancelled = false;
     void (async () => {
       try {
-        const response = await fetch(`/api/events/${params.eventId}/registration-info`, { cache: 'no-store' });
+        const info = await getPublicRegistrationInfo<RegistrationInfo>(params.eventId);
         if (cancelled) return;
-        const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.error ?? "Registration details could not be loaded");
-        const info = body as RegistrationInfo;
         if (!Array.isArray(info.categories) || !Array.isArray(info.fields)) throw new Error("Registration details are incomplete. Please try again later.");
         setData(info);
         setMessage("");
@@ -753,30 +753,27 @@ export default function RegisterPage({
     { title: "13. Electronic Agreement", content: "By selecting “I Agree,” I confirm that I have read and understood this Participant Waiver and agree to it electronically for the participant(s) listed in this registration. The acceptance is recorded with this event registration." },
   ];
   return (
-    <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-2 sm:px-6 sm:pb-8 sm:pt-5">
+    <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-0 transition-colors sm:px-6 sm:pb-8 sm:pt-0" style={{ background: bannerTheme?.pageBackground ?? '#f1f5f9', color: bannerTheme?.foregroundColor ?? '#071b41' }}>
       <div className="mx-auto max-w-[938px]">
-      <Link
-        href={`/events/${params.eventId}`}
-        className="relative -top-1 text-sm font-semibold text-orange-600 hover:text-orange-700"
-      >
-        ← Back to event details
-      </Link>
-      <div className="mt-2 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="relative aspect-[4/1] min-h-40 bg-[#071b41]">
-          {data.event.banner_url ? (
-            <Image
-              src={data.event.banner_url}
-              alt={`${data.event.name} banner`}
-              fill
-              unoptimized
-              sizes="(max-width: 768px) 100vw, 938px"
-              className={data.event.poster_fallback ? "object-contain object-center p-2" : "object-cover object-center"}
-              style={data.event.poster_fallback ? undefined : bannerFrameStyle({ x: data.event.banner_position_x, y: data.event.banner_position_y, zoom: data.event.banner_zoom })}
-            />
-          ) : (
-            <div className="absolute inset-0 grid place-items-center px-5 text-center text-xl font-bold text-white sm:text-2xl">{data.event.name}</div>
-          )}
-        </div>
+      <div>
+        <EventBanner
+          bannerUrl={data.event.banner_url}
+          alt={`${data.event.name} banner`}
+          fallbackText={data.event.name}
+          posterFallback={data.event.poster_fallback}
+          positionX={data.event.banner_position_x}
+          positionY={data.event.banner_position_y}
+          zoom={data.event.banner_zoom}
+          onThemeChange={setBannerTheme}
+          topLeftContent={
+            <Link
+              href={`/events/${params.eventId}`}
+              className="inline-flex min-h-9 items-center rounded-md bg-white/95 px-3 text-sm font-semibold text-orange-700 shadow-sm transition hover:bg-white hover:text-orange-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2"
+            >
+              ← Back to event details
+            </Link>
+          }
+        />
       </div>
       <div className="mt-5">
         <section className="min-w-0">

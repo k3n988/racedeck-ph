@@ -363,9 +363,6 @@ export default function CreateEventPage() {
     { id: "faqs", title: "FAQs", type: "system", visible: true, content: "" },
   ]);
   const [activePage, setActivePage] = useState("event-details");
-  const [showCustomTab, setShowCustomTab] = useState(false);
-  const [customTabTitle, setCustomTabTitle] = useState("");
-  const customTabPopoverRef = useRef<HTMLDivElement>(null);
   const [sponsors, setSponsors] = useState<Record<string, Sponsor[]>>({
     "Presented By": [],
     "Official Partners": [],
@@ -402,26 +399,6 @@ export default function CreateEventPage() {
       });
     return () => { active = false; };
   }, []);
-  useEffect(() => {
-    if (!showCustomTab) return;
-    const dismissPopover = (event: PointerEvent) => {
-      if (event.target instanceof Node && !customTabPopoverRef.current?.contains(event.target)) {
-        setShowCustomTab(false);
-      }
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setShowCustomTab(false);
-        setCustomTabTitle("");
-      }
-    };
-    document.addEventListener("pointerdown", dismissPopover);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("pointerdown", dismissPopover);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [showCustomTab]);
   const update = <K extends keyof typeof form>(
     key: K,
     value: (typeof form)[K],
@@ -453,33 +430,6 @@ export default function CreateEventPage() {
   const updateCategoryGroup = (groupId: string, changes: Partial<CategoryGroup>) => {
     setCategoryGroups((current) => current.map((group) => group.id === groupId ? { ...group, ...changes } : group));
     if (changes.name !== undefined) setCategories((current) => current.map((category) => category.groupId === groupId ? { ...category, name: changes.name! } : category));
-  };
-  const addCustomTab = () => {
-    const title = customTabTitle.trim();
-    if (
-      !title ||
-      eventPages.length >= 12 ||
-      eventPages.some(
-        (page) => page.title.toLowerCase() === title.toLowerCase(),
-      )
-    )
-      return;
-    const id =
-      title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || `custom-${Date.now()}`;
-    if (eventPages.some((page) => page.id === id)) {
-      setMessage("A tab with a similar name already exists. Choose a different title.");
-      return;
-    }
-    setEventPages((current) => [
-      ...current,
-      { id, title, type: "custom", visible: true, content: "" },
-    ]);
-    setActivePage(id);
-    setCustomTabTitle("");
-    setShowCustomTab(false);
   };
   const capacity = useMemo(
     () => categories.length > 0 && categories.every((category) => category.capacity.trim())
@@ -693,10 +643,6 @@ export default function CreateEventPage() {
     }
     if (stepIndex === 3) {
       const errors: string[] = [];
-      if (showCustomTab && !customTabTitle.trim()) errors.push("Enter a title for the custom content tab or cancel adding the tab.");
-      if (showCustomTab && customTabTitle.trim() && eventPages.some((page) => page.title.toLowerCase() === customTabTitle.trim().toLowerCase())) errors.push("A content tab with this title already exists. Choose a unique title.");
-      if (showCustomTab && customTabTitle.trim().length > 80) errors.push("Custom tab title must be 80 characters or fewer.");
-      if (eventPages.length > 12) errors.push("An event can have no more than 12 content tabs.");
       if (eventPages.some((page) => page.title.trim().length === 0 || page.title.trim().length > 80)) errors.push("Each content tab title must be 1 to 80 characters.");
       if (eventPages.some((page) => richContentLength(page.content) > MAX_RICH_CONTENT_LENGTH)) errors.push("Each content page must be 50,000 characters or fewer, excluding temporary image upload data.");
       if (posters.length < 1) errors.push("Upload at least one event poster.");
@@ -1611,64 +1557,6 @@ export default function CreateEventPage() {
                       {!page.visible && " (Hidden)"}
                     </button>
                   ))}
-                  <div ref={customTabPopoverRef} className="relative">
-                    <button
-                      type="button"
-                      disabled={eventPages.length >= 12}
-                      aria-expanded={showCustomTab}
-                      aria-haspopup="dialog"
-                      onClick={() => setShowCustomTab((open) => !open)}
-                      className="rounded-lg border border-orange-300 px-3 py-2 text-sm font-bold text-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {eventPages.length >= 12 ? "Maximum tabs reached" : "+ Add Custom Tab"}
-                    </button>
-                    {showCustomTab && (
-                      <div
-                        role="dialog"
-                        aria-label="Add custom content tab"
-                        className="absolute right-0 top-full z-50 mt-2 w-[min(36rem,calc(100vw-2rem))] rounded-xl border border-slate-200 bg-white p-4 shadow-2xl ring-1 ring-slate-950/5"
-                      >
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                          <label className="min-w-0 flex-1 text-sm font-semibold text-slate-700">
-                            Tab title
-                            <input
-                              autoFocus
-                              value={customTabTitle}
-                              onChange={(event) => setCustomTabTitle(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter" && customTabTitle.trim()) {
-                                  event.preventDefault();
-                                  addCustomTab();
-                                }
-                              }}
-                              placeholder="International Runners' Guide"
-                              className={`${input} mt-1.5`}
-                            />
-                          </label>
-                          <div className="flex shrink-0 gap-2 sm:pb-0.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowCustomTab(false);
-                                setCustomTabTitle("");
-                              }}
-                              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!customTabTitle.trim()}
-                              onClick={addCustomTab}
-                              className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              Add tab
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
                 </div>
               </div>
               {eventPages

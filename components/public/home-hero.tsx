@@ -4,7 +4,6 @@ import { useEffect, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { FeaturedPublicEvent } from '@/lib/public/events';
-import { publicRegistrationPath } from '@/lib/public/event-paths';
 import { bannerFrameStyle } from '@/lib/events/banner-frame';
 
 export function HomeHero({ events, browseHref = '#home-events' }: { events: FeaturedPublicEvent[]; browseHref?: string }) {
@@ -86,7 +85,7 @@ export function HomeHero({ events, browseHref = '#home-events' }: { events: Feat
             View Results
           </Link>
         ) : event.registration_enabled ? (
-          <Link href={publicRegistrationPath(event)} aria-label={`Register for ${event.name}`} className="inline-flex min-h-11 items-center rounded-lg bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-orange-600">
+          <Link href={`/events/${event.slug}`} aria-label={`View details and register for ${event.name}`} className="inline-flex min-h-11 items-center rounded-lg bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-orange-600">
             Register Now
           </Link>
         ) : (

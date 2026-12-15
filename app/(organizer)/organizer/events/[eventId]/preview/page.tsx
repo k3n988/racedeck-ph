@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { PublicEventDetails } from '@/lib/public/events';
 import { ContentEditor } from '@/components/organizer/content-editor';
-import { bannerFrameStyle } from '@/lib/events/banner-frame';
+import { EventBanner } from '@/components/public/event-banner';
+import type { EventTheme } from '@/lib/public/event-theme';
 
 type Event = { id: string; name: string; description: string | null; event_date: string; start_time: string | null; venue: string | null; address: string | null; logo_url: string | null; banner_url: string | null; banner_position_x?: number | null; banner_position_y?: number | null; banner_zoom?: number | null; registration_availability: string; lifecycle_status: string; poster_fallback?: boolean; review_status: string };
 type Tab = string;
@@ -30,6 +31,7 @@ const hasRichContent = (value: string) => Boolean(value.replace(/<[^>]*>/g, '').
 
 export default function OrganizerEventPreview({ params }: { params: { eventId: string } }) {
   const [event, setEvent] = useState<Event | null>(null); const [content, setContent] = useState<PublicEventDetails | null>(null); const [draftImages, setDraftImages] = useState<Array<{ id: string; image_url: string }>>([]); const [contentPages, setContentPages] = useState<PreviewPage[]>([]); const [contentStorageAvailable, setContentStorageAvailable] = useState(true); const [message, setMessage] = useState('Loading preview...'); const [tab, setTab] = useState<Tab>('event-details');
+  const [bannerTheme, setBannerTheme] = useState<EventTheme | null>(null);
   useEffect(() => {
     Promise.all([
       fetch(`/api/organizer/events/${params.eventId}`),
@@ -78,7 +80,7 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
   const faqContent = activeContentPage?.content && hasRichContent(activeContentPage.content) ? activeContentPage.content : text.faqs;
   const heroLabel = ['published', 'ongoing'].includes(event.lifecycle_status) ? 'Featured Event' : event.lifecycle_status === 'completed' ? 'Featured Event' : 'Draft Event';
   return (
-    <main className="min-h-screen bg-slate-100">
+    <main className="min-h-screen" style={{ background: bannerTheme?.pageBackground ?? '#f1f5f9', color: bannerTheme?.foregroundColor ?? '#071b41' }}>
       <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-wide text-orange-600">{heroLabel}</p>
@@ -90,13 +92,17 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
       {!contentStorageAvailable && <p role="status" className="mx-auto mt-4 max-w-6xl rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Preview is showing the saved event details, but FAQ and custom-tab content is unavailable until the pending Supabase event-content migration is applied.</p>}
 
       <article className="mx-auto max-w-6xl overflow-hidden bg-white shadow-sm">
-        <section className="relative aspect-[4/1] min-h-[180px] max-h-[320px] w-full overflow-hidden bg-[#071b41]">
-          {heroImage ? (
-            <img src={heroImage} alt={`${event.name} event banner`} className={`h-full w-full ${heroUsesPosterFallback ? 'object-contain p-2' : 'object-cover object-center'}`} style={heroUsesPosterFallback ? undefined : bannerFrameStyle({ x: event.banner_position_x, y: event.banner_position_y, zoom: event.banner_zoom })} />
-          ) : (
-            <div className="grid h-full place-items-center bg-gradient-to-br from-[#071b41] to-orange-700 px-6 text-center text-2xl font-black text-white">{event.name}</div>
-          )}
-        </section>
+        <EventBanner
+          variant="contained"
+          bannerUrl={heroImage}
+          alt={`${event.name} event banner`}
+          fallbackText={event.name}
+          posterFallback={heroUsesPosterFallback}
+          positionX={event.banner_position_x}
+          positionY={event.banner_position_y}
+          zoom={event.banner_zoom}
+          onThemeChange={setBannerTheme}
+        />
 
         <nav className="flex gap-6 overflow-x-auto border-b border-slate-200 px-5 sm:px-10" aria-label="Event content preview">
           {tabs.map((item) => (

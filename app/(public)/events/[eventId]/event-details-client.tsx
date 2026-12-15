@@ -1,13 +1,16 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useState } from 'react';
 import type { PublicEventDetails } from '@/lib/public/events';
-import { publicRegistrationPath } from '@/lib/public/event-paths';
 import Link from 'next/link';
 import Image from 'next/image';
 import { CalendarDays, Globe, MapPin, Phone } from 'lucide-react';
 import { ContentEditor } from '@/components/organizer/content-editor';
 import { bannerFrameStyle } from '@/lib/events/banner-frame';
+import { splitEventDescription } from '@/lib/events/event-description';
+import { EventBanner } from '@/components/public/event-banner';
+import { prefetchPublicRegistrationInfo } from '@/lib/public/registration-info-cache';
+import type { EventTheme } from '@/lib/public/event-theme';
 
 type Tab = string;
 const unavailable = new Set(['closed', 'sold_out', 'not_yet_open']);
@@ -24,22 +27,44 @@ const peso = (value: number) => `PHP ${value.toLocaleString('en-PH', { minimumFr
 const hasRichContent = (value: string) => Boolean(value.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim() || /<(img|table)\b/i.test(value));
 
 function Countdown({ eventDate, startTime }: { eventDate: string; startTime?: string | null }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(timer); }, []);
-  const targetDate = new Date(`${eventDate}T${startTime?.slice(0, 8) || '00:00:00'}`); const target = targetDate.getTime(); const remaining = Number.isNaN(target) ? 0 : Math.max(0, target - now); const totalSeconds = Math.floor(remaining / 1000); const currentDate = new Date(now); let months = Math.max(0, (targetDate.getFullYear() - currentDate.getFullYear()) * 12 + targetDate.getMonth() - currentDate.getMonth()); const monthStart = new Date(currentDate); monthStart.setMonth(monthStart.getMonth() + months); if (monthStart.getTime() > target) { months = Math.max(0, months - 1); monthStart.setTime(currentDate.getTime()); monthStart.setMonth(monthStart.getMonth() + months); } const remainder = Math.max(0, target - monthStart.getTime()); const values = [months, Math.floor(remainder / 86_400_000), Math.floor((totalSeconds / 3_600) % 24), Math.floor((totalSeconds / 60) % 60), totalSeconds % 60]; const labels = ['Months', 'Days', 'Hours', 'Mins.', 'Secs.'];
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const updateNow = () => setNow(Date.now());
+    updateNow();
+    const timer = window.setInterval(updateNow, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const targetDate = new Date(`${eventDate}T${startTime?.slice(0, 8) || '00:00:00'}`);
+  const target = targetDate.getTime();
+  const remaining = now === null ? null : Number.isNaN(target) ? 0 : Math.max(0, target - now);
+  const totalSeconds = remaining === null ? null : Math.floor(remaining / 1000);
+  const currentDate = now === null ? null : new Date(now);
+  let months = currentDate ? Math.max(0, (targetDate.getFullYear() - currentDate.getFullYear()) * 12 + targetDate.getMonth() - currentDate.getMonth()) : 0;
+  const monthStart = currentDate ? new Date(currentDate) : null;
+  if (monthStart) {
+    monthStart.setMonth(monthStart.getMonth() + months);
+    if (monthStart.getTime() > target) {
+      months = Math.max(0, months - 1);
+      monthStart.setTime(currentDate!.getTime());
+      monthStart.setMonth(monthStart.getMonth() + months);
+    }
+  }
+  const remainder = monthStart ? Math.max(0, target - monthStart.getTime()) : null;
+  const values = totalSeconds === null || remainder === null ? null : [months, Math.floor(remainder / 86_400_000), Math.floor((totalSeconds / 3_600) % 24), Math.floor((totalSeconds / 60) % 60), totalSeconds % 60];
+  const labels = ['Months', 'Days', 'Hours', 'Mins.', 'Secs.'];
   return <div className="mx-auto w-full max-w-[340px]">
     <p className="text-center text-[10px] font-bold uppercase tracking-[0.12em] text-[#071b41]">Countdown until event starts</p>
     <div className="mt-2 grid grid-cols-5 gap-2" role="timer" aria-label="Time remaining until the event starts">
-      {values.map((value, index) => <div key={labels[index]} className="min-w-0 text-center">
-        <div className="grid h-9 place-items-center rounded-lg bg-orange-600 text-base font-extrabold tabular-nums text-white">{String(value).padStart(2, '0')}</div>
-        <p className="mt-1 text-[9px] font-medium leading-3 text-slate-600">{labels[index]}</p>
+      {labels.map((unit, index) => <div key={unit} className="min-w-0 text-center">
+        <div className="grid h-9 place-items-center rounded-lg bg-orange-600 text-base font-extrabold tabular-nums text-white">{values ? String(values[index]).padStart(2, '0') : '--'}</div>
+        <p className="mt-1 text-[9px] font-medium leading-3 text-slate-600">{unit}</p>
       </div>)}
     </div>
   </div>;
 }
 
 function splitContent(description: string | null) {
-  const source = description ?? '';
+  const source = splitEventDescription(description).description;
   const markers = [
     { key: 'mechanics' as const, pattern: /(?:^|\n)\s*Race Mechanics\s*\n/i },
     { key: 'faqs' as const, pattern: /(?:^|\n)\s*(?:Frequently Asked Questions(?:\s*\(FAQs\))?|FAQs)\s*:?\s*\n/i },
@@ -73,7 +98,37 @@ function parseFaqItems(content: string) {
   return items.length ? items : null;
 }
 
-function EventLogo({ event }: { event: PublicEventDetails }) { return event.logo_url ? <Image src={event.logo_url} alt={`${event.name} logo`} fill sizes="112px" unoptimized className="rounded-full object-cover" style={bannerFrameStyle({ x: event.logo_position_x, y: event.logo_position_y, zoom: event.logo_zoom })} /> : event.banner_url ? <Image src={event.banner_url} alt={`${event.name} thumbnail`} fill sizes="112px" unoptimized className="object-cover" style={bannerFrameStyle({ x: event.banner_position_x, y: event.banner_position_y, zoom: event.banner_zoom })} /> : <div className="grid h-full place-items-center bg-orange-50 text-4xl text-orange-500">Race</div>; }
+function EventLogo({ event }: { event: PublicEventDetails }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const logoUrl = event.logo_url && event.logo_url !== failedUrl ? event.logo_url : null;
+  const bannerUrl = event.banner_url && event.banner_url !== failedUrl ? event.banner_url : null;
+
+  if (logoUrl) {
+    return <Image
+      src={logoUrl}
+      alt={`${event.name} logo`}
+      fill
+      sizes="112px"
+      unoptimized
+      onError={() => setFailedUrl(logoUrl)}
+      className="rounded-full object-cover"
+      style={bannerFrameStyle({ x: event.logo_position_x, y: event.logo_position_y, zoom: event.logo_zoom })}
+    />;
+  }
+  if (bannerUrl) {
+    return <Image
+      src={bannerUrl}
+      alt={`${event.name} thumbnail`}
+      fill
+      sizes="112px"
+      unoptimized
+      onError={() => setFailedUrl(bannerUrl)}
+      className="object-cover"
+      style={bannerFrameStyle({ x: event.banner_position_x, y: event.banner_position_y, zoom: event.banner_zoom })}
+    />;
+  }
+  return <div className="grid h-full place-items-center bg-orange-50 text-4xl text-orange-500">Race</div>;
+}
 function FacebookIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5 fill-current"><path d="M13.4 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.5 1.6-1.5h1.7V3.9c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3V10H7.2v3h2.8v8h3.4Z" /></svg>; }
 function InstagramIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5 fill-none stroke-current stroke-2"><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="1" className="fill-current stroke-none" /></svg>; }
 function YoutubeIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true" className="h-5 w-5 fill-current"><path d="M21.6 7.2a2.8 2.8 0 0 0-2-2C17.8 4.7 12 4.7 12 4.7s-5.8 0-7.6.5a2.8 2.8 0 0 0-2 2A29 29 0 0 0 2 12a29 29 0 0 0 .4 4.8 2.8 2.8 0 0 0 2 2c1.8.5 7.6.5 7.6.5s5.8 0 7.6-.5a2.8 2.8 0 0 0 2-2A29 29 0 0 0 22 12a29 29 0 0 0-.4-4.8ZM10 15.5v-7l6 3.5-6 3.5Z" /></svg>; }
@@ -83,10 +138,11 @@ function safeSocialUrl(value: string | undefined) { if (!value) return null; try
 function safePhoneHref(value: string | undefined) { const phone = value?.trim(); return phone && /^\+?[\d\s().-]{7,20}$/.test(phone) ? `tel:${phone.replace(/[^\d+]/g, '')}` : null; }
 
 export function EventDetailsClient({ event }: { event: PublicEventDetails }) {
+  const [bannerTheme, setBannerTheme] = useState<EventTheme | null>(null);
   const [tab, setTab] = useState<Tab>(() => {
     const pages = event.content_pages ?? [];
-    if (!pages.length) return 'details';
-    const firstVisible = [...pages].filter((page) => page.visible).sort((left, right) => left.display_order - right.display_order)[0];
+    const firstVisible = [...pages].filter((page) => page.visible && page.type === 'system').sort((left, right) => left.display_order - right.display_order)[0]
+      ?? [...pages].filter((page) => page.visible).sort((left, right) => left.display_order - right.display_order)[0];
     if (!firstVisible) return 'details';
     return firstVisible.id === 'event-details' ? 'details' : firstVisible.id === 'race-mechanics' ? 'mechanics' : firstVisible.id;
   });
@@ -101,8 +157,20 @@ export function EventDetailsClient({ event }: { event: PublicEventDetails }) {
     const custom = pages.filter((page) => page.type === 'custom' && page.visible).map((page) => ({ id: page.id, name: page.title }));
     return [...system, ...custom];
   }, [event.content_pages]);
+  function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, currentIndex: number) {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
+    if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    if (event.key === 'Home') nextIndex = 0;
+    if (event.key === 'End') nextIndex = tabs.length - 1;
+    if (nextIndex === null || !tabs[nextIndex]) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    setTab(nextTab.id);
+    document.getElementById(`event-tab-${nextTab.id}`)?.focus();
+  }
   const pageById = new Map((event.content_pages ?? []).map((page) => [page.id, page]));
-  const eventIsPast = event.event_period === 'past'; const canRegister = !eventIsPast && !unavailable.has(event.registration_availability); const registerHref = publicRegistrationPath({ slug: event.slug, organizer: event.organizer_details }); const resultsHref = `/results?event=${encodeURIComponent(event.id)}`;
+  const eventIsPast = event.event_period === 'past'; const canRegister = !eventIsPast && !unavailable.has(event.registration_availability); const registerHref = `/events/${encodeURIComponent(event.slug)}/register`; const resultsHref = `/results?event=${encodeURIComponent(event.id)}`;
   // Build the public contact strip from saved, usable values only. Empty or
   // malformed legacy fields stay hidden instead of producing dead icon links.
   const socialLinks = [
@@ -114,10 +182,12 @@ export function EventDetailsClient({ event }: { event: PublicEventDetails }) {
     { key: 'youtube', href: safeSocialUrl(event.social_links?.youtube), label: 'Open YouTube channel', className: 'bg-red-600', icon: <YoutubeIcon /> },
     { key: 'x', href: safeSocialUrl(event.social_links?.x), label: 'Open X profile', className: 'bg-slate-950', icon: <XIcon /> },
   ].filter((item): item is typeof item & { href: string } => Boolean(item.href));
-  return <main className="mx-auto max-w-7xl px-4 py-2 sm:px-6 sm:py-3"><div className="grid items-start gap-3 lg:grid-cols-[330px_minmax(0,1fr)]">
+  return <main className="min-h-screen px-0 py-0 transition-colors" style={{ background: bannerTheme?.pageBackground ?? '#f1f5f9', color: bannerTheme?.foregroundColor ?? '#071b41' }}>
+    <EventBanner bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} onThemeChange={setBannerTheme} />
+    <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 sm:py-4"><div className="grid items-start gap-3 lg:grid-cols-[330px_minmax(0,1fr)]">
     <aside className="space-y-3 lg:sticky lg:top-6"><div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
       <section className="overflow-hidden bg-white"><div className="relative mx-auto mt-3 h-28 w-28 overflow-hidden rounded-full bg-slate-50"><EventLogo event={event} /></div><div className="space-y-2 p-4"><h1 className="text-xl font-bold leading-tight text-[#071b41]">{event.name}</h1>{event.tagline && event.tagline !== event.name && <p className="line-clamp-3 text-sm leading-5 italic text-slate-600">{event.tagline}</p>}<p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><CalendarDays aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span>{dateFormat(event.event_date)}</span></p><p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span className="line-clamp-2 min-w-0 break-words">{event.venue ?? event.address ?? 'Location to be announced'}</span></p><div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Race Categories</p><div className="mt-2 flex flex-wrap gap-1.5">{event.categories.map((category) => <span key={category.id} className="rounded-full border border-orange-300 px-2.5 py-1 text-xs font-bold text-orange-600">{category.distance_km !== null ? `${category.distance_km}K` : category.name}</span>)}</div></div>{socialLinks.length > 0 && <div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Contact &amp; Follow</p><div className="mt-2 flex flex-wrap items-center gap-2">{socialLinks.map((item) => <a key={item.key} href={item.href} target={item.key === 'phone' ? undefined : '_blank'} rel={item.key === 'phone' ? undefined : 'noopener noreferrer'} className={`grid h-9 w-9 place-items-center rounded-full text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 ${item.className}`} aria-label={item.label}>{item.icon}</a>)}</div></div>}</div></section>
-      <section className="overflow-hidden border-t border-slate-100 bg-white"><div className="p-2">{!eventIsPast && <Countdown eventDate={event.event_date} startTime={event.start_time} />}</div><div className="border-t border-slate-100 p-2">{eventIsPast ? <Link href={resultsHref} className="block rounded-lg bg-orange-600 px-4 py-2.5 text-center text-sm font-bold text-white hover:bg-orange-700">View Results</Link> : canRegister ? <Link href={registerHref} className="block rounded-lg bg-orange-600 px-4 py-2.5 text-center text-sm font-bold text-white hover:bg-orange-700">Register Now</Link> : <><span className="block rounded-lg bg-slate-200 px-4 py-2.5 text-center text-sm font-bold text-slate-500">Registration unavailable</span><p className="mt-2 text-center text-xs leading-5 text-slate-600">{registrationMessage(event)}</p></>}</div></section>
+      <section className="border-t border-slate-100 bg-white p-2">{eventIsPast ? <Link href={resultsHref} className="block rounded-lg bg-orange-600 px-4 py-2.5 text-center text-sm font-bold text-white hover:bg-orange-700">View Results</Link> : canRegister ? <Link href={registerHref} prefetch onPointerEnter={() => prefetchPublicRegistrationInfo(event.slug)} onFocus={() => prefetchPublicRegistrationInfo(event.slug)} onTouchStart={() => prefetchPublicRegistrationInfo(event.slug)} className="block rounded-lg bg-orange-600 px-4 py-2.5 text-center text-sm font-bold text-white hover:bg-orange-700">Register Now</Link> : <><span className="block rounded-lg bg-slate-200 px-4 py-2.5 text-center text-sm font-bold text-slate-500">Registration unavailable</span><p className="mt-2 text-center text-xs leading-5 text-slate-600">{registrationMessage(event)}</p></>}</section>
       </div>
       {event.e_certificates_available && <section className="rounded-xl border border-orange-100 bg-white p-4 shadow-sm"><h2 className="text-xs font-bold uppercase tracking-wider text-[#071b41]">E-certificates</h2><p className="mt-1 text-xs leading-5 text-slate-600">Eligible participants may receive a digital certificate after the event. Certificates are not guaranteed for every registration.</p></section>}
       <section aria-labelledby="event-partners-title" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
@@ -148,11 +218,19 @@ export function EventDetailsClient({ event }: { event: PublicEventDetails }) {
         </div>}
       </section>
     </aside>
-    <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="relative h-40 w-full min-w-0 overflow-hidden bg-slate-100 sm:h-auto sm:aspect-[4/1]">{event.banner_url ? <img src={event.banner_url} alt={`${event.name} banner`} className={`h-full w-full ${event.poster_fallback ? 'bg-[#071b41] object-contain p-2' : 'object-cover'}`} style={event.poster_fallback ? undefined : bannerFrameStyle({ x: event.banner_position_x, y: event.banner_position_y, zoom: event.banner_zoom })} /> : <div className="grid h-full w-full place-items-center overflow-hidden bg-[#071b41] px-3 text-center text-2xl font-bold text-white">{event.name}</div>}</div><nav className="flex overflow-x-auto border-b border-slate-200 px-2 sm:px-4" aria-label="Event sections">{tabs.map((item) => <button key={item.id} onClick={() => setTab(item.id)} className={`whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold ${tab === item.id ? 'border-orange-600 text-[#071b41]' : 'border-transparent text-slate-500 hover:text-[#071b41]'}`}>{item.name}</button>)}</nav><div className="p-2 sm:p-4">{tab === 'details' && <DetailsTab event={event} pageContent={pageById.get('event-details')?.content} />}{tab === 'mechanics' && <MechanicsTab event={event} pageContent={pageById.get('race-mechanics')?.content} />}{tab === 'faqs' && <FaqsTab event={event} pageContent={pageById.get('faqs')?.content} />}{pageById.get(tab)?.type === 'custom' && <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-7"><ContentEditor value={pageById.get(tab)?.content ?? ''} onChange={() => undefined} editorLabel={`${pageById.get(tab)?.title ?? 'Event section'}`} editable={false} /></section>}</div></section>
-  </div></main>;
+    <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-col border-b border-slate-200 xl:flex-row xl:items-center xl:justify-between">
+        {!eventIsPast && <div className="order-1 border-b border-slate-100 px-3 py-3 xl:order-2 xl:w-[360px] xl:shrink-0 xl:border-b-0 xl:px-4"><Countdown eventDate={event.event_date} startTime={event.start_time} /></div>}
+        <nav className="order-2 flex min-w-0 overflow-x-auto px-2 sm:px-4 xl:order-1 xl:flex-1" aria-label="Event sections" role="tablist">
+          {tabs.map((item, index) => <button key={item.id} id={`event-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls="event-panel" tabIndex={tab === item.id ? 0 : -1} onKeyDown={(event) => handleTabKeyDown(event, index)} onClick={() => setTab(item.id)} className={`whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold ${tab === item.id ? 'border-orange-600 text-[#071b41]' : 'border-transparent text-slate-500 hover:text-[#071b41]'}`}>{item.name}</button>)}
+        </nav>
+      </div>
+      <div id="event-panel" role={tabs.length ? 'tabpanel' : undefined} aria-labelledby={tabs.length ? `event-tab-${tab}` : undefined} tabIndex={tabs.length ? 0 : undefined} className="p-2 sm:p-4">{tab === 'details' && <DetailsTab event={event} pageContent={pageById.get('event-details')?.content} />}{tab === 'mechanics' && <MechanicsTab event={event} pageContent={pageById.get('race-mechanics')?.content} />}{tab === 'faqs' && <FaqsTab event={event} pageContent={pageById.get('faqs')?.content} />}{pageById.get(tab)?.type === 'custom' && <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-7"><ContentEditor value={pageById.get(tab)?.content ?? ''} onChange={() => undefined} editorLabel={`${pageById.get(tab)?.title ?? 'Event section'}`} editable={false} /></section>}</div>
+    </section>
+  </div></div></main>;
 }
 
-function DetailsTab({ event, pageContent }: { event: PublicEventDetails; pageContent?: string }) { const content = splitContent(event.description); const description = event.description !== null ? content.description : pageContent && hasRichContent(pageContent) ? pageContent : content.description; return <section><div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-7"><div className="max-w-4xl">{description ? <ContentEditor value={description} onChange={() => undefined} editorLabel="Event description" editable={false} /> : <p className="text-lg leading-8 text-slate-600">Event details will be announced soon.</p>}</div>{event.content_images.length > 0 ? <div className="mt-6 grid grid-cols-1 gap-4">{event.content_images.map((image) => <img key={image.id} src={image.image_url} alt={`${event.name} poster`} className="block w-full rounded-lg object-contain" />)}</div> : <p className="mt-6 rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No event posters available yet.</p>}</div></section>; }
+function DetailsTab({ event, pageContent }: { event: PublicEventDetails; pageContent?: string }) { const content = splitContent(event.description); const description = content.description || (pageContent && hasRichContent(pageContent) ? pageContent : ''); return <section><div className="bg-white p-5 sm:p-7"><div className="max-w-4xl">{description ? <ContentEditor value={description} onChange={() => undefined} editorLabel="Event description" editable={false} /> : <p className="text-lg leading-8 text-slate-600">Event details will be announced soon.</p>}</div>{event.content_images.length > 0 ? <div className="mt-6 grid grid-cols-1 gap-4">{event.content_images.map((image) => <img key={image.id} src={image.image_url} alt={`${event.name} poster`} className="block w-full rounded-lg object-contain" />)}</div> : <p className="mt-6 rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No event posters available yet.</p>}</div></section>; }
 
 function MechanicsTab({ event, pageContent }: { event: PublicEventDetails; pageContent?: string }) { const legacy = splitContent(event.description).mechanics; const mechanics = pageContent && hasRichContent(pageContent) ? pageContent : legacy; return <section className="space-y-7">{mechanics && <section><h2 className="text-2xl font-bold text-[#071b41]">Race Mechanics</h2><div className="mt-3 text-sm leading-6 text-slate-600"><ContentEditor value={mechanics} onChange={() => undefined} editorLabel="Race mechanics" editable={false} /></div></section>}<div><h2 className="text-2xl font-bold text-[#071b41]">Race Categories &amp; Registration</h2><div className="mt-4 overflow-x-auto rounded-xl border border-slate-200"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Category</th><th className="px-4 py-3">Fee</th><th className="px-4 py-3">Availability</th><th className="px-4 py-3">Start / Cut-off</th></tr></thead><tbody>{event.categories.map((category) => <tr key={category.id} className="border-t border-slate-100"><td className="px-4 py-4 font-semibold text-[#071b41]">{category.name}<span className="mt-1 block text-xs font-normal text-slate-500">{category.distance_km !== null ? `${category.distance_km} km` : 'Distance TBA'}</span></td><td className="px-4 py-4 font-semibold">{peso(category.registration_fee)}</td><td className="px-4 py-4 text-xs text-slate-600">{label(category.registration_availability)}</td><td className="px-4 py-4 text-xs text-slate-600">{category.gun_start_time ?? event.gun_start_time ?? 'TBA'} / {category.cutoff_time ?? event.cutoff_time ?? 'TBA'}</td></tr>)}</tbody></table></div></div>{event.routes.length > 0 && <div><h3 className="text-xl font-bold text-[#071b41]">Route Information</h3><div className="mt-4 grid gap-4 md:grid-cols-2">{event.routes.map((route) => <article key={route.id} className="rounded-xl border border-slate-200 p-4"><p className="font-semibold">{route.category_label ?? 'Event route'}</p>{route.description && <p className="mt-2 text-sm text-slate-600">{route.description}</p>}{route.route_map_url && <a href={route.route_map_url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm font-semibold text-orange-600">View route map</a>}</article>)}</div></div>}</section>; }
 

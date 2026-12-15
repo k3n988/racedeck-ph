@@ -2,8 +2,8 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import Link from 'next/link';
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, CalendarDays, Globe2, ImageIcon, Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, CalendarDays, Globe2, ImageIcon, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { ContentEditor } from '@/components/organizer/content-editor';
 import { OptionalEventLinks } from '@/components/organizer/optional-event-links';
 import { type EventSocialLinks, type OptionalEventLinkPlatform } from '@/lib/events/event-social-links';
@@ -108,14 +108,11 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   const [tagline, setTagline] = useState('');
   const [eventPages, setEventPages] = useState<EventContentPage[]>(defaultContentPages(''));
   const [activePage, setActivePage] = useState('event-details');
-  const [addingCustomPage, setAddingCustomPage] = useState(false);
-  const [customPageTitle, setCustomPageTitle] = useState('');
   const [posters, setPosters] = useState<EventPoster[]>([]);
   const [contentPagesUnavailable, setContentPagesUnavailable] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [removingPosterId, setRemovingPosterId] = useState('');
   const [mediaError, setMediaError] = useState('');
-  const customPageTitleRef = useRef<HTMLInputElement>(null);
   const [optionalLinks, setOptionalLinks] = useState<Partial<Record<OptionalEventLinkPlatform, string>>>({});
   const [bannerFrame, setBannerFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [logoFrame, setLogoFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
@@ -168,16 +165,6 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
 
   function updatePage(id: string, changes: Partial<EventContentPage>) {
     setEventPages((current) => current.map((page) => page.id === id ? { ...page, ...changes } : page));
-  }
-
-  function addCustomPage() {
-    const title = customPageTitle.trim();
-    if (!title || title.length > 80 || eventPages.length >= 12 || eventPages.some((page) => page.title.toLowerCase() === title.toLowerCase())) return;
-    const id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `custom-${Date.now()}`;
-    if (eventPages.some((page) => page.id === id)) return;
-    setEventPages((current) => [...current, { id, title, type: 'custom', visible: true, content: '' }]);
-    setActivePage(id);
-    setCustomPageTitle('');
   }
 
   async function uploadInlineContentImages(content: string, pageId: string) {
@@ -401,17 +388,12 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
           <div className="sm:col-span-2">
             <div className="mb-3">
               <h3 className="font-bold text-[#071b41]">Content &amp; Media</h3>
-              <p className="mt-1 text-sm text-slate-500">Edit the public event tabs and upload posters, just like Create Event.</p>
+              <p className="mt-1 text-sm text-slate-500">New events use Event Details, Race Mechanics, and FAQs. Saved custom tabs remain available here for editing.</p>
             </div>
             {contentPagesUnavailable && <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Event content tabs are unavailable until the Supabase event-content-pages migration is applied.</p>}
             <div role="tablist" aria-label="Event content tabs" className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-3">
               {eventPages.map((page) => <button key={page.id} type="button" role="tab" aria-selected={activePage === page.id} onClick={() => setActivePage(page.id)} className={`shrink-0 rounded-lg border px-3 py-2 text-sm font-bold ${activePage === page.id ? 'border-orange-500 bg-orange-50 text-orange-700' : 'border-slate-200 bg-white text-slate-600'}`}>{page.title}{!page.visible && ' (Hidden)'}</button>)}
-              <button type="button" disabled={!contentPagesEditable || eventPages.length >= 12} onClick={() => setAddingCustomPage((current) => !current)} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-orange-300 px-3 py-2 text-sm font-bold text-orange-700 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={15} aria-hidden="true" />Add Custom Tab</button>
             </div>
-            {addingCustomPage && <div className="mt-3 flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:flex-row">
-              <label className="min-w-0 flex-1 text-sm font-semibold text-slate-700">Tab title<input ref={customPageTitleRef} value={customPageTitle} onChange={(inputEvent) => setCustomPageTitle(inputEvent.target.value)} onKeyDown={(inputEvent) => { if (inputEvent.key === 'Enter') { inputEvent.preventDefault(); addCustomPage(); } }} maxLength={80} className={controlClass} placeholder="e.g. International Runners' Guide" /></label>
-              <div className="flex items-end gap-2"><button type="button" onClick={() => { addCustomPage(); setAddingCustomPage(false); }} disabled={!customPageTitle.trim() || eventPages.length >= 12 || eventPages.some((page) => page.title.toLowerCase() === customPageTitle.trim().toLowerCase())} className="rounded-lg bg-orange-600 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-50">Add tab</button><button type="button" onClick={() => { setAddingCustomPage(false); setCustomPageTitle(''); }} aria-label="Cancel adding custom tab" className="grid h-10 w-10 place-items-center rounded-lg border border-slate-300 bg-white text-slate-600"><X size={16} aria-hidden="true" /></button></div>
-            </div>}
             {eventPages.filter((page) => page.id === activePage).map((page) => <section key={page.id} role="tabpanel" className="mt-3 rounded-xl border border-slate-200 p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h4 className="text-sm font-bold text-[#071b41]">{page.title}</h4><div className="flex items-center gap-2">
                 {page.type === 'custom' && <button type="button" disabled={!contentPagesEditable} onClick={() => { const nextPages = eventPages.filter((item) => item.id !== page.id); setEventPages(nextPages); setActivePage(nextPages[0]?.id ?? 'event-details'); }} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-red-600 hover:bg-red-50 disabled:opacity-50"><Trash2 size={14} aria-hidden="true" />Delete tab</button>}

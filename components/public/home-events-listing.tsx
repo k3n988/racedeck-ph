@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, CalendarDays, MapPin } from 'lucide-react';
 import type { HomepagePublicEventsResult, PublicEventCard } from '@/lib/public/events';
-import { publicRegistrationPath } from '@/lib/public/event-paths';
 import { RetryButton } from '@/components/public/retry-button';
 import { bannerFrameStyle } from '@/lib/events/banner-frame';
 
@@ -20,7 +19,7 @@ function EventActions({ event }: { event: PublicEventCard }) {
   if (!event.registration_enabled) {
     return <Link href={detailsHref} className={primaryActionClass}>View Details <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>;
   }
-  return <Link href={publicRegistrationPath(event)} className={primaryActionClass}>Register Now <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>;
+  return <Link href={detailsHref} className={primaryActionClass}>Register Now <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>;
 }
 
 function EventCard({ event }: { event: PublicEventCard }) {
