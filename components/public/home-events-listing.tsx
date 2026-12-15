@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { ArrowRight, CalendarDays, MapPin } from 'lucide-react';
 import type { HomepagePublicEventsResult, PublicEventCard } from '@/lib/public/events';
 import { RetryButton } from '@/components/public/retry-button';
-import { bannerFrameStyle } from '@/lib/events/banner-frame';
 
 function formatEventDate(value: string) {
   const date = new Date(`${value.slice(0, 10)}T00:00:00+08:00`);
@@ -12,7 +11,7 @@ function formatEventDate(value: string) {
 
 function EventActions({ event }: { event: PublicEventCard }) {
   const detailsHref = `/events/${event.slug}`;
-  const primaryActionClass = 'inline-flex min-h-12 w-fit items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-[#111827] transition hover:bg-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2';
+  const primaryActionClass = 'inline-flex min-h-12 w-fit items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2';
   if (event.event_period === 'past') {
     return <Link href={`/results?event=${encodeURIComponent(event.id)}`} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2">View Results <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>;
   }
@@ -29,9 +28,25 @@ function EventCard({ event }: { event: PublicEventCard }) {
   const visibleCategories = categories.slice(0, 3);
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg focus-within:ring-2 focus-within:ring-orange-500 focus-within:ring-offset-2">
-      <div className="relative aspect-[16/9] overflow-hidden rounded-t-2xl bg-gradient-to-br from-[#09204a] via-[#163c70] to-orange-700">
-        {event.banner_url ? <img src={event.banner_url} alt={`${event.name} event poster`} loading="lazy" className={`h-full w-full ${event.poster_fallback ? 'object-contain p-2' : 'object-cover transition duration-300 group-hover:scale-[1.02]'}`} style={event.poster_fallback ? undefined : bannerFrameStyle({ x: event.banner_position_x, y: event.banner_position_y, zoom: event.banner_zoom })} /> : <div aria-label="RaceDeck event poster placeholder" className="grid h-full place-items-center bg-[radial-gradient(circle_at_82%_18%,rgba(249,115,22,.38),transparent_28%),linear-gradient(125deg,#071b41,#173d71_72%,#a9441b)]"><span className="text-xs font-bold uppercase tracking-[0.18em] text-orange-100">RaceDeck PH</span></div>}
+    <article className="group flex h-full flex-col overflow-hidden rounded border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg focus-within:ring-2 focus-within:ring-orange-500 focus-within:ring-offset-2">
+      <div className="relative isolate aspect-[16/9] w-full overflow-hidden rounded-t bg-gradient-to-br from-[#09204a] via-[#163c70] to-orange-700">
+        {event.banner_url ? <>
+          <img
+            src={event.banner_url}
+            alt=""
+            aria-hidden="true"
+            loading="lazy"
+            decoding="async"
+            className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-80 blur-[18px]"
+          />
+          <img
+            src={event.banner_url}
+            alt={`${event.name} event poster`}
+            loading="lazy"
+            decoding="async"
+            className="relative z-10 h-full w-full object-contain object-center"
+          />
+        </> : <div aria-label="RaceDeck event poster placeholder" className="grid h-full place-items-center bg-[radial-gradient(circle_at_82%_18%,rgba(249,115,22,.38),transparent_28%),linear-gradient(125deg,#071b41,#173d71_72%,#a9441b)]"><span className="text-xs font-bold uppercase tracking-[0.18em] text-orange-100">RaceDeck PH</span></div>}
       </div>
       <div className="flex flex-1 flex-col p-5">
         <h3 className="break-words text-lg font-bold leading-tight text-[#0a234b]"><Link href={`/events/${event.slug}`} className="line-clamp-2 rounded-sm transition hover:text-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500">{event.name}</Link></h3>
@@ -43,7 +58,7 @@ function EventCard({ event }: { event: PublicEventCard }) {
             {categories.length > visibleCategories.length && <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-500">+{categories.length - visibleCategories.length} more</span>}
           </> : <span className="text-xs text-slate-500">Category details coming soon</span>}
         </div>
-      <div className="mt-2 flex flex-wrap gap-2 border-t border-slate-100 pt-3"><EventActions event={event} /></div>
+      <div className="mt-auto flex flex-wrap gap-2 border-t border-slate-100 pt-3"><EventActions event={event} /></div>
       </div>
     </article>
   );
@@ -52,7 +67,7 @@ function EventCard({ event }: { event: PublicEventCard }) {
 export function HomeEventsSkeleton() {
   return (
     <div role="status" aria-label="Loading events" aria-busy="true" className="grid items-stretch gap-6 sm:grid-cols-2 lg:grid-cols-3">
-      {[0, 1, 2].map((item) => <div key={item} className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><div className="motion-safe:animate-pulse aspect-[16/9] bg-slate-200" /><div className="space-y-3 p-5"><div className="motion-safe:animate-pulse h-6 w-24 rounded-full bg-slate-200" /><div className="motion-safe:animate-pulse h-12 w-3/4 rounded bg-slate-200" /><div className="motion-safe:animate-pulse h-5 w-1/2 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-10 w-4/5 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-7 w-1/2 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-5 w-1/3 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-11 rounded bg-slate-100" /></div></div>)}
+      {[0, 1, 2].map((item) => <div key={item} className="h-full overflow-hidden rounded border border-slate-200 bg-white"><div className="motion-safe:animate-pulse aspect-[16/9] bg-slate-200" /><div className="space-y-3 p-5"><div className="motion-safe:animate-pulse h-6 w-24 rounded-full bg-slate-200" /><div className="motion-safe:animate-pulse h-12 w-3/4 rounded bg-slate-200" /><div className="motion-safe:animate-pulse h-5 w-1/2 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-10 w-4/5 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-7 w-1/2 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-5 w-1/3 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-11 rounded bg-slate-100" /></div></div>)}
     </div>
   );
 }
@@ -67,5 +82,5 @@ export function HomeEventsListing({ homepageData: data }: { homepageData: Homepa
     return <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-8 text-center"><p className="text-sm font-semibold text-slate-800">No events available yet</p><p className="mt-1 text-sm text-slate-500">New races are coming soon. Check back for upcoming events.</p></div>;
   }
 
-  return <div className="grid items-start gap-6 sm:grid-cols-2 lg:grid-cols-3">{events.map((event) => <EventCard key={event.id} event={event} />)}</div>;
+  return <div className="grid items-stretch gap-6 sm:grid-cols-2 lg:grid-cols-3">{events.map((event) => <EventCard key={event.id} event={event} />)}</div>;
 }

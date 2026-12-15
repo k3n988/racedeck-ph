@@ -21,6 +21,48 @@ type EventBannerProps = {
 };
 
 const fallbackBackground = '#f1f5f9';
+type BannerExtension = 'none' | 'solid' | 'deep' | 'gradient' | 'blur';
+
+/** Resolve the extension treatment independently from the page background. */
+export function resolveBannerExtension(
+  settings: unknown,
+  theme: EventTheme | null,
+  options: { fillsViewport?: boolean; imageFailed?: boolean } = {},
+): { mode: BannerExtension; background: string } {
+  const banner = settings && typeof settings === 'object'
+    ? (settings as { banner?: { mode?: string; color?: string } }).banner
+    : undefined;
+  const manualColor = banner?.color && /^#[\da-f]{6}$/i.test(banner.color) ? banner.color : undefined;
+  const explicitModes: Record<string, BannerExtension> = {
+    'blurred-image': 'blur',
+    'solid-matching': 'solid',
+    'deep-adaptive': 'deep',
+    'adaptive-gradient': 'gradient',
+  };
+  const explicitMode = banner?.mode ? explicitModes[banner.mode] : undefined;
+  const brandColor = theme?.accentColor && /^#[\da-f]{6}$/i.test(theme.accentColor) ? theme.accentColor : fallbackBackground;
+  const darkBrand = `#${[1, 3, 5].map(index => Math.round(Number.parseInt(brandColor.slice(index, index + 2), 16) * .48).toString(16).padStart(2, '0')).join('')}`;
+  const automaticBackground = theme?.extensionBackground ?? fallbackBackground;
+
+  // An explicit organizer choice always wins, even if the banner itself fills
+  // the viewport. Only Automatic can skip extensions when no side area exists.
+  if (explicitMode) {
+    if (explicitMode === 'solid') return { mode: explicitMode, background: manualColor ?? automaticBackground.match(/#[\da-f]{6}/i)?.[0] ?? brandColor };
+    if (explicitMode === 'deep') return { mode: explicitMode, background: darkBrand };
+    if (explicitMode === 'gradient') return { mode: explicitMode, background: `linear-gradient(90deg, ${brandColor}, ${darkBrand})` };
+    return { mode: explicitMode, background: automaticBackground };
+  }
+
+  if (options.imageFailed || options.fillsViewport) return { mode: 'none', background: 'transparent' };
+  const mode = theme?.extension ?? 'solid';
+  const background = mode === 'deep'
+    ? darkBrand
+    : mode === 'gradient'
+      ? `linear-gradient(90deg, ${brandColor}, ${darkBrand})`
+      : automaticBackground;
+  return { mode, background };
+}
+
 export function resolveAppearanceBackground(settings: unknown, theme: EventTheme | null) {
   const page = (settings && typeof settings === 'object' ? (settings as { page?: { mode?: string; color?: string; gradientStart?: string; gradientEnd?: string } }).page : undefined);
   const color = (value?: string) => value && /^#[\da-f]{6}$/i.test(value) ? value : undefined;
@@ -149,22 +191,9 @@ export function EventBanner({
   const imageFailed = Boolean(bannerUrl && failedBannerUrl === bannerUrl);
   const displayBannerUrl = imageFailed ? null : bannerUrl;
   const imageReady = Boolean(displayBannerUrl && loadedBannerUrl === displayBannerUrl);
-  const settings = appearanceSettings && typeof appearanceSettings === 'object' ? appearanceSettings as { banner?: { mode?: string; color?: string } } : null;
-  const bannerMode = settings?.banner?.mode;
-  const bannerColor = settings?.banner?.color && /^#[\da-f]{6}$/i.test(settings.banner.color) ? settings.banner.color : undefined;
-  const extension = imageFailed || fillsViewport ? 'none' : bannerMode === 'blurred-image' ? 'blur' : bannerMode === 'solid-matching' ? 'solid' : bannerMode === 'deep-adaptive' ? 'deep' : bannerMode === 'adaptive-gradient' ? 'gradient' : theme?.extension ?? 'solid';
+  const resolvedExtension = resolveBannerExtension(appearanceSettings, theme, { fillsViewport, imageFailed });
+  const { mode: extension, background: extensionBackground } = resolvedExtension;
   const blurExtensionActive = Boolean(extension === 'blur' && imageReady && failedExtensionUrl !== displayBannerUrl);
-  const brandColor = theme?.accentColor && /^#[\da-f]{6}$/i.test(theme.accentColor) ? theme.accentColor : '#f1f5f9';
-  const darkBrand = `#${[1,3,5].map(index=>Math.round(Number.parseInt(brandColor.slice(index,index+2),16)*.48).toString(16).padStart(2,'0')).join('')}`;
-  const autoExtensionBackground = theme?.extensionBackground ?? fallbackBackground;
-  const autoSolidExtension = autoExtensionBackground.match(/#[\da-f]{6}/i)?.[0] ?? brandColor;
-  const extensionBackground = extension === 'gradient'
-    ? `linear-gradient(90deg, ${brandColor}, ${darkBrand})`
-    : extension === 'deep'
-      ? darkBrand
-      : bannerMode === 'solid-matching'
-        ? bannerColor ?? autoSolidExtension
-        : bannerColor ?? autoExtensionBackground;
   const sectionClass = variant === 'full'
     ? 'relative isolate left-1/2 w-screen max-w-[100vw] -translate-x-1/2 overflow-hidden'
     : 'relative isolate w-full overflow-hidden';
@@ -199,7 +228,7 @@ export function EventBanner({
               src={displayBannerUrl}
               alt={imageReady ? alt : ''}
               aria-hidden={!imageReady}
-              className={`relative z-20 max-h-full max-w-full transition-opacity duration-150 motion-reduce:transition-none ${posterFallback ? 'object-contain p-2' : 'object-contain'} ${imageReady ? 'opacity-100' : 'opacity-0'}`}
+              className={`relative z-20 transition-opacity duration-150 motion-reduce:transition-none ${posterFallback ? 'max-h-full max-w-full object-contain p-2' : 'aspect-[3/1] h-full w-auto max-w-full object-cover'} ${imageReady ? 'opacity-100' : 'opacity-0'}`}
               style={frameStyle}
               onLoad={() => {
                 setLoadedBannerUrl(displayBannerUrl);

@@ -29,7 +29,15 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   if ('response' in access) return access.response;
   const { data, error } = await access.admin.from('events').select('appearance_settings')
     .eq('id', params.eventId).eq('organization_id', access.membership.organization_id).maybeSingle();
-  if (error) return NextResponse.json({ error: 'Appearance settings could not be loaded.' }, { status: 500 });
+  if (error) {
+    // Give the preview a safe, stable signal when this database is missing the
+    // feature column. Do not expose raw Postgres/PostgREST error text.
+    const missingAppearanceColumn = error.code === '42703' || (error.code === 'PGRST204' && /appearance_settings/i.test(error.message));
+    return NextResponse.json({
+      error: missingAppearanceColumn ? 'Appearance settings are not available in this database yet.' : 'Appearance settings could not be loaded.',
+      ...(missingAppearanceColumn ? { code: 'APPEARANCE_SCHEMA_MISSING' } : {}),
+    }, { status: 500 });
+  }
   if (!data) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
   return NextResponse.json({ settings: data.appearance_settings ?? {} }, { headers: { 'Cache-Control': 'no-store' } });
 }

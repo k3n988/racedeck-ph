@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveAppearanceBackground, resolveBannerExtension } from '@/components/public/event-banner';
 import {
   analyzeEventBanner,
   analyzeEventThemeSamples,
@@ -187,6 +188,40 @@ describe('adaptive event banner theme', () => {
   it('does not infer a page gradient from multicolored artwork without spatial progression', () => {
     const theme = themeFor(chromaticBrandOnWhitePixels(parseHex('#0758c9')));
     expect(theme?.mode).not.toBe('gradient');
+  });
+
+  it('uses the exact organizer-selected color for both solid banner extensions', () => {
+    const selected = '#1267C4';
+    const settings = { version: 1, page: { mode: 'automatic' }, banner: { mode: 'solid-matching', color: selected } };
+    const theme = themeFor(photoPixels());
+    expect(resolveBannerExtension(settings, theme, { fillsViewport: true })).toEqual({ mode: 'solid', background: selected });
+  });
+
+  it.each([
+    ['blurred-image', 'blur'],
+    ['solid-matching', 'solid'],
+    ['deep-adaptive', 'deep'],
+    ['adaptive-gradient', 'gradient'],
+  ] as const)('keeps explicit banner mode %s independent of automatic mode', (mode, expected) => {
+    const settings = { banner: { mode, color: '#1255aa' } };
+    const theme = themeFor(photoPixels());
+    expect(resolveBannerExtension(settings, theme, { fillsViewport: true }).mode).toBe(expected);
+  });
+
+  it('uses automatic extension suppression only while automatic mode is selected', () => {
+    const theme = themeFor(photoPixels());
+    expect(resolveBannerExtension({ banner: { mode: 'automatic' } }, theme, { fillsViewport: true }).mode).toBe('none');
+    expect(resolveBannerExtension({ banner: { mode: 'blurred-image' } }, theme, { fillsViewport: true }).mode).toBe('blur');
+  });
+
+  it('resolves every page background mode independently', () => {
+    const theme = themeFor(horizontalBands([parseHex('#173a87'), parseHex('#f3f4f6'), parseHex('#2a6a47')]));
+    expect(resolveAppearanceBackground({ page: { mode: 'automatic' } }, theme)).toBe(theme?.pageBackground);
+    expect(resolveAppearanceBackground({ page: { mode: 'solid-adaptive' } }, theme)).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(resolveAppearanceBackground({ page: { mode: 'adaptive-gradient' } }, theme)).toMatch(/^linear-gradient\(/);
+    expect(resolveAppearanceBackground({ page: { mode: 'deep-adaptive' } }, theme)).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(resolveAppearanceBackground({ page: { mode: 'custom-gradient', gradientStart: '#1456aa', gradientEnd: '#0b2445' } }, theme)).toBe('linear-gradient(135deg, #1456aa, #0b2445)');
+    expect(resolveAppearanceBackground({ page: { mode: 'custom-solid', color: '#1267c4' } }, theme)).toBe('#1267c4');
   });
 
   it('returns null for malformed image sample buffers', () => {

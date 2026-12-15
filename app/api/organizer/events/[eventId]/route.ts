@@ -160,7 +160,7 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
     confirmed_category_slots: confirmedCategorySlots,
     overall_capacity_reached: overallCapacityReached,
   };
-  return jsonNoStore({ event: data, registration_summary: registrationSummary, content_images: contentImages ?? [], content_pages: (contentPages ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type, content: page.content, visible: page.is_visible, display_order: page.display_order })), content_pages_available: !pagesError, overview: { total_registrations: registrations?.length ?? 0, confirmed_registrations: (registrations ?? []).filter((row) => row.status === 'confirmed').length, gross_sales: successful.reduce((sum, row) => sum + Number(row.amount_paid ?? 0), 0), recent_registrations: (registrations ?? []).slice(0, 5), recent_payments: (payments ?? []).slice(0, 5) } });
+  return jsonNoStore({ event: data, categories: categories ?? [], registration_summary: registrationSummary, content_images: contentImages ?? [], content_pages: (contentPages ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type, content: page.content, visible: page.is_visible, display_order: page.display_order })), content_pages_available: !pagesError, overview: { total_registrations: registrations?.length ?? 0, confirmed_registrations: (registrations ?? []).filter((row) => row.status === 'confirmed').length, gross_sales: successful.reduce((sum, row) => sum + Number(row.amount_paid ?? 0), 0), recent_registrations: (registrations ?? []).slice(0, 5), recent_payments: (payments ?? []).slice(0, 5) } });
 }
 
 export async function PATCH(request: Request, { params }: { params: { eventId: string } }) {
