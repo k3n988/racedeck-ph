@@ -26,6 +26,7 @@ type RegistrationEvent = {
   banner_position_x?: number | null;
   banner_position_y?: number | null;
   banner_zoom?: number | null;
+  appearance_settings?: unknown;
   event_date: string;
   assembly_time: string | null;
   venue: string | null;
@@ -46,7 +47,7 @@ function isMissingBannerFrameColumn(error: { code?: string; message?: string } |
 
 export async function GET(_request: Request, { params }: { params: { eventId: string } }) {
   const admin = createAdminClient() as unknown as SupabaseClient;
-  const eventColumns = 'id,organization_id,name,banner_url,banner_position_x,banner_position_y,banner_zoom,event_date,assembly_time,venue,address,registration_opens_at,registration_closes_at,registration_availability,registration_personal_fields,overall_capacity';
+  const eventColumns = 'id,organization_id,name,banner_url,banner_position_x,banner_position_y,banner_zoom,event_date,assembly_time,venue,address,registration_opens_at,registration_closes_at,registration_availability,registration_personal_fields,overall_capacity,appearance_settings';
   const legacyEventColumns = 'id,organization_id,name,banner_url,event_date,assembly_time,venue,address,registration_opens_at,registration_closes_at,registration_availability,registration_personal_fields,overall_capacity';
   const isEventId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params.eventId);
   const loadEvent = (projection: string) => {
@@ -55,6 +56,7 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
       .eq('lifecycle_status', 'published').eq('review_status', 'approved').maybeSingle();
   };
   let eventResult = await loadEvent(eventColumns);
+  if (eventResult.error && /appearance_settings/i.test(eventResult.error.message ?? '') && (eventResult.error.code === '42703' || eventResult.error.code === 'PGRST204')) eventResult = await loadEvent(eventColumns.replace(',appearance_settings', ''));
   if (isMissingBannerFrameColumn(eventResult.error)) {
     console.warn('Registration banner framing columns are not available yet; using centered banner framing.');
     eventResult = await loadEvent(legacyEventColumns);

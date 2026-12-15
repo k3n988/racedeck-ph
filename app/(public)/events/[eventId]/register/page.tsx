@@ -7,7 +7,7 @@ import { CalendarDays, ChevronRight, Clock3, LockKeyhole, Pencil, PhoneCall, Sho
 import { EMERGENCY_CONTACT_RELATIONSHIPS } from "@/lib/registrations/emergency-contact";
 import { parseVariantOptions } from "@/lib/events/variant-options";
 import { getPublicRegistrationInfo } from "@/lib/public/registration-info-cache";
-import { EventBanner } from "@/components/public/event-banner";
+import { EventBanner, resolveAppearanceBackground } from "@/components/public/event-banner";
 import type { EventTheme } from "@/lib/public/event-theme";
 import type { CheckoutPaymentMethod } from "@/lib/payments/gateway.interface";
 
@@ -58,6 +58,7 @@ type RegistrationInfo = {
     banner_position_x: number | null;
     banner_position_y: number | null;
     banner_zoom: number | null;
+    appearance_settings?: unknown;
     poster_fallback: boolean;
     event_date: string;
     assembly_time: string | null;
@@ -753,7 +754,7 @@ export default function RegisterPage({
     { title: "13. Electronic Agreement", content: "By selecting “I Agree,” I confirm that I have read and understood this Participant Waiver and agree to it electronically for the participant(s) listed in this registration. The acceptance is recorded with this event registration." },
   ];
   return (
-    <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-0 transition-colors sm:px-6 sm:pb-8 sm:pt-0" style={{ background: bannerTheme?.pageBackground ?? '#f1f5f9', color: bannerTheme?.foregroundColor ?? '#071b41' }}>
+    <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-0 transition-colors sm:px-6 sm:pb-8 sm:pt-0" style={{ background: resolveAppearanceBackground(data.event.appearance_settings, bannerTheme), color: bannerTheme?.foregroundColor ?? '#071b41' }}>
       <div className="mx-auto max-w-[938px]">
       <div>
         <EventBanner
@@ -764,6 +765,7 @@ export default function RegisterPage({
           positionX={data.event.banner_position_x}
           positionY={data.event.banner_position_y}
           zoom={data.event.banner_zoom}
+          appearanceSettings={data.event.appearance_settings}
           onThemeChange={setBannerTheme}
           topLeftContent={
             <Link

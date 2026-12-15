@@ -81,6 +81,23 @@ function photoPixels() {
   return pixelsFor((x, y) => palette[(x * 13 + y * 7 + ((x * y) % 5)) % palette.length]);
 }
 
+function chromaticBrandOnWhitePixels(brand: Rgb) {
+  const white = parseHex('#fbfbfb');
+  const orange = parseHex('#f58220');
+  const navyText = parseHex('#1b2636');
+  return pixelsFor((x, y) => {
+    if (x % 12 < 5 && y % 6 < 3) return brand;
+    if (x % 12 >= 7 && x % 12 < 10 && y % 6 >= 3) return orange;
+    if ((x + y * 3) % 41 === 0) return navyText;
+    return white;
+  });
+}
+
+function channelChroma(hex: string) {
+  const channels = parseHex(hex);
+  return Math.max(...channels) - Math.min(...channels);
+}
+
 describe('adaptive event banner theme', () => {
   afterEach(() => {
     invalidateEventBannerTheme();
@@ -100,6 +117,18 @@ describe('adaptive event banner theme', () => {
     expect(red?.mode).toBe('solid');
     expect(red?.pageBackground).toMatch(/^#[0-9a-f]{6}$/i);
     expect(blue?.pageBackground).not.toBe(red?.pageBackground);
+  });
+
+  it.each([
+    ['blue', '#0758c9'],
+    ['purple', '#7d2bd3'],
+    ['red', '#d41e39'],
+  ])('prioritizes a meaningful %s brand cluster over the mostly white canvas', (_name, hex) => {
+    const theme = themeFor(chromaticBrandOnWhitePixels(parseHex(hex)));
+    expect(theme?.accentColor).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(channelChroma(theme?.accentColor ?? '#ffffff')).toBeGreaterThan(80);
+    expect(channelChroma(theme?.pageBackground ?? '#ffffff')).toBeGreaterThan(18);
+    expect(theme?.palette.some((color) => channelChroma(color) > 100)).toBe(true);
   });
 
   it('selects a deep matching banner extension independently from the page background', () => {
@@ -152,6 +181,12 @@ describe('adaptive event banner theme', () => {
     const theme = themeFor(photoPixels());
     expect(theme?.mode).toBe('deep');
     expect(theme?.extension).toBe('blur');
+    expect(channelChroma(theme?.accentColor ?? '#ffffff')).toBeGreaterThan(60);
+  });
+
+  it('does not infer a page gradient from multicolored artwork without spatial progression', () => {
+    const theme = themeFor(chromaticBrandOnWhitePixels(parseHex('#0758c9')));
+    expect(theme?.mode).not.toBe('gradient');
   });
 
   it('returns null for malformed image sample buffers', () => {

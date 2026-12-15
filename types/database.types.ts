@@ -1427,6 +1427,7 @@ export type Database = {
           address: string | null
           admin_removed_at: string | null
           admin_removed_by: string | null
+          appearance_settings: Json
           assembly_time: string | null
           banner_url: string | null
           banner_position_x: number
@@ -1466,6 +1467,7 @@ export type Database = {
           address?: string | null
           admin_removed_at?: string | null
           admin_removed_by?: string | null
+          appearance_settings?: Json
           assembly_time?: string | null
           banner_url?: string | null
           banner_position_x?: number
@@ -1505,6 +1507,7 @@ export type Database = {
           address?: string | null
           admin_removed_at?: string | null
           admin_removed_by?: string | null
+          appearance_settings?: Json
           assembly_time?: string | null
           banner_url?: string | null
           banner_position_x?: number

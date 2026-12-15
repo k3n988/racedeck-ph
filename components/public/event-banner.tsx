@@ -17,9 +17,28 @@ type EventBannerProps = {
   onAccentChange?: (color: string | null) => void;
   topLeftContent?: ReactNode;
   variant?: 'full' | 'contained';
+  appearanceSettings?: unknown;
 };
 
 const fallbackBackground = '#f1f5f9';
+export function resolveAppearanceBackground(settings: unknown, theme: EventTheme | null) {
+  const page = (settings && typeof settings === 'object' ? (settings as { page?: { mode?: string; color?: string; gradientStart?: string; gradientEnd?: string } }).page : undefined);
+  const color = (value?: string) => value && /^#[\da-f]{6}$/i.test(value) ? value : undefined;
+  const solidColor = (value?: string) => color(value) ?? value?.match(/#[\da-f]{6}/i)?.[0];
+  const brand = color(theme?.accentColor) ?? '#f1f5f9';
+  const adaptiveSolid = solidColor(theme?.pageBackground) ?? brand;
+  const adaptiveExtension = solidColor(theme?.extensionBackground) ?? brand;
+  const darken = (hex: string, factor: number) => {
+    const n = Number.parseInt(hex.slice(1), 16);
+    return `#${[n >> 16, (n >> 8) & 255, n & 255].map(channel => Math.round(channel * factor).toString(16).padStart(2,'0')).join('')}`;
+  };
+  if (page?.mode === 'custom-solid') return color(page.color) ?? adaptiveSolid;
+  if (page?.mode === 'custom-gradient') return `linear-gradient(135deg, ${color(page.gradientStart) ?? adaptiveSolid}, ${color(page.gradientEnd) ?? adaptiveExtension})`;
+  if (page?.mode === 'deep-adaptive') return darken(brand, .48);
+  if (page?.mode === 'adaptive-gradient') return `linear-gradient(135deg, ${adaptiveSolid}, ${adaptiveExtension ?? darken(brand,.55)})`;
+  if (page?.mode === 'solid-adaptive') return adaptiveSolid;
+  return theme?.pageBackground ?? fallbackBackground;
+}
 
 export function EventBanner({
   bannerUrl,
@@ -33,6 +52,7 @@ export function EventBanner({
   onAccentChange,
   topLeftContent,
   variant = 'full',
+  appearanceSettings,
 }: EventBannerProps) {
   // Keep the server and hydration render identical; runtime-only cached colors
   // are applied in the effect below before starting any new image analysis.
@@ -129,9 +149,22 @@ export function EventBanner({
   const imageFailed = Boolean(bannerUrl && failedBannerUrl === bannerUrl);
   const displayBannerUrl = imageFailed ? null : bannerUrl;
   const imageReady = Boolean(displayBannerUrl && loadedBannerUrl === displayBannerUrl);
-  const extension = imageFailed || fillsViewport ? 'none' : theme?.extension ?? 'solid';
+  const settings = appearanceSettings && typeof appearanceSettings === 'object' ? appearanceSettings as { banner?: { mode?: string; color?: string } } : null;
+  const bannerMode = settings?.banner?.mode;
+  const bannerColor = settings?.banner?.color && /^#[\da-f]{6}$/i.test(settings.banner.color) ? settings.banner.color : undefined;
+  const extension = imageFailed || fillsViewport ? 'none' : bannerMode === 'blurred-image' ? 'blur' : bannerMode === 'solid-matching' ? 'solid' : bannerMode === 'deep-adaptive' ? 'deep' : bannerMode === 'adaptive-gradient' ? 'gradient' : theme?.extension ?? 'solid';
   const blurExtensionActive = Boolean(extension === 'blur' && imageReady && failedExtensionUrl !== displayBannerUrl);
-  const extensionBackground = theme?.extensionBackground ?? fallbackBackground;
+  const brandColor = theme?.accentColor && /^#[\da-f]{6}$/i.test(theme.accentColor) ? theme.accentColor : '#f1f5f9';
+  const darkBrand = `#${[1,3,5].map(index=>Math.round(Number.parseInt(brandColor.slice(index,index+2),16)*.48).toString(16).padStart(2,'0')).join('')}`;
+  const autoExtensionBackground = theme?.extensionBackground ?? fallbackBackground;
+  const autoSolidExtension = autoExtensionBackground.match(/#[\da-f]{6}/i)?.[0] ?? brandColor;
+  const extensionBackground = extension === 'gradient'
+    ? `linear-gradient(90deg, ${brandColor}, ${darkBrand})`
+    : extension === 'deep'
+      ? darkBrand
+      : bannerMode === 'solid-matching'
+        ? bannerColor ?? autoSolidExtension
+        : bannerColor ?? autoExtensionBackground;
   const sectionClass = variant === 'full'
     ? 'relative isolate left-1/2 w-screen max-w-[100vw] -translate-x-1/2 overflow-hidden'
     : 'relative isolate w-full overflow-hidden';
@@ -154,11 +187,10 @@ export function EventBanner({
               src={displayBannerUrl}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-[1.18] object-cover opacity-70 blur-[32px] brightness-75 saturate-125"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-[1.18] object-cover blur-[32px]"
               style={frameStyle}
               onError={() => setFailedExtensionUrl(displayBannerUrl)}
             />
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-[#071b41]/10" />
           </>}
           <div className={`relative mx-auto flex ${bannerHeight} w-full ${variant === 'full' ? '' : 'px-3 sm:px-6'} items-center justify-center overflow-hidden`}>
             {!imageReady && <div className="absolute inset-0 z-10 grid place-items-center bg-[#e9edf3] px-5 text-center text-xl font-bold text-[#071b41] sm:text-2xl">{fallbackText}</div>}

@@ -368,15 +368,34 @@ function chooseBannerExtension(analysis: ImageAnalysis, chromaticShare: number) 
   return { extension: 'solid' as const, extensionBackground: toHex(midpointColor(analysis.leftEdge, analysis.rightEdge)) };
 }
 
+function colorPriority(bucket: ColorBucket, totalPixels: number, preferBrandColors: boolean) {
+  const share = bucket.count / Math.max(1, totalPixels);
+  if (!preferBrandColors) return share;
+  const { s, l } = rgbToHsl(bucket.color);
+  // Give meaningful chromatic clusters a modest advantage over large white
+  // canvases and gray lettering, while keeping area as the primary signal.
+  const saturationWeight = 0.45 + s * 0.95;
+  const highlightPenalty = l > 0.96 ? 0.35 : 1;
+  const deepBlackPenalty = l < 0.035 ? 0.7 : 1;
+  return share * saturationWeight * highlightPenalty * deepBlackPenalty;
+}
+
 function chooseTheme(analysis: ImageAnalysis): EventTheme {
-  const rankedColors = analysis.colors.filter((bucket) => bucket.count / analysis.colors.reduce((sum, color) => sum + color.count, 0) >= 0.025);
-  const primary = rankedColors[0]?.color ?? { r: 59, g: 79, b: 105 };
+  const totalPixels = analysis.colors.reduce((sum, color) => sum + color.count, 0);
+  const chromaticClusters = analysis.colors.filter((bucket) => {
+    const hsl = rgbToHsl(bucket.color);
+    return channelChroma(bucket.color) >= 40 && hsl.s >= 0.2 && hsl.l >= 0.08 && hsl.l <= 0.94;
+  });
+  const chromaticShare = chromaticClusters.reduce((sum, bucket) => sum + bucket.count, 0) / Math.max(1, totalPixels);
+  const preferBrandColors = chromaticShare >= 0.1 && chromaticClusters.some((bucket) => bucket.count / Math.max(1, totalPixels) >= 0.035);
+  const colorCandidates = preferBrandColors ? chromaticClusters : analysis.colors;
+  const rankedColors = colorCandidates
+    .filter((bucket) => bucket.count / Math.max(1, totalPixels) >= 0.025)
+    .sort((left, right) => colorPriority(right, totalPixels, preferBrandColors) - colorPriority(left, totalPixels, preferBrandColors));
+  const selectedColors = rankedColors.length ? rankedColors : analysis.colors;
+  const primary = selectedColors[0]?.color ?? { r: 59, g: 79, b: 105 };
   const primaryHsl = rgbToHsl(primary);
-  const primaryShare = rankedColors[0]?.count / analysis.colors.reduce((sum, color) => sum + color.count, 0) || analysis.dominantShare;
-  const chromaticShare = analysis.colors
-    .filter((bucket) => channelChroma(bucket.color) >= 36)
-    .reduce((sum, bucket) => sum + bucket.count, 0)
-    / Math.max(1, analysis.colors.reduce((sum, color) => sum + color.count, 0));
+  const primaryShare = selectedColors[0]?.count / Math.max(1, totalPixels) || analysis.dominantShare;
   const complex = analysis.entropy > 0.68 && primaryShare < 0.28 && chromaticShare >= 0.16;
   const primaryIsNeutral = isNearNeutral(primary);
   const veryBright = !primaryIsNeutral && analysis.averageBrightness > 0.78 && primaryHsl.s > 0.14;
@@ -393,7 +412,7 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
 
   const { extension, extensionBackground } = chooseBannerExtension(analysis, chromaticShare);
 
-  const palette = rankedColors.slice(0, 4).map((bucket) => toHex(bucket.color));
+  const palette = selectedColors.slice(0, 6).map((bucket) => toHex(bucket.color));
   if (mode === 'gradient') {
     const stops = gradientStops(analysis);
     const themedStops = stops.map((color) => themedBackground(color, 'solid'));
