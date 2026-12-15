@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { CalendarDays, ChevronRight, Clock3, LockKeyhole, Pencil, PhoneCall, ShoppingCart, Tag, Users, Zap } from "lucide-react";
+import { CalendarDays, ChevronRight, Clock3, LockKeyhole, MapPin, Pencil, PhoneCall, ShoppingCart, Tag, Users, Zap } from "lucide-react";
 import { EMERGENCY_CONTACT_RELATIONSHIPS } from "@/lib/registrations/emergency-contact";
 import { parseVariantOptions } from "@/lib/events/variant-options";
 import { getPublicRegistrationInfo } from "@/lib/public/registration-info-cache";
@@ -148,6 +148,7 @@ function ProductImageCarousel({ images, label }: { images: string[]; label: stri
 const peso = (amount: number) => `PHP ${Number(amount).toFixed(2)}`;
 const manilaDateTime = (value: string) => new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 const manilaShortDate = (value: string) => new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", month: "short", day: "2-digit" }).format(new Date(value));
+const manilaEventDate = (value: string) => new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${value.slice(0, 10)}T12:00:00+08:00`));
 const manilaClockTime = (value: string | null) => {
   if (!value) return "To be announced";
   const [hours, minutes] = value.split(":").map(Number);
@@ -755,7 +756,7 @@ export default function RegisterPage({
   ];
   return (
     <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-0 transition-colors sm:px-6 sm:pb-8 sm:pt-0" style={{ background: resolveAppearanceBackground(data.event.appearance_settings, bannerTheme), color: bannerTheme?.foregroundColor ?? '#071b41' }}>
-      <div className="mx-auto max-w-[938px]">
+      <div className="mx-auto max-w-[1296px]">
       <div>
         <EventBanner
           bannerUrl={data.event.banner_url}
@@ -779,45 +780,41 @@ export default function RegisterPage({
       </div>
       <div className="mt-5">
         <section className="min-w-0">
-          <header>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-orange-600">
-              RaceDeck PH · Participant registration
-            </p>
-            <h1 className="mt-1 text-2xl font-extrabold text-[#071b41] sm:text-3xl">
-              {data.event.name}
-            </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              {data.event.event_date} •{" "}
-              {data.event.venue ??
-                data.event.address ??
-                "Venue to be announced"}
-            </p>
-          </header>
-          <div className="mt-5 rounded-xl border border-slate-200 bg-white px-4 py-4 sm:px-6">
-            <ol aria-label="Registration progress" className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4 sm:gap-y-0">
-              {(["Category & Information", "Waiver Agreement", "Review", "Payment"] as const).map((label, index) => {
-                const itemStep = (index + 1) as 1 | 2 | 3 | 4;
-                const isCurrent = step === itemStep;
-                const isComplete = step > itemStep;
-                return (
-                  <li key={label} aria-current={isCurrent ? "step" : undefined} className="relative flex min-w-0 items-center justify-start gap-2 sm:justify-center">
-                    <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold transition-colors ${isCurrent || isComplete ? "bg-[#ed3b36] text-white" : "bg-slate-500 text-white"}`}>{isComplete ? "✓" : itemStep}</span>
-                    <span className={`min-w-0 text-xs leading-tight sm:text-sm ${isCurrent ? "font-bold text-[#071b41]" : isComplete ? "font-semibold text-slate-700" : "font-medium text-slate-500"}`}>{label}</span>
-                    {index < 3 && <ChevronRight aria-hidden="true" className="absolute -right-2 top-1/2 hidden h-4 w-4 -translate-y-1/2 text-slate-300 sm:block" />}
-                  </li>
-                );
-              })}
-            </ol>
-            <div role="progressbar" aria-label="Registration progress" aria-valuemin={1} aria-valuemax={4} aria-valuenow={step} className="relative mt-3 h-5 overflow-hidden rounded-full bg-slate-200">
-              <div className="flex h-full items-center justify-center rounded-full bg-[#ed3b36] transition-[width] duration-300" style={{ width: `${(step / 4) * 100}%` }}><span className="whitespace-nowrap px-1 text-[10px] font-semibold leading-none text-white sm:text-xs">Step {step} of 4</span></div>
-            </div>
-          </div>
           {!anyCategoryAvailable && data.categories.length > 0 && <div role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950"><p className="font-bold">Registration is unavailable</p><p>{data.categories[0]?.availability_reason || registrationAvailabilityMessage(data.event)}</p></div>}
           <form
             ref={formRef}
             onSubmit={submit}
-            className={`space-y-5 rounded-2xl border border-slate-200 bg-white shadow-sm ${step === 2 ? "mt-2 p-3 sm:p-4" : "mt-4 p-4 sm:p-6"}`}
+            className={`space-y-5 rounded-none border border-slate-200 bg-white p-4 shadow-sm sm:p-6 ${step === 2 ? "mt-2" : "mt-4"}`}
           >
+            <header className="text-center">
+              <h1 className="text-2xl font-extrabold text-slate-500 sm:text-3xl">{data.event.name}</h1>
+              <p className="mt-1 flex items-center justify-center gap-1 text-xs text-slate-500">
+                <MapPin aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                <span>{data.event.venue ?? data.event.address ?? "Venue to be announced"}</span>
+              </p>
+              <p className="text-xs text-slate-500">{manilaEventDate(data.event.event_date)}</p>
+            </header>
+            <div>
+              <ol aria-label="Registration progress" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 sm:justify-start sm:gap-x-4">
+                {(["Personal Information", "Waiver Agreement", "Payment"] as const).map((label, index) => {
+                  const itemStep = index + 1;
+                  const visualStep = step < 3 ? step : 3;
+                  const isCurrent = visualStep === itemStep;
+                  const isComplete = visualStep > itemStep;
+                  return (
+                    <li key={label} aria-current={isCurrent ? "step" : undefined} className="flex min-w-0 items-center gap-2">
+                      <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold transition-colors ${isCurrent || isComplete ? "bg-orange-600 text-white" : "bg-slate-500 text-white"}`}>{itemStep}</span>
+                      <span className={`text-xs leading-tight sm:text-sm ${isCurrent ? "font-semibold text-slate-700" : isComplete ? "font-medium text-slate-700" : "font-normal text-slate-500"}`}>{label}</span>
+                      {index < 2 && <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />}
+                    </li>
+                  );
+                })}
+              </ol>
+              <div role="progressbar" aria-label="Registration progress" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step < 3 ? step : 3} className="relative mt-2 h-3.5 overflow-hidden rounded-full bg-slate-200">
+                <div className="h-full rounded-full bg-orange-600 transition-[width] duration-300" style={{ width: `${((step < 3 ? step : 3) / 3) * 100}%` }} />
+                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-medium leading-none text-slate-900">Step {step < 3 ? step : 3} of 3</span>
+              </div>
+            </div>
             {step === 1 && <div className="space-y-5">
               {registrants.map((registrant, index) => (
                 <RegistrantFields
