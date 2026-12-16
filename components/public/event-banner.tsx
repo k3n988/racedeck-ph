@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { analyzeEventBanner, getCachedEventBannerTheme, invalidateEventBannerTheme, type EventTheme } from '@/lib/public/event-theme';
+import { bannerFrameStyle, EVENT_BANNER_MAX_WIDTH, eventBannerAspectRatioForWidth, eventBannerHeightForWidth } from '@/lib/events/banner-frame';
 
 type EventBannerProps = {
   bannerUrl: string | null;
@@ -27,6 +28,14 @@ export function bannerForegroundFitClass(posterFallback: boolean) {
   return posterFallback
     ? 'max-h-full max-w-full object-contain p-2'
     : 'h-full max-h-full w-auto max-w-full object-contain';
+}
+
+/** Automatic landscape banners use the full fixed-height hero; manual extension choices keep the contained foreground. */
+export function shouldCoverAutomaticBanner(settings: unknown, posterFallback: boolean) {
+  const mode = settings && typeof settings === 'object'
+    ? (settings as { banner?: { mode?: string } }).banner?.mode
+    : undefined;
+  return !posterFallback && (!mode || mode === 'automatic');
 }
 
 /** Resolve the extension treatment independently from the page background. */
@@ -104,6 +113,9 @@ export function EventBanner({
   alt,
   fallbackText,
   posterFallback = false,
+  positionX = 50,
+  positionY = 50,
+  zoom = 1,
   onThemeChange,
   onAccentChange,
   topLeftContent,
@@ -128,15 +140,15 @@ export function EventBanner({
     const image = imageRef.current;
     if (!section || !image || !image.naturalWidth || !image.naturalHeight) return;
     const sectionWidth = section.getBoundingClientRect().width;
-    const imageBounds = image.getBoundingClientRect();
-    const imageWidth = imageBounds.width;
     const frame = image.parentElement;
+    const frameWidth = frame?.getBoundingClientRect().width ?? sectionWidth;
+    const imageWidth = image.getBoundingClientRect().width;
     const frameStyle = frame ? window.getComputedStyle(frame) : null;
     const horizontalPadding = frameStyle
       ? Number.parseFloat(frameStyle.paddingLeft) + Number.parseFloat(frameStyle.paddingRight)
       : 0;
     const availableWidth = Math.min(sectionWidth, (frame?.clientWidth ?? sectionWidth) - horizontalPadding);
-    setFillsViewport(imageWidth >= availableWidth - 2);
+    setFillsViewport(frameWidth >= sectionWidth - 2 && imageWidth >= availableWidth - 2);
   }, []);
 
   const handleBannerError = useCallback(() => {
@@ -207,16 +219,22 @@ export function EventBanner({
   const imageReady = Boolean(displayBannerUrl && loadedBannerUrl === displayBannerUrl);
   const resolvedExtension = resolveBannerExtension(appearanceSettings, theme, { fillsViewport, imageFailed });
   const { mode: extension, background: extensionBackground } = resolvedExtension;
+  const coverAutomaticBanner = shouldCoverAutomaticBanner(appearanceSettings, Boolean(posterFallback));
   const manualBlur = appearanceSettings && typeof appearanceSettings === 'object'
     && (appearanceSettings as { banner?: { mode?: string } }).banner?.mode === 'blurred-image';
   const blurImageClass = manualBlur
     ? 'scale-[1.08] object-cover opacity-25 blur-[10px]'
     : 'scale-[1.18] object-cover blur-[clamp(8px,0.65vw,12px)]';
   const blurExtensionActive = Boolean(extension === 'blur' && imageReady && failedExtensionUrl !== displayBannerUrl);
+  const foregroundFit = coverAutomaticBanner ? 'h-full w-full object-cover' : bannerForegroundFitClass(Boolean(posterFallback));
   const sectionClass = variant === 'full'
     ? 'relative isolate left-1/2 w-screen max-w-[100vw] -translate-x-1/2 overflow-hidden'
     : 'relative isolate w-full overflow-hidden';
-  const bannerHeight = 'h-[clamp(9rem,27vw,18rem)]';
+  const heroWidth = viewportWidth ?? 1280;
+  const heroAspectRatio = eventBannerAspectRatioForWidth(heroWidth);
+  const frameAspectStyle = variant === 'contained'
+    ? { aspectRatio: String(heroAspectRatio) }
+    : { height: `${eventBannerHeightForWidth(heroWidth)}px` };
 
   return (
     <section
@@ -239,14 +257,15 @@ export function EventBanner({
               onError={() => setFailedExtensionUrl(displayBannerUrl)}
             />
           </>}
-          <div className={`relative mx-auto flex ${bannerHeight} w-full ${variant === 'full' ? '' : 'px-3 sm:px-6'} items-center justify-center overflow-hidden`}>
+          <div className="relative mx-auto flex w-full items-center justify-center overflow-hidden" style={{ ...frameAspectStyle, maxWidth: `${EVENT_BANNER_MAX_WIDTH}px` }}>
             {!imageReady && <div className="absolute inset-0 z-10 grid place-items-center bg-[#e9edf3] px-5 text-center text-xl font-bold text-[#071b41] sm:text-2xl">{fallbackText}</div>}
             <img
               ref={imageRef}
               src={displayBannerUrl}
               alt={imageReady ? alt : ''}
               aria-hidden={!imageReady}
-              className={`relative z-20 transition-opacity duration-150 motion-reduce:transition-none ${bannerForegroundFitClass(Boolean(posterFallback))} ${imageReady ? 'opacity-100' : 'opacity-0'}`}
+              className={`relative z-20 transition-opacity duration-150 motion-reduce:transition-none ${foregroundFit} ${imageReady ? 'opacity-100' : 'opacity-0'}`}
+              style={bannerFrameStyle({ x: positionX, y: positionY, zoom })}
               onLoad={() => {
                 setLoadedBannerUrl(displayBannerUrl);
                 updateImageFit();
@@ -257,7 +276,7 @@ export function EventBanner({
           </div>
         </>
       ) : (
-        <div className={`relative grid ${bannerHeight} place-items-center bg-[#e9edf3] px-4 text-center text-xl font-bold text-[#071b41] sm:text-2xl`}>
+        <div className="relative mx-auto grid w-full place-items-center bg-[#e9edf3] px-4 text-center text-xl font-bold text-[#071b41] sm:text-2xl" style={frameAspectStyle}>
           {fallbackText}
           {topLeftContent && <div className="absolute left-3 top-3 z-30 text-left sm:left-6 sm:top-4">{topLeftContent}</div>}
         </div>

@@ -421,7 +421,7 @@ function RegistrantFields({
       .flatMap((kit) => kit.race_kit_items ?? []).filter((item) => item.is_active && item.item_name.trim().toLowerCase() !== "race kit claiming")
       .sort((a, b) => a.display_order - b.display_order);
     const distanceLabel = category.distance_km === null ? category.name : `${category.distance_km}K`;
-    return <label key={category.id} style={selected ? { borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' } : undefined} className={`block rounded-xl border p-4 transition focus-within:ring-2 focus-within:ring-[var(--event-accent-focus)] ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'} ${selected ? 'shadow-sm' : 'border-slate-200 bg-slate-50 hover:border-[var(--event-accent)] hover:bg-white'}`}>
+    return <label key={category.id} style={selected ? { borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' } : undefined} className={`block rounded-xl border border-transparent p-4 transition focus-within:ring-2 focus-within:ring-[var(--event-accent-focus)] ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'} ${selected ? 'shadow-sm' : 'bg-transparent hover:bg-slate-50'}`}>
       <input className="sr-only" type="radio" name={`category-${registrant.id}`} value={category.id} checked={selected} disabled={!available} required onChange={() => { onChange({ categoryId: category.id, kitSelections: {} }); setCategoryPickerOpen(false); }} />
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)] sm:gap-6">
         <div className="min-w-0">
@@ -440,10 +440,10 @@ function RegistrantFields({
             {includedItems.length > 0 ? <ul className="mt-1.5 space-y-1 text-sm text-slate-700">{includedItems.map((item) => <li key={item.id} className="flex items-start gap-2"><span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-orange-500" />{item.item_name}</li>)}</ul> : <p className="mt-1.5 text-sm text-slate-500">No kit inclusions listed for this category.</p>}
           </div>
         </div>
-        <div className="rounded-lg bg-white/80 p-3 sm:border sm:border-slate-200">
+        <div className="min-w-0 sm:pt-1">
           <p className="text-xs font-medium text-slate-600">Registration ends in</p>
           <RegistrationEndsCountdown closesAt={periodEnd} />
-          {periodEnd && <p className="mt-2 rounded-md bg-slate-50 px-3 py-2 text-sm font-bold text-[#0b2b5b]">{peso(price)} ({earlyBirdActive ? 'Early Bird' : 'Reg. Period'}) until {manilaShortDate(periodEnd)}</p>}
+          {periodEnd && <p className="mt-2 text-sm font-bold text-[#0b2b5b]">{peso(price)} ({earlyBirdActive ? 'Early Bird' : 'Reg. Period'}) until {manilaShortDate(periodEnd)}</p>}
         </div>
       </div>
     </label>;

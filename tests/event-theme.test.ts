@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { bannerForegroundFitClass, resolveAppearanceBackground, resolveAppearanceForeground, resolveBannerExtension } from '@/components/public/event-banner';
+import { bannerForegroundFitClass, resolveAppearanceBackground, resolveAppearanceForeground, resolveBannerExtension, shouldCoverAutomaticBanner } from '@/components/public/event-banner';
+import { bannerFrameStyle, eventBannerAspectRatioForWidth, eventBannerHeightForWidth } from '@/lib/events/banner-frame';
 import {
   analyzeEventBanner,
   analyzeEventThemeSamples,
@@ -320,6 +321,23 @@ describe('adaptive event banner theme', () => {
     const automatic = resolveBannerExtension({ banner: { mode: 'automatic' } }, theme, { fillsViewport: false });
     expect(manual).toEqual({ mode: 'blur', background: theme?.automaticBackground });
     expect(automatic).toEqual({ mode: 'blur', background: theme?.extensionBackground });
+  });
+
+  it('uses a sharp cover crop only for automatic non-poster banners', () => {
+    expect(shouldCoverAutomaticBanner(undefined, false)).toBe(true);
+    expect(shouldCoverAutomaticBanner({ banner: { mode: 'automatic' } }, false)).toBe(true);
+    expect(shouldCoverAutomaticBanner({ banner: { mode: 'blurred-image' } }, false)).toBe(false);
+    expect(shouldCoverAutomaticBanner({ banner: { mode: 'solid-matching' } }, false)).toBe(false);
+    expect(shouldCoverAutomaticBanner(undefined, true)).toBe(false);
+  });
+
+  it.each([390, 1024, 1920])('shares the public hero crop frame for a %spx viewport', (width) => {
+    expect(eventBannerAspectRatioForWidth(width)).toBeCloseTo(width / eventBannerHeightForWidth(width));
+    expect(bannerFrameStyle({ x: 72, y: 36, zoom: 1.2 })).toEqual({
+      objectPosition: '72% 36%',
+      transformOrigin: '72% 36%',
+      transform: 'scale(1.2528)',
+    });
   });
 
   it.each([
