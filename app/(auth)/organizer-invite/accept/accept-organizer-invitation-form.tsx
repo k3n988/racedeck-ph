@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, Circle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 
 type FormField = 'password' | 'confirm_password' | 'email' | null;
@@ -36,6 +37,7 @@ export default function AcceptOrganizerInvitationForm() {
   const [email] = useState((searchParams.get('email') ?? '').trim().toLowerCase());
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -95,12 +97,16 @@ export default function AcceptOrganizerInvitationForm() {
       setErrorField('confirm_password');
       return;
     }
+    if (!acceptTerms) {
+      setError('Please review and accept the Terms of Service to activate your organizer account.');
+      return;
+    }
     setBusy(true);
     try {
       const response = await fetch('/api/auth/organizer-invite/accept', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, ...(submittedTokenHash ? { token_hash: submittedTokenHash } : { access_token: submittedAccessToken }), type: submittedType, password, confirm_password: confirmation }),
+        body: JSON.stringify({ email, ...(submittedTokenHash ? { token_hash: submittedTokenHash } : { access_token: submittedAccessToken }), type: submittedType, password, confirm_password: confirmation, accept_terms_of_service: true }),
       });
       const body = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) {
@@ -154,12 +160,17 @@ export default function AcceptOrganizerInvitationForm() {
               <button type="button" onClick={() => setShowConfirmation((value) => !value)} aria-label={showConfirmation ? 'Hide confirmation password' : 'Show confirmation password'} className="absolute inset-y-0 right-0 grid w-11 place-items-center text-slate-500 hover:text-slate-800">{showConfirmation ? <EyeOff size={18} /> : <Eye size={18} />}</button>
             </div>
           </div>
+          <label className="flex cursor-pointer items-start gap-2 text-sm leading-6 text-slate-700">
+            <input type="checkbox" checked={acceptTerms} onChange={(event) => setAcceptTerms(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-orange-600" />
+            <span>I have read and agree to the <Link href="/legal/terms" target="_blank" rel="noreferrer" className="font-semibold text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Terms of Service</Link>. This is separate from the <Link href="/legal/privacy" target="_blank" rel="noreferrer" className="font-semibold text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Privacy Policy</Link>.</span>
+          </label>
           {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm leading-5 text-red-800">{error}</p>}
           <button type="submit" disabled={busy || invitationInvalid} className="w-full rounded-lg bg-orange-600 px-4 py-3 font-bold text-white transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Activating account…' : 'Create password and activate account'}</button>
         </form>
         <p className="mt-5 flex items-start gap-2 text-xs leading-5 text-slate-500"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-slate-400" aria-hidden="true" />Your invitation email is private to this address. If you weren’t expecting it, you can ignore the message.</p>
       </>}
       <p className="mt-6 text-center text-sm text-slate-600">Already activated? <a href="/login" className="font-semibold text-orange-700 underline-offset-4 hover:underline">Log in</a></p>
+      <p className="mt-3 text-center text-xs leading-5 text-slate-500">Read the <Link href="/legal/privacy" className="font-semibold text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Privacy Policy</Link> to learn how account information is handled.</p>
     </section>
   </main>;
 }

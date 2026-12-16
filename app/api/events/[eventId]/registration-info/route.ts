@@ -8,6 +8,7 @@ import { categoryRegistrationAvailabilityReason, effectiveCategoryAvailability }
 import { parseVariantOptions } from '@/lib/events/variant-options';
 import { loadVariantUsage, variantUsageKey } from '@/lib/events/variant-inventory';
 import { DEFAULT_PERSONAL_INFORMATION_FIELDS } from '@/lib/registration-form/personal-information-fields';
+import { getActivePaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -214,5 +215,6 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   const eventRegistrationAvailability = ['closed', 'not_yet_open'].includes(availability)
     ? availability
     : overallCapacityReached ? 'sold_out' : availability;
-  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: eventRegistrationAvailability }, categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
+  const feeConfig = await getActivePaymentFeeConfig().catch(() => null);
+  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: eventRegistrationAvailability }, service_fee_per_paid_participant_cents: feeConfig?.serviceFeePerPaidParticipantCents ?? 3000, payment_processing_fee_passed_through: feeConfig?.allocation === 'customer_pass_through' && feeConfig.customerPassThroughEnabled, categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
 }

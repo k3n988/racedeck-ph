@@ -26,7 +26,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   const { data, error } = await supabase.rpc('review_event', {
     p_event_id: params.eventId,
     p_decision: parsed.data.decision,
-    p_feedback: parsed.data.feedback ?? null,
+    p_feedback: parsed.data.feedback ?? undefined,
   });
   if (error) {
     console.error('[Admin event review]', error);

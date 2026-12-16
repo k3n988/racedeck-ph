@@ -23,6 +23,17 @@ export async function notifyRefundSuccess(admin: RefundAdmin, refund: RefundRow)
 export async function applyRefundGatewayResult(admin: RefundAdmin, refundId: string, result: RefundResult) {
   const { data: refund, error } = await (admin as unknown as RefundRpc).rpc('apply_refund_gateway_result', { p_refund_id: refundId, p_gateway_refund_id: result.gatewayRefundId, p_status: result.status, p_failure_code: result.failureCode ?? null, p_failure_message: result.failureMessage ?? null });
   if (error || !refund) throw new Error(error?.message ?? 'Refund result could not be recorded');
+  if (refund.status === 'succeeded') {
+    const { data: payment, error: paymentError } = await admin.from('payments').select('id,amount_paid,amount_refunded,racedeck_net_revenue').eq('id', refund.payment_id).maybeSingle();
+    if (paymentError || !payment) throw new Error('Refund succeeded but payment reconciliation could not be updated');
+    const fullyRefunded = Number(payment.amount_paid) > 0 && Number(payment.amount_refunded) >= Number(payment.amount_paid);
+    if (fullyRefunded) {
+      const { error: reconciliationError } = await admin.from('payments').update({ fee_settlement_status: 'refunded', organizer_payable_amount: 0, racedeck_gross_revenue: 0, racedeck_net_revenue: 0 }).eq('id', payment.id);
+      if (reconciliationError) throw new Error('Refund succeeded but settlement status could not be updated');
+      const { error: platformFeeError } = await admin.from('platform_fees').update({ status: 'reversed', reversed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('payment_id', payment.id).eq('fee_type', 'platform').in('status', ['collected', 'accrued']);
+      if (platformFeeError) throw new Error('Refund succeeded but RaceDeck fee reversal could not be recorded');
+    }
+  }
   if (refund.status === 'succeeded') await notifyRefundSuccess(admin, refund);
   return refund;
 }

@@ -13,6 +13,8 @@ import {
 import { AdminPage } from '@/components/admin/admin-ui';
 import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
+import FinancialFeeSettings, { type FinancialFeeConfiguration } from '@/app/(admin)/admin/platform-settings/financial-fee-settings';
+import { getActivePaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -105,8 +107,23 @@ function StateLabel({ ready, children }: { ready: boolean; children: string }) {
 }
 
 export default async function AdminSettingsPage() {
-  await requireInternalRoleManagement();
+  const context = await requireInternalRoleManagement();
   const databaseReachable = await checkDatabase();
+  const canManageFees = context.internalRoles.includes('super_admin');
+  const activeFeeConfig = canManageFees ? await getActivePaymentFeeConfig().catch(() => null) : null;
+  const feeSettings: FinancialFeeConfiguration | null = activeFeeConfig ? {
+    version: Number(activeFeeConfig.version),
+    serviceFeeCents: activeFeeConfig.serviceFeePerPaidParticipantCents,
+    feeAllocation: activeFeeConfig.allocation,
+    customerPassThroughEnabled: activeFeeConfig.customerPassThroughEnabled,
+    methods: Object.fromEntries(Object.entries(activeFeeConfig.methods).map(([name, fee]) => [name, {
+      enabled: fee.enabled,
+      percentBps: Math.round(fee.percentagePpm / 100),
+      fixedFeeCents: fee.fixedFeeCents,
+      vatBps: activeFeeConfig.processingFeeVatBps,
+      customerPassThroughPermitted: fee.customerPassThroughPermitted,
+    }])),
+  } : null;
   const readiness = integrations.map((integration) => ({
     ...integration,
     missing: integration.variables.filter((name) => !isConfigured(name)),
@@ -166,6 +183,17 @@ export default async function AdminSettingsPage() {
         </article>)}
       </div>
     </section>
+
+    {canManageFees && feeSettings
+      ? <FinancialFeeSettings initialConfig={feeSettings} />
+      : canManageFees
+        ? <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:p-5">
+            <h2 className="font-bold">Financial fee settings unavailable</h2>
+            <p className="mt-1">Apply the local payment fee migration before configuring rates. The linked online Supabase project was not changed.</p>
+          </section>
+        : <section className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600 sm:p-5">
+            Fee configuration is restricted to Super Admins.
+          </section>}
 
     <aside className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-slate-700">
       <ShieldCheck size={19} className="mt-0.5 shrink-0 text-[#071b41]" aria-hidden="true" />

@@ -6,6 +6,7 @@ type JsonRecord = Record<string, unknown>;
 function record(value: unknown): JsonRecord { return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : {}; }
 function text(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value : undefined; }
 function amountInPesos(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value / 100 : undefined; }
+function boolean(value: unknown): boolean | undefined { return typeof value === 'boolean' ? value : undefined; }
 
 /** Supports legacy `/v1` and current Hosted Checkout webhook envelopes. */
 export function parsePayMongoWebhookPayload(body: JsonRecord): VerifiedWebhook {
@@ -13,12 +14,15 @@ export function parsePayMongoWebhookPayload(body: JsonRecord): VerifiedWebhook {
   const eventType = text(legacyAttributes.type) ?? text(envelope.type) ?? text(body.type);
   const resource = record(legacyAttributes.data ?? envelope.data ?? legacyAttributes); const resourceAttributes = record(resource.attributes);
   const payments = Array.isArray(resourceAttributes.payments) ? resourceAttributes.payments : [];
-  const latestPayment = record(payments.at(-1)); const latestPaymentAttributes = record(latestPayment.attributes);
+  const paymentRecords = payments.map((item) => ({ resource: record(item), attributes: record(record(item).attributes) }));
+  const latestPaymentRecord = [...paymentRecords].reverse().find(({ attributes }) => attributes.status === 'paid' || attributes.status === 'succeeded') ?? paymentRecords.at(-1);
+  const latestPayment = latestPaymentRecord?.resource ?? {}; const latestPaymentAttributes = latestPaymentRecord?.attributes ?? {};
   const paymentResource = Object.keys(latestPayment).length ? latestPayment : resource;
   const paymentAttributes = Object.keys(latestPayment).length ? latestPaymentAttributes : resourceAttributes;
   const source = record(paymentAttributes.source);
-  const rawMethod = text(source.type)?.toLowerCase();
-  const paymentMethod = rawMethod && ['gcash', 'qrph', 'paymaya', 'maya', 'card'].includes(rawMethod) ? rawMethod : undefined;
+  const rawMethod = (text(source.type) ?? text(paymentAttributes.payment_method_type) ?? text(paymentAttributes.source_type))?.toLowerCase();
+  const methodAliases: Record<string, string> = { grab_pay: 'grabpay', grabpay: 'grabpay', shopee_pay: 'shopeepay', shopeepay: 'shopeepay', paymaya: 'maya', dob: 'direct_online_banking', online_banking: 'direct_online_banking' };
+  const paymentMethod = rawMethod ? methodAliases[rawMethod] ?? (['gcash', 'qrph', 'maya', 'card', 'billease'].includes(rawMethod) ? rawMethod : undefined) : undefined;
   // RaceDeck stores the Checkout Session (`cs_…`) as gateway_payment_id. The
   // resulting `pay_…` is retained as the immutable transaction reference.
   const checkoutSessionId = text(resource.id) ?? text(resourceAttributes.checkout_session_id) ?? text(paymentAttributes.checkout_session_id);
@@ -27,7 +31,20 @@ export function parsePayMongoWebhookPayload(body: JsonRecord): VerifiedWebhook {
   if (!eventId || !paymentId || !eventType) throw new Error('Invalid payment webhook payload');
   const normalizedType = eventType.toLowerCase();
   const status: VerifiedWebhook['status'] = /paid|succeeded|completed/.test(normalizedType) ? 'succeeded' : /expired/.test(normalizedType) ? 'expired' : /failed/.test(normalizedType) ? 'failed' : 'cancelled';
-  return { eventId, eventType, paymentId, status, amount: amountInPesos(paymentAttributes.amount), gatewayTransactionId: text(paymentResource.id) ?? text(paymentAttributes.external_reference_number), paymentMethod, raw: body };
+  const paidAtRaw = paymentAttributes.paid_at;
+  const paidAt = typeof paidAtRaw === 'string' ? paidAtRaw : typeof paidAtRaw === 'number' && Number.isFinite(paidAtRaw) ? new Date(paidAtRaw * 1000).toISOString() : undefined;
+  return {
+    eventId, eventType, paymentId, status,
+    amount: amountInPesos(paymentAttributes.amount),
+    grossAmount: amountInPesos(paymentAttributes.amount_charged ?? resourceAttributes.amount_charged ?? paymentAttributes.amount),
+    actualFee: amountInPesos(paymentAttributes.fee),
+    netAmount: amountInPesos(paymentAttributes.net_amount),
+    paidAt,
+    balanceTransactionId: text(paymentAttributes.balance_transaction_id),
+    livemode: boolean(paymentAttributes.livemode),
+    gatewayTransactionId: text(paymentResource.id) ?? text(paymentAttributes.external_reference_number),
+    paymentMethod, raw: body,
+  };
 }
 
 export function parsePayMongoRefundWebhookPayload(body: JsonRecord): VerifiedRefundWebhook | null {
@@ -48,10 +65,21 @@ export function parsePayMongoRefundWebhookPayload(body: JsonRecord): VerifiedRef
 export class PayMongoProvider implements PaymentGateway, RefundGateway {
   async createCheckout(request: CheckoutRequest): Promise<CheckoutResult> {
     const key = process.env.PAYMONGO_SECRET_KEY; if (!key) throw new Error('Payment gateway is not configured');
-    const paymentMethodTypes = request.paymentMethod ? [request.paymentMethod] : ['gcash', 'card', 'paymaya'];
-    const response = await fetch('https://api.paymongo.com/v1/checkout_sessions', { method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ data: { attributes: { billing: {}, line_items: [{ currency: request.currency, amount: Math.round(request.amount * 100), description: request.description, quantity: 1 }], payment_method_types: paymentMethodTypes, description: request.description, success_url: request.successUrl, cancel_url: request.cancelUrl, reference_number: request.reference } } }) });
-    if (!response.ok) throw new Error('Payment gateway checkout failed'); const body = await response.json(); const attributes = body?.data?.attributes;
-    if (!attributes?.checkout_url || !body?.data?.id) throw new Error('Payment gateway returned an invalid checkout'); return { gatewayPaymentId: body.data.id, checkoutUrl: attributes.checkout_url };
+    const paymentMethodTypes = request.paymentMethodTypes?.filter(Boolean) ?? (request.paymentMethod ? [request.paymentMethod] : ['gcash', 'qrph', 'paymaya']);
+    if (!paymentMethodTypes.length) throw new Error('No payment methods are enabled for checkout');
+    const attributes: Record<string, unknown> = {
+      billing: {},
+      line_items: [{ currency: request.currency, amount: Math.round(request.amount * 100), description: request.description, quantity: 1 }],
+      payment_method_types: paymentMethodTypes,
+      description: request.description,
+      success_url: request.successUrl,
+      cancel_url: request.cancelUrl,
+      reference_number: request.reference,
+    };
+    if (request.passOnFees) attributes.pass_on_fees = true;
+    const response = await fetch('https://api.paymongo.com/v2/checkout_sessions', { method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString('base64')}`, 'Content-Type': 'application/json', 'PayMongo-Version': '2024-12-15' }, body: JSON.stringify({ data: { attributes } }) });
+    if (!response.ok) throw new Error('Payment gateway checkout failed'); const body = await response.json() as { data?: { id?: unknown; attributes?: { checkout_url?: unknown } } }; const checkoutAttributes = body?.data?.attributes;
+    if (typeof checkoutAttributes?.checkout_url !== 'string' || typeof body?.data?.id !== 'string') throw new Error('Payment gateway returned an invalid checkout'); return { gatewayPaymentId: body.data.id, checkoutUrl: checkoutAttributes.checkout_url };
   }
 
   verifyWebhook(rawBody: string, signature: string): VerifiedWebhook {

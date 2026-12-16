@@ -68,7 +68,7 @@ export async function GET(request: Request) {
   const registrationFields = canViewParticipantInfo
     ? 'registration_number,first_name,last_name,email,race_categories(name)'
     : 'registration_number,race_categories(name)';
-  const paymentFields = `id,event_id,registration_id,status,amount_due,amount_paid,amount_refunded,currency,gateway,gateway_payment_id,paid_at,created_at,metadata,registrations(${registrationFields}),events(name)`;
+  const paymentFields = `id,event_id,registration_id,status,amount_due,amount_paid,amount_refunded,currency,gateway,gateway_payment_id,paid_at,created_at,metadata,registration_subtotal,discount_amount,participant_count,racedeck_service_fee,estimated_processing_fee,actual_processing_fee,actual_net_amount,gross_amount_paid,payment_method,organizer_payable_amount,racedeck_gross_revenue,racedeck_net_revenue,payout_fee,fee_settlement_status,registrations(${registrationFields}),events(name)`;
   const paymentResult = eventIds.length ? await fetchAllPages((from, to) => {
     let query = auth.admin.from('payments').select(paymentFields).in('event_id', eventIds).order('created_at', { ascending: false }).range(from, to);
     if (fromDate) query = query.gte('created_at', fromDate.toISOString());
@@ -106,14 +106,14 @@ export async function GET(request: Request) {
   });
 
   if (exportCsv) {
-    const headers = ['Participant', 'Email', 'Registration reference', 'Event', 'Category', 'Amount paid', 'Organizer allocation', 'Method', 'Status', 'Checkout reference', 'Date'];
+    const headers = ['Participant', 'Email', 'Registration reference', 'Event', 'Category', 'Gross paid', 'RaceDeck service fee', 'Estimated processing fee', 'Actual processing fee', 'Actual net', 'Organizer payable', 'Settlement status', 'Method', 'Status', 'Checkout reference', 'Date'];
     const rows = filtered.map((payment) => {
       const registration = asRecord(payment.registrations);
       const categoryValue = registration.race_categories;
       const category = Array.isArray(categoryValue) ? asRecord(categoryValue[0]) : asRecord(categoryValue);
       const metadata = asRecord(payment.metadata);
       const participant = canViewParticipantInfo ? `${registration.first_name ?? ''} ${registration.last_name ?? ''}`.trim() : 'Restricted';
-      return [participant, canViewParticipantInfo ? registration.email : '', registration.registration_number, eventNames.get(String(payment.event_id)), category.name, payment.amount_paid, organizerAllocation(payment as Parameters<typeof organizerAllocation>[0]), metadata.payment_method ?? '', payment.status, payment.gateway_payment_id, payment.paid_at ?? payment.created_at];
+      return [participant, canViewParticipantInfo ? registration.email : '', registration.registration_number, eventNames.get(String(payment.event_id)), category.name, payment.gross_amount_paid ?? payment.amount_paid, payment.racedeck_service_fee ?? metadata.platform_fee, payment.estimated_processing_fee ?? null, payment.actual_processing_fee ?? null, payment.actual_net_amount ?? null, organizerAllocation(payment as Parameters<typeof organizerAllocation>[0]), payment.fee_settlement_status ?? 'pending', payment.payment_method ?? metadata.payment_method ?? '', payment.status, payment.gateway_payment_id, payment.paid_at ?? payment.created_at];
     });
     const body = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
     await tryWriteOrganizationAudit({
@@ -165,11 +165,16 @@ export async function GET(request: Request) {
       event_name: eventNames.get(String(payment.event_id)) ?? null,
       payment_method: metadata.payment_method ?? receipt?.payment_method ?? null,
       pricing: {
-        registration_amount: receipt?.registration_amount ?? metadata.registration_amount ?? payment.amount_due,
+        registration_amount: payment.registration_subtotal ?? receipt?.registration_amount ?? metadata.registration_amount ?? payment.amount_due,
         processing_fee: receipt?.processing_fee ?? metadata.processing_fee ?? null,
-        platform_fee: receipt?.platform_fee ?? metadata.platform_fee ?? null,
+        estimated_processing_fee: payment.estimated_processing_fee ?? null,
+        actual_processing_fee: payment.actual_processing_fee ?? null,
+        platform_fee: payment.racedeck_service_fee ?? receipt?.platform_fee ?? metadata.platform_fee ?? null,
         discount_amount: receipt?.discount_amount ?? metadata.discount_amount ?? null,
         total_paid: receipt?.total_paid ?? payment.amount_paid,
+        actual_net_amount: payment.actual_net_amount ?? null,
+        organizer_payable_amount: organizerAllocation(payment as Parameters<typeof organizerAllocation>[0]),
+        fee_settlement_status: payment.fee_settlement_status ?? 'pending',
         organizer_allocation: organizerAllocation(payment as Parameters<typeof organizerAllocation>[0]),
       },
       gateway_transaction_reference: transactionReferenceByPayment.get(String(payment.id)) ?? receipt?.gateway_transaction_reference ?? payment.gateway_payment_id ?? null,

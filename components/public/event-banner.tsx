@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { bannerFrameStyle } from '@/lib/events/banner-frame';
 import { analyzeEventBanner, getCachedEventBannerTheme, invalidateEventBannerTheme, type EventTheme } from '@/lib/public/event-theme';
 
 type EventBannerProps = {
@@ -20,8 +19,15 @@ type EventBannerProps = {
   appearanceSettings?: unknown;
 };
 
-const fallbackBackground = '#f1f5f9';
+const fallbackBackground = '#F5F7FA';
 type BannerExtension = 'none' | 'solid' | 'deep' | 'gradient' | 'blur';
+
+/** Preserve the source image's intrinsic ratio in the sharp foreground frame. */
+export function bannerForegroundFitClass(posterFallback: boolean) {
+  return posterFallback
+    ? 'max-h-full max-w-full object-contain p-2'
+    : 'h-full max-h-full w-auto max-w-full object-contain';
+}
 
 /** Resolve the extension treatment independently from the page background. */
 export function resolveBannerExtension(
@@ -50,16 +56,13 @@ export function resolveBannerExtension(
     if (explicitMode === 'solid') return { mode: explicitMode, background: manualColor ?? automaticBackground.match(/#[\da-f]{6}/i)?.[0] ?? brandColor };
     if (explicitMode === 'deep') return { mode: explicitMode, background: darkBrand };
     if (explicitMode === 'gradient') return { mode: explicitMode, background: `linear-gradient(90deg, ${brandColor}, ${darkBrand})` };
+    if (banner?.mode === 'blurred-image') return { mode: explicitMode, background: theme?.automaticBackground ?? fallbackBackground };
     return { mode: explicitMode, background: automaticBackground };
   }
 
   if (options.imageFailed || options.fillsViewport) return { mode: 'none', background: 'transparent' };
-  const mode = theme?.extension ?? 'solid';
-  const background = mode === 'deep'
-    ? darkBrand
-    : mode === 'gradient'
-      ? `linear-gradient(90deg, ${brandColor}, ${darkBrand})`
-      : automaticBackground;
+  const mode = theme?.extension ?? 'blur';
+  const background = mode === 'deep' ? darkBrand : automaticBackground;
   return { mode, background };
 }
 
@@ -67,19 +70,33 @@ export function resolveAppearanceBackground(settings: unknown, theme: EventTheme
   const page = (settings && typeof settings === 'object' ? (settings as { page?: { mode?: string; color?: string; gradientStart?: string; gradientEnd?: string } }).page : undefined);
   const color = (value?: string) => value && /^#[\da-f]{6}$/i.test(value) ? value : undefined;
   const solidColor = (value?: string) => color(value) ?? value?.match(/#[\da-f]{6}/i)?.[0];
-  const brand = color(theme?.accentColor) ?? '#f1f5f9';
-  const adaptiveSolid = solidColor(theme?.pageBackground) ?? brand;
-  const adaptiveExtension = solidColor(theme?.extensionBackground) ?? brand;
+  // Page modes follow the extracted artwork background; CTA/accent colors are
+  // a separate foreground palette and must never leak into the page surface.
+  const backdrop = color(theme?.backgroundColor) ?? solidColor(theme?.pageBackground) ?? '#f1f5f9';
   const darken = (hex: string, factor: number) => {
     const n = Number.parseInt(hex.slice(1), 16);
     return `#${[n >> 16, (n >> 8) & 255, n & 255].map(channel => Math.round(channel * factor).toString(16).padStart(2,'0')).join('')}`;
   };
+  const adaptiveSolid = color(theme?.solidBackground) ?? backdrop;
+  const adaptiveDeep = color(theme?.deepBackground) ?? darken(backdrop, .48);
   if (page?.mode === 'custom-solid') return color(page.color) ?? adaptiveSolid;
-  if (page?.mode === 'custom-gradient') return `linear-gradient(135deg, ${color(page.gradientStart) ?? adaptiveSolid}, ${color(page.gradientEnd) ?? adaptiveExtension})`;
-  if (page?.mode === 'deep-adaptive') return darken(brand, .48);
-  if (page?.mode === 'adaptive-gradient') return `linear-gradient(135deg, ${adaptiveSolid}, ${adaptiveExtension ?? darken(brand,.55)})`;
+  if (page?.mode === 'custom-gradient') return `linear-gradient(135deg, ${color(page.gradientStart) ?? adaptiveSolid}, ${color(page.gradientEnd) ?? adaptiveDeep})`;
+  if (page?.mode === 'deep-adaptive') return adaptiveDeep;
+  if (page?.mode === 'adaptive-gradient') {
+    if (theme?.mode === 'gradient' && theme.pageBackground.startsWith('linear-gradient(')) return theme.pageBackground;
+    return `linear-gradient(135deg, ${adaptiveSolid}, ${adaptiveDeep})`;
+  }
   if (page?.mode === 'solid-adaptive') return adaptiveSolid;
-  return theme?.pageBackground ?? fallbackBackground;
+  return theme?.automaticBackground ?? fallbackBackground;
+}
+
+/** Keep the automatic solid surface readable without changing manual themes. */
+export function resolveAppearanceForeground(settings: unknown, theme: EventTheme | null) {
+  const page = settings && typeof settings === 'object'
+    ? (settings as { page?: { mode?: string } }).page
+    : undefined;
+  const isAutomatic = !page?.mode || page.mode === 'automatic';
+  return (isAutomatic ? theme?.automaticForegroundColor : theme?.foregroundColor) ?? '#071b41';
 }
 
 export function EventBanner({
@@ -87,9 +104,6 @@ export function EventBanner({
   alt,
   fallbackText,
   posterFallback = false,
-  positionX,
-  positionY,
-  zoom,
   onThemeChange,
   onAccentChange,
   topLeftContent,
@@ -114,7 +128,8 @@ export function EventBanner({
     const image = imageRef.current;
     if (!section || !image || !image.naturalWidth || !image.naturalHeight) return;
     const sectionWidth = section.getBoundingClientRect().width;
-    const imageWidth = image.getBoundingClientRect().width;
+    const imageBounds = image.getBoundingClientRect();
+    const imageWidth = imageBounds.width;
     const frame = image.parentElement;
     const frameStyle = frame ? window.getComputedStyle(frame) : null;
     const horizontalPadding = frameStyle
@@ -187,12 +202,16 @@ export function EventBanner({
     };
   }, [bannerUrl, handleBannerError, onAccentChange, onThemeChange, updateImageFit, variant]);
 
-  const frameStyle = posterFallback ? undefined : bannerFrameStyle({ x: positionX, y: positionY, zoom });
   const imageFailed = Boolean(bannerUrl && failedBannerUrl === bannerUrl);
   const displayBannerUrl = imageFailed ? null : bannerUrl;
   const imageReady = Boolean(displayBannerUrl && loadedBannerUrl === displayBannerUrl);
   const resolvedExtension = resolveBannerExtension(appearanceSettings, theme, { fillsViewport, imageFailed });
   const { mode: extension, background: extensionBackground } = resolvedExtension;
+  const manualBlur = appearanceSettings && typeof appearanceSettings === 'object'
+    && (appearanceSettings as { banner?: { mode?: string } }).banner?.mode === 'blurred-image';
+  const blurImageClass = manualBlur
+    ? 'scale-[1.08] object-cover opacity-25 blur-[10px]'
+    : 'scale-[1.18] object-cover blur-[clamp(8px,0.65vw,12px)]';
   const blurExtensionActive = Boolean(extension === 'blur' && imageReady && failedExtensionUrl !== displayBannerUrl);
   const sectionClass = variant === 'full'
     ? 'relative isolate left-1/2 w-screen max-w-[100vw] -translate-x-1/2 overflow-hidden'
@@ -216,8 +235,7 @@ export function EventBanner({
               src={displayBannerUrl}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-[1.18] object-cover blur-[32px]"
-              style={frameStyle}
+              className={`pointer-events-none absolute inset-0 h-full w-full ${blurImageClass}`}
               onError={() => setFailedExtensionUrl(displayBannerUrl)}
             />
           </>}
@@ -228,8 +246,7 @@ export function EventBanner({
               src={displayBannerUrl}
               alt={imageReady ? alt : ''}
               aria-hidden={!imageReady}
-              className={`relative z-20 transition-opacity duration-150 motion-reduce:transition-none ${posterFallback ? 'max-h-full max-w-full object-contain p-2' : 'aspect-[3/1] h-full w-auto max-w-full object-cover'} ${imageReady ? 'opacity-100' : 'opacity-0'}`}
-              style={frameStyle}
+              className={`relative z-20 transition-opacity duration-150 motion-reduce:transition-none ${bannerForegroundFitClass(Boolean(posterFallback))} ${imageReady ? 'opacity-100' : 'opacity-0'}`}
               onLoad={() => {
                 setLoadedBannerUrl(displayBannerUrl);
                 updateImageFit();

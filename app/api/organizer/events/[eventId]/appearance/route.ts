@@ -13,6 +13,7 @@ function isSettings(value: unknown): value is Record<string, unknown> {
   const record = value as Record<string, unknown>;
   const page = record.page as Record<string, unknown> | undefined;
   const banner = record.banner as Record<string, unknown> | undefined;
+  const accent = record.accent as Record<string, unknown> | undefined;
   return record.version === 1 && !!page && !!banner
     && pageModes.includes(page.mode as typeof pageModes[number])
     && bannerModes.includes(banner.mode as typeof bannerModes[number])
@@ -21,7 +22,12 @@ function isSettings(value: unknown): value is Record<string, unknown> {
     && (page.gradientStart === undefined || isColor(page.gradientStart))
     && (page.gradientEnd === undefined || isColor(page.gradientEnd))
     && (page.mode !== 'custom-gradient' || (isColor(page.gradientStart) && isColor(page.gradientEnd)))
-    && (banner.color === undefined || isColor(banner.color));
+    && (banner.color === undefined || isColor(banner.color))
+    && (accent === undefined || (
+      ['automatic', 'racedeck-default', 'custom'].includes(String(accent.mode))
+      && (accent.color === undefined || isColor(accent.color))
+      && (accent.mode !== 'custom' || isColor(accent.color))
+    ));
 }
 
 export async function GET(_request: Request, { params }: { params: { eventId: string } }) {

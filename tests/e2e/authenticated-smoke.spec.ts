@@ -21,5 +21,19 @@ test.describe('isolated local QA accounts', () => {
     test('can open the RaceDeck admin workspace', async ({ superAdminPage }) => {
       await expect(superAdminPage).toHaveURL(/\/admin(\/|$)/);
     });
+  test('saves and reloads versioned financial fee settings', async ({ superAdminPage }) => {
+    await superAdminPage.goto('/admin/platform-settings');
+    await expect(superAdminPage.getByRole('heading', { name: 'Financial fee settings' })).toBeVisible();
+    await expect(superAdminPage.getByLabel('RaceDeck service fee per paid participant (PHP)')).toHaveValue('30.00');
+    await expect(superAdminPage.getByLabel('QR Ph')).not.toBeChecked();
+    const versionText = await superAdminPage.getByText(/^Configuration v\d+$/).textContent();
+    const nextVersion = Number(versionText?.match(/\d+/)?.[0]) + 1;
+    await superAdminPage.getByRole('button', { name: 'Save fee settings' }).click();
+    await expect(superAdminPage.getByRole('status')).toContainText(`Settings saved as configuration v${nextVersion}.`);
+    await superAdminPage.reload();
+    await expect(superAdminPage.getByText(`Configuration v${nextVersion}`)).toBeVisible();
+    await expect(superAdminPage.getByLabel('RaceDeck service fee per paid participant (PHP)')).toHaveValue('30.00');
+    await expect(superAdminPage.getByLabel('QR Ph')).not.toBeChecked();
+  });
   });
 });

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth/permissions', () => ({ loadAuthContext: vi.fn(async () => mocks.context) }));
+vi.mock('@/lib/auth/organizer-onboarding', () => ({ syncOrganizerOnboardingStatus: vi.fn(async () => true) }));
 vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({ from: vi.fn(() => ({ update: mocks.update })) })),
 }));

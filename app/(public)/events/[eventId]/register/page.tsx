@@ -3,12 +3,12 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { CalendarDays, ChevronRight, Clock3, LockKeyhole, MapPin, Pencil, PhoneCall, ShoppingCart, Tag, Users, Zap } from "lucide-react";
+import { CalendarDays, ChevronRight, Clock3, LockKeyhole, Mail, MapPin, Pencil, Phone, PhoneCall, ShoppingCart, Tag, Users, Zap } from "lucide-react";
 import { EMERGENCY_CONTACT_RELATIONSHIPS } from "@/lib/registrations/emergency-contact";
 import { parseVariantOptions } from "@/lib/events/variant-options";
 import { getPublicRegistrationInfo } from "@/lib/public/registration-info-cache";
-import { EventBanner, resolveAppearanceBackground } from "@/components/public/event-banner";
-import type { EventTheme } from "@/lib/public/event-theme";
+import { EventBanner, resolveAppearanceBackground, resolveAppearanceForeground } from "@/components/public/event-banner";
+import { eventAccentCssVariables, resolveEventAccent, type EventTheme } from "@/lib/public/event-theme";
 import type { CheckoutPaymentMethod } from "@/lib/payments/gateway.interface";
 
 type Option = {
@@ -51,6 +51,8 @@ const PAYMENT_METHOD_OPTIONS: Array<{ id: CheckoutPaymentMethod; label: string; 
   { id: "gcash", label: "GCash", detail: "Continue in the GCash app", badge: "G" },
 ];
 type RegistrationInfo = {
+  service_fee_per_paid_participant_cents?: number;
+  payment_processing_fee_passed_through?: boolean;
   event: {
     id: string;
     name: string;
@@ -87,11 +89,13 @@ type RegistrantDraft = {
   answers: Record<string, string>;
   kitSelections: Record<string, string>;
   merchandiseSelections: Record<string, { quantity: number; variant: string }>;
+  deliveryDetails: { contactPerson: string; mobileNumber: string; locality: string; address: string; instructions: string };
   acceptWaiver: boolean;
+  acceptHealthDataConsent: boolean;
 };
 
 function blankRegistrant(id: string): RegistrantDraft {
-  return { id, categoryId: "", answers: {}, kitSelections: {}, merchandiseSelections: {}, acceptWaiver: false };
+  return { id, categoryId: "", answers: {}, kitSelections: {}, merchandiseSelections: {}, deliveryDetails: { contactPerson: "", mobileNumber: "", locality: "", address: "", instructions: "" }, acceptWaiver: false, acceptHealthDataConsent: false };
 }
 
 function kitDetails(details: unknown) {
@@ -121,14 +125,14 @@ function ProductImageCarousel({ images, label }: { images: string[]; label: stri
   if (images.length === 0) return null;
 
   return <div className="min-w-0">
-    <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-white" role="region" aria-roledescription="carousel" aria-label={`${label} photos`}>
-      <button type="button" onClick={() => setIsEnlarged(true)} aria-label={`Enlarge ${label} photo ${activeIndex + 1} of ${images.length}`} title="Click to enlarge" className="block w-full cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-orange-500">
-        <Image src={images[activeIndex]} alt={`${label} photo ${activeIndex + 1} of ${images.length}`} width={440} height={300} unoptimized className="h-40 w-full object-contain sm:h-44" />
+    <div className="inline-block max-w-full" role="region" aria-roledescription="carousel" aria-label={`${label} photos`}>
+      <div className="flex max-w-full items-center justify-center gap-2">
+        {images.length > 1 && <button type="button" onClick={() => move(-1)} aria-label={`Previous ${label} photo`} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-100 text-xl font-bold text-slate-700 transition hover:bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">&larr;</button>}
+      <button type="button" onClick={() => setIsEnlarged(true)} aria-label={`Enlarge ${label} photo ${activeIndex + 1} of ${images.length}`} title="Click to enlarge" className="inline-flex max-w-full cursor-zoom-in focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-orange-500">
+        <Image src={images[activeIndex]} alt={`${label} photo ${activeIndex + 1} of ${images.length}`} width={440} height={300} unoptimized className="h-auto max-h-80 w-auto max-w-full object-contain" />
       </button>
-      {images.length > 1 && <>
-        <button type="button" onClick={() => move(-1)} aria-label={`Previous ${label} photo`} className="absolute left-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-slate-900/65 text-xl font-bold text-white shadow transition hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">&larr;</button>
-        <button type="button" onClick={() => move(1)} aria-label={`Next ${label} photo`} className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-slate-900/65 text-xl font-bold text-white shadow transition hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">&rarr;</button>
-      </>}
+        {images.length > 1 && <button type="button" onClick={() => move(1)} aria-label={`Next ${label} photo`} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-100 text-xl font-bold text-slate-700 transition hover:bg-slate-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">&rarr;</button>}
+      </div>
     </div>
     {images.length > 1 && <div className="mt-2 flex items-center justify-center gap-2" role="group" aria-label={`${label} photo pagination`}>
       {images.map((_, index) => <button key={`${label}-${index}`} type="button" onClick={() => setActiveIndex(index)} aria-label={`Show ${label} photo ${index + 1}`} aria-pressed={activeIndex === index} className={`h-2.5 w-2.5 rounded-full transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 ${activeIndex === index ? "bg-orange-600" : "bg-slate-300 hover:bg-slate-400"}`} />)}
@@ -186,7 +190,7 @@ function RegistrationEndsCountdown({ closesAt }: { closesAt: string | null }) {
   if (remaining === 0) return <p role="status" className="mt-2 text-sm font-semibold text-slate-600">Registration has ended</p>;
   return <div className="mt-2" aria-label={`Registration ends in ${days} days, ${hours} hours, ${minutes} minutes, and ${seconds} seconds`}>
     <div className="grid max-w-xs grid-cols-4 gap-1.5 text-center">
-      {[{ value: days, label: "Days" }, { value: hours, label: "Hours" }, { value: minutes, label: "Mins" }, { value: seconds, label: "Secs" }].map((part) => <div key={part.label}><span aria-hidden="true" className="block rounded-md bg-[#0b2b5b] px-2 py-1 text-sm font-bold tabular-nums text-white">{String(part.value).padStart(2, "0")}</span><span aria-hidden="true" className="mt-0.5 block text-[10px] text-slate-500">{part.label}</span></div>)}
+      {[{ value: days, label: "Days" }, { value: hours, label: "Hours" }, { value: minutes, label: "Mins" }, { value: seconds, label: "Secs" }].map((part) => <div key={part.label}><span aria-hidden="true" className="block rounded-md bg-[var(--event-accent)] px-2 py-1 text-sm font-bold tabular-nums text-[var(--event-accent-foreground)]">{String(part.value).padStart(2, "0")}</span><span aria-hidden="true" className="mt-0.5 block text-[10px] text-slate-500">{part.label}</span></div>)}
     </div>
   </div>;
 }
@@ -364,7 +368,7 @@ function VariantChoiceGroup({
         return (
           <label key={`${variant}-${index}`} className={`w-fit max-w-full ${unavailable ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
             <input className="peer sr-only" type="radio" name={name} value={variant} checked={value === variant} required={required && !unavailable} disabled={unavailable} onChange={() => onChange(variant)} />
-            <span className={`flex min-h-8 min-w-20 max-w-full items-center justify-center rounded-md border px-3 py-1 text-center text-sm font-medium transition peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-orange-500 ${unavailable ? 'border-green-700 bg-white text-green-700 line-through opacity-80' : 'border-[#ed3b36] bg-white text-slate-700 hover:bg-orange-50 peer-checked:bg-orange-50 peer-checked:text-[#071b41] peer-checked:ring-1 peer-checked:ring-[#ed3b36]'}`}>{unavailable ? `${variant} (Unavailable)` : variant}</span>
+            <span className={`flex min-h-8 min-w-20 max-w-full items-center justify-center rounded-md border px-3 py-1 text-center text-sm font-medium transition peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--event-accent-focus)] ${unavailable ? 'border-green-700 bg-white text-green-700 line-through opacity-80' : 'border-[var(--event-accent)] bg-white text-slate-700 hover:bg-[var(--event-accent-muted)] peer-checked:bg-[var(--event-accent-muted)] peer-checked:text-slate-900 peer-checked:ring-1 peer-checked:ring-[var(--event-accent)]'}`}>{unavailable ? `${variant} (Unavailable)` : variant}</span>
           </label>
         );
       })}
@@ -402,6 +406,8 @@ function RegistrantFields({
     const details = item.details && typeof item.details === "object" && !Array.isArray(item.details) ? item.details as Record<string, unknown> : {};
     return details.kind !== "text_inclusion";
   }).sort((a, b) => a.display_order - b.display_order);
+  const hasIncludedProduct = selectedKits.some((item) => item.item_name.trim().toLocaleLowerCase() !== "race kit claiming");
+  const visibleKitItems = hasIncludedProduct ? selectedKits : [];
   const merchandiseTotal = data.merchandise.reduce((total, item) => total + item.unit_price * (registrant.merchandiseSelections[item.id]?.quantity ?? 0), 0);
   const updateAnswer = (key: string, value: string) => onChange({ answers: { ...registrant.answers, [key]: value } });
   const categoryFirstHint = `category-first-${registrant.id}`;
@@ -415,12 +421,12 @@ function RegistrantFields({
       .flatMap((kit) => kit.race_kit_items ?? []).filter((item) => item.is_active && item.item_name.trim().toLowerCase() !== "race kit claiming")
       .sort((a, b) => a.display_order - b.display_order);
     const distanceLabel = category.distance_km === null ? category.name : `${category.distance_km}K`;
-    return <label key={category.id} className={`block rounded-xl border p-4 transition focus-within:ring-2 focus-within:ring-orange-200 ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'} ${selected ? 'border-orange-500 bg-orange-50/60 shadow-sm' : 'border-slate-200 bg-slate-50 hover:border-orange-300 hover:bg-white'}`}>
+    return <label key={category.id} style={selected ? { borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' } : undefined} className={`block rounded-xl border p-4 transition focus-within:ring-2 focus-within:ring-[var(--event-accent-focus)] ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'} ${selected ? 'shadow-sm' : 'border-slate-200 bg-slate-50 hover:border-[var(--event-accent)] hover:bg-white'}`}>
       <input className="sr-only" type="radio" name={`category-${registrant.id}`} value={category.id} checked={selected} disabled={!available} required onChange={() => { onChange({ categoryId: category.id, kitSelections: {} }); setCategoryPickerOpen(false); }} />
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)] sm:gap-6">
         <div className="min-w-0">
           <div className="flex items-start gap-3">
-            <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? 'border-orange-600' : 'border-slate-400'}`}>{selected && <span className="h-2.5 w-2.5 rounded-full bg-orange-600" />}</span>
+            <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? 'border-[var(--event-accent)]' : 'border-slate-400'}`}>{selected && <span className="h-2.5 w-2.5 rounded-full bg-[var(--event-accent)]" />}</span>
             <div className="min-w-0">
               <span className="block font-bold text-[#0b2b5b]">{distanceLabel}</span>
               <span className="mt-1 block text-sm font-semibold text-orange-700">{peso(price)} <span className="font-normal text-slate-600">({earlyBirdActive ? 'Early Bird' : 'Reg. Period'}){periodEnd ? ` until ${manilaShortDate(periodEnd)}` : ''}</span></span>
@@ -450,12 +456,12 @@ function RegistrantFields({
   const standaloneCategories = data.categories.filter((category) => !category.category_group_name?.trim());
 
   return (
-    <article className="space-y-5 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-2 rounded-md border-l-4 border-orange-500 bg-[#0b2b5b] px-3 py-3 text-sm font-bold text-white sm:items-center sm:px-4">
+    <article className="space-y-6 bg-white px-1 py-3 sm:px-2 sm:py-4">
+      <div className="flex flex-wrap items-start justify-between gap-2 rounded-md border-l-4 border-[var(--event-accent)] bg-[var(--event-accent)] px-3 py-3 text-sm font-bold text-[var(--event-accent-foreground)] sm:items-center sm:px-4">
         <span>Registrant No. {index + 1}</span>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 sm:gap-3">
-        <span className="min-w-0 break-words text-right text-xs font-medium text-white/80">{(() => { const selected = data.categories.find((category) => category.id === registrant.categoryId); return selected ? `${selected.category_group_name ? `${selected.category_group_name} · ` : ''}${selected.distance_km === null ? selected.name : `${selected.distance_km}K`}` : 'Choose a category to begin'; })()}</span>
-          {onRemove && <button type="button" onClick={onRemove} className="rounded-md border border-white/40 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/10">Remove</button>}
+        <span className="min-w-0 break-words text-right text-xs font-medium opacity-80">{(() => { const selected = data.categories.find((category) => category.id === registrant.categoryId); return selected ? `${selected.category_group_name ? `${selected.category_group_name} · ` : ''}${selected.distance_km === null ? selected.name : `${selected.distance_km}K`}` : 'Choose a category to begin'; })()}</span>
+          {onRemove && <button type="button" onClick={onRemove} className="rounded-md border border-current/40 px-2.5 py-1 text-xs font-bold transition hover:bg-white/10">Remove</button>}
         </div>
       </div>
 
@@ -468,7 +474,7 @@ function RegistrantFields({
           </div> : <div className="mt-3 space-y-3">
             {registrant.categoryId && <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-slate-700">Choose a category or distance</p><button type="button" onClick={() => setCategoryPickerOpen(false)} className="min-h-9 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">Keep current category</button></div>}
             {standaloneCategories.map(renderCategoryCard)}
-            {groupedCategories.map(([groupName, categories]) => <details key={groupName} open={categoryPickerOpen || categories.some((category) => category.id === registrant.categoryId)} className="group rounded-xl border border-slate-200 bg-white">
+            {groupedCategories.map(([groupName, categories]) => <details key={groupName} open={categoryPickerOpen || categories.some((category) => category.id === registrant.categoryId)} className="group">
               <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-100 px-4 py-3 font-bold text-[#0b2b5b] marker:hidden focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500">
                 <span>{groupName}<span className="ml-2 text-sm font-normal text-slate-600">Choose a distance</span></span>
                 <span className="text-sm font-semibold text-slate-600">{categories.length} {categories.length === 1 ? 'distance' : 'distances'} <span aria-hidden="true" className="ml-1 inline-block transition group-open:rotate-180">v</span></span>
@@ -509,18 +515,17 @@ function RegistrantFields({
           {(["additional", "health"] as const).map((section) => {
             const fields = data.fields.filter((field) => (field.section_key ?? "additional") === section);
             if (!fields.length) return null;
-            return <section key={section} className="mt-5 rounded-xl border border-slate-200 p-4 sm:p-5">
+            return <section key={section} className="mt-6 space-y-4">
               <h3 className="rounded-md bg-slate-100 px-3 py-2 text-xs font-bold uppercase tracking-wide text-[#071b41]">{section === "health" ? "Health Information" : "Additional Information"}</h3>
               <div className="mt-4 grid gap-5 md:grid-cols-2">{fields.map((field) => <fieldset key={field.id} className="min-w-0 text-sm font-semibold text-slate-800"><legend>{field.label}{field.is_required && <span className="text-orange-600"> *</span>}</legend><FieldInput field={field} value={registrant.answers[field.id] ?? ""} onChange={(value) => updateAnswer(field.id, value)} /></fieldset>)}</div>
             </section>;
           })}
         </section>
 
-        {selectedKits.length > 0 && <section>
-          <h2 className="text-lg font-bold text-slate-900">Included race kit</h2><p className="mt-1 text-sm text-slate-600">Items configured for this selected category. Select a size or option for every item that offers choices.</p>
-          <div className="mt-4 space-y-3">{selectedKits.map((item) => { const details = kitDetails(item.details); const isClaimingItem = item.item_name.trim().toLocaleLowerCase() === "race kit claiming"; return <article key={item.id} className="grid gap-4 rounded-xl border border-slate-200 p-4 sm:grid-cols-[minmax(0,1fr)_200px]">
-            <div><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold text-[#071b41]">{isClaimingItem ? "Pickup or delivery" : item.item_name}</h3><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${isClaimingItem ? "bg-orange-50 text-orange-800" : "bg-emerald-50 text-emerald-700"}`}>{isClaimingItem ? "Required" : "Included"}</span></div>{details.description && <p className="mt-1 text-sm text-slate-600">{details.description}</p>}
-              {details.variants.length > 0 && <VariantChoiceGroup label={item.item_name.trim().toLowerCase() === "race kit claiming" ? "Pickup or delivery" : "Size / option"} name={`kit-${registrant.id}-${item.id}`} value={registrant.kitSelections[item.id] ?? ""} variants={details.variants} unavailableVariants={item.unavailable_variants} required={item.is_required} onChange={(value) => onChange({ kitSelections: { ...registrant.kitSelections, [item.id]: value } })} />}
+        {visibleKitItems.length > 0 && <section>
+          <div className="space-y-5">{visibleKitItems.map((item) => { const details = kitDetails(item.details); const isClaimingItem = item.item_name.trim().toLocaleLowerCase() === "race kit claiming"; return <article key={item.id} className="grid gap-4 py-2 sm:grid-cols-[minmax(0,1fr)_320px]">
+            <div>{!isClaimingItem && details.variants.length === 0 && <h3 className="font-bold text-[#071b41]">{item.item_name}</h3>}{details.description && !isClaimingItem && <p className="mt-1 text-sm text-slate-600">{details.description}</p>}
+              {details.variants.length > 0 && <VariantChoiceGroup label={isClaimingItem ? "Pickup or delivery" : `${item.item_name} Size`} name={`kit-${registrant.id}-${item.id}`} value={registrant.kitSelections[item.id] ?? ""} variants={details.variants} unavailableVariants={item.unavailable_variants} required={item.is_required} onChange={(value) => onChange({ kitSelections: { ...registrant.kitSelections, [item.id]: value } })} />}
             </div>
             {details.images.length > 0 && <ProductImageCarousel images={details.images} label={item.item_name} />}
           </article>; })}</div>
@@ -528,13 +533,13 @@ function RegistrantFields({
 
         {data.merchandise.length > 0 && <section>
           <div className="flex flex-wrap items-end justify-between gap-2"><h2 className="text-lg font-bold text-slate-900">Optional merchandise</h2><span className="text-sm font-bold text-slate-700">Registrant subtotal: {peso(merchandiseTotal)}</span></div>
-          <div className="mt-4 space-y-3">{data.merchandise.map((item) => { const selection = registrant.merchandiseSelections[item.id] ?? { quantity: 0, variant: "" }; const selected = selection.quantity > 0; const variants = item.variants ?? []; const images = item.image_urls ?? []; const checkboxId = `merch-${registrant.id}-${item.id}`; return <article key={item.id} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[minmax(0,1fr)_200px]">
+          <div className="mt-4 space-y-5">{data.merchandise.map((item) => { const selection = registrant.merchandiseSelections[item.id] ?? { quantity: 0, variant: "" }; const selected = selection.quantity > 0; const variants = item.variants ?? []; const images = item.image_urls ?? []; const checkboxId = `merch-${registrant.id}-${item.id}`; return <article key={item.id} className="grid gap-4 py-2 sm:grid-cols-[minmax(0,1fr)_320px]">
             <div><div className="flex flex-wrap items-center gap-2"><h3 className="font-bold text-[#071b41]">{item.name}</h3><span className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-800">Optional</span></div>{item.description && <p className="mt-1 text-sm text-slate-600">{item.description}</p>}<p className="mt-2 text-sm font-bold text-[#071b41]">{peso(item.unit_price)} each</p>
               <label htmlFor={checkboxId} className={`mt-3 inline-flex min-h-10 items-center gap-2 text-sm font-medium text-slate-700 ${variants.length > 0 && variants.every((variant) => item.unavailable_variants?.includes(variant)) ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}><input id={checkboxId} type="checkbox" checked={selected} disabled={variants.length > 0 && variants.every((variant) => item.unavailable_variants?.includes(variant))} onChange={(event) => onChange({ merchandiseSelections: { ...registrant.merchandiseSelections, [item.id]: { quantity: event.target.checked ? 1 : 0, variant: event.target.checked ? selection.variant : "" } } })} className="h-4 w-4 accent-orange-600" />Add to order</label>
-              {selected && variants.length > 0 && <VariantChoiceGroup label="Size / variant" name={`merch-${registrant.id}-${item.id}`} value={selection.variant} variants={variants} unavailableVariants={item.unavailable_variants} required onChange={(variant) => onChange({ merchandiseSelections: { ...registrant.merchandiseSelections, [item.id]: { ...selection, variant } } })} />}
+              {selected && variants.length > 0 && <VariantChoiceGroup label={`${item.name} Size`} name={`merch-${registrant.id}-${item.id}`} value={selection.variant} variants={variants} unavailableVariants={item.unavailable_variants} required onChange={(variant) => onChange({ merchandiseSelections: { ...registrant.merchandiseSelections, [item.id]: { ...selection, variant } } })} />}
               {selected && <div className="mt-2 flex items-center gap-3"><span className="text-sm text-slate-600">Quantity</span><div className="inline-flex items-center rounded-lg border border-slate-300" aria-label={`Quantity for ${item.name}`}><button type="button" aria-label={`Remove one ${item.name}`} disabled={selection.quantity <= 1} onClick={() => onChange({ merchandiseSelections: { ...registrant.merchandiseSelections, [item.id]: { ...selection, quantity: selection.quantity - 1 } } })} className="h-9 w-9 rounded-l-lg text-lg font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">−</button><span aria-live="polite" className="min-w-8 text-center text-sm font-semibold text-slate-900">{selection.quantity}</span><button type="button" aria-label={`Add one ${item.name}`} disabled={selection.quantity >= 5} onClick={() => onChange({ merchandiseSelections: { ...registrant.merchandiseSelections, [item.id]: { ...selection, quantity: selection.quantity + 1 } } })} className="h-9 w-9 rounded-r-lg text-lg font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">+</button></div><span className="text-sm font-semibold text-slate-700">{peso(item.unit_price * selection.quantity)}</span></div>}
             </div>
-            {images.length > 0 && <div className={`grid ${images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-2 sm:w-[200px] sm:justify-self-end`}>{images.map((image, imageIndex) => <Image key={`${image}-${imageIndex}`} src={image} alt={`${item.name} product photo ${imageIndex + 1}`} width={480} height={480} unoptimized className={`h-auto max-h-64 w-full rounded-lg object-contain ${images.length > 1 ? 'max-h-32' : ''}`} />)}</div>}
+            {images.length > 0 && <div className={`grid ${images.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-2 sm:w-[320px] sm:justify-self-end`}>{images.map((image, imageIndex) => <Image key={`${image}-${imageIndex}`} src={image} alt={`${item.name} product photo ${imageIndex + 1}`} width={480} height={480} unoptimized className={`h-auto max-h-80 w-full object-contain ${images.length > 1 ? 'max-h-40' : ''}`} />)}</div>}
           </article>; })}</div>
         </section>}
 
@@ -559,6 +564,7 @@ export default function RegisterPage({
   const [promoStatus, setPromoStatus] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<CheckoutPaymentMethod>("qrph");
   const [acceptPlatformTerms, setAcceptPlatformTerms] = useState(false);
+  const [acknowledgedPrivacyNotice] = useState(true);
   const [message, setMessage] = useState("Loading registration details...");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -627,6 +633,15 @@ export default function RegisterPage({
         setMessage("Please accept the Platform Disclaimer and Terms and Conditions to continue.");
         return;
       }
+      const healthFieldIds = new Set(data.fields.filter((field) => field.section_key === "health").map((field) => field.id));
+      const missingHealthConsent = registrants.findIndex((registrant) =>
+        Object.entries(registrant.answers).some(([fieldId, value]) => healthFieldIds.has(fieldId) && value.trim())
+        && !registrant.acceptHealthDataConsent,
+      );
+      if (missingHealthConsent >= 0) {
+        setMessage(`Please provide separate health-information consent for Registrant ${missingHealthConsent + 1}, or clear their health answers.`);
+        return;
+      }
       setMessage("");
       setStep(3);
       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -660,13 +675,21 @@ export default function RegisterPage({
             category_id: registrant.categoryId,
             answers: registrant.answers,
             race_kit_selections: registrant.kitSelections,
+            delivery_details: {
+              ...registrant.deliveryDetails,
+              contactPerson: registrant.deliveryDetails.contactPerson || [registrant.answers.first_name, registrant.answers.last_name].filter(Boolean).join(" "),
+              mobileNumber: registrant.deliveryDetails.mobileNumber || registrant.answers.contact_number || "",
+              address: registrant.deliveryDetails.address || registrant.answers.address || "",
+            },
             merchandise: Object.entries(registrant.merchandiseSelections).filter(([, selection]) => selection.quantity > 0).map(([item_id, selection]) => ({ item_id, quantity: selection.quantity, variant: selection.variant || null })),
             accept_waiver: registrant.acceptWaiver,
+            accept_sensitive_information: registrant.acceptHealthDataConsent,
           })),
           promo_code: promoCode.trim() || undefined,
           payment_method: paymentMethod,
           idempotency_key: idempotencyKey.current,
-            accept_platform_terms: acceptPlatformTerms,
+          accept_platform_terms: acceptPlatformTerms,
+          acknowledge_privacy_notice: acknowledgedPrivacyNotice,
         }),
       });
       const body = await response.json().catch(() => ({}));
@@ -726,12 +749,20 @@ export default function RegisterPage({
         </div>
       </main>
     );
-  const selectedTotal = registrants.reduce((total, registrant) => {
+  const registrationSubtotal = registrants.reduce((total, registrant) => {
     const category = data.categories.find((item) => item.id === registrant.categoryId);
     const merchandise = data.merchandise.reduce((sum, item) => sum + item.unit_price * (registrant.merchandiseSelections[item.id]?.quantity ?? 0), 0);
     const earlyBirdActive = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
     return total + Number(earlyBirdActive ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0) + merchandise;
   }, 0);
+  const paidParticipantCount = registrants.filter((registrant) => {
+    const category = data.categories.find((item) => item.id === registrant.categoryId);
+    const earlyBirdActive = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
+    return Number(earlyBirdActive ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0) > 0;
+  }).length;
+  const serviceFee = paidParticipantCount * Number(data.service_fee_per_paid_participant_cents ?? 3000) / 100;
+  const selectedTotal = registrationSubtotal + serviceFee;
+  const eventAccent = resolveEventAccent(data.event.appearance_settings, bannerTheme);
   const selectedCategories = registrants.map((registrant) => data.categories.find((category) => category.id === registrant.categoryId));
   const selectedCategoriesAvailable = selectedCategories.length > 0 && selectedCategories.every((category) => category && ['open', 'closing_soon'].includes(category.registration_availability));
   const allWaiversAccepted = registrants.length > 0 && registrants.every((registrant) => registrant.acceptWaiver);
@@ -755,7 +786,7 @@ export default function RegisterPage({
     { title: "13. Electronic Agreement", content: "By selecting “I Agree,” I confirm that I have read and understood this Participant Waiver and agree to it electronically for the participant(s) listed in this registration. The acceptance is recorded with this event registration." },
   ];
   return (
-    <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-0 transition-colors sm:px-6 sm:pb-8 sm:pt-0" style={{ background: resolveAppearanceBackground(data.event.appearance_settings, bannerTheme), color: bannerTheme?.foregroundColor ?? '#071b41' }}>
+    <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-0 transition-colors sm:px-6 sm:pb-8 sm:pt-0" style={{ ...eventAccentCssVariables(eventAccent), background: resolveAppearanceBackground(data.event.appearance_settings, bannerTheme), color: resolveAppearanceForeground(data.event.appearance_settings, bannerTheme) }}>
       <div className="mx-auto max-w-[1296px]">
       <div>
         <EventBanner
@@ -787,7 +818,7 @@ export default function RegisterPage({
             className={`space-y-5 rounded-none border border-slate-200 bg-white p-4 shadow-sm sm:p-6 ${step === 2 ? "mt-2" : "mt-4"}`}
           >
             <header className="text-center">
-              <h1 className="text-2xl font-extrabold text-slate-500 sm:text-3xl">{data.event.name}</h1>
+              <h1 className="text-[22px] font-bold leading-7 text-slate-900">{data.event.name}</h1>
               <p className="mt-1 flex items-center justify-center gap-1 text-xs text-slate-500">
                 <MapPin aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
                 <span>{data.event.venue ?? data.event.address ?? "Venue to be announced"}</span>
@@ -795,24 +826,41 @@ export default function RegisterPage({
               <p className="text-xs text-slate-500">{manilaEventDate(data.event.event_date)}</p>
             </header>
             <div>
-              <ol aria-label="Registration progress" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 sm:justify-start sm:gap-x-4">
-                {(["Personal Information", "Waiver Agreement", "Payment"] as const).map((label, index) => {
+              <ol aria-label="Registration progress" tabIndex={0} className="flex min-w-0 flex-nowrap items-center justify-start gap-x-3 overflow-x-auto overscroll-x-contain whitespace-nowrap pb-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] sm:flex-wrap sm:overflow-visible sm:whitespace-normal sm:pb-0 sm:gap-x-4">
+                {(["Personal Information", "Waiver Agreement", "Review", "Checkout"] as const).map((label, index) => {
                   const itemStep = index + 1;
-                  const visualStep = step < 3 ? step : 3;
+                  const visualStep = Math.min(step, 4);
                   const isCurrent = visualStep === itemStep;
                   const isComplete = visualStep > itemStep;
+                  const stepIndicator = <>
+                    <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold transition-colors ${isCurrent || isComplete ? "bg-[var(--event-accent)] text-[var(--event-accent-foreground)]" : "bg-slate-500 text-white"}`}>{itemStep}</span>
+                    <span className={`text-xs leading-tight sm:text-sm ${isCurrent ? "font-semibold text-slate-700" : isComplete ? "font-medium text-slate-700" : "font-normal text-slate-500"}`}>{label}</span>
+                  </>;
                   return (
-                    <li key={label} aria-current={isCurrent ? "step" : undefined} className="flex min-w-0 items-center gap-2">
-                      <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold transition-colors ${isCurrent || isComplete ? "bg-orange-600 text-white" : "bg-slate-500 text-white"}`}>{itemStep}</span>
-                      <span className={`text-xs leading-tight sm:text-sm ${isCurrent ? "font-semibold text-slate-700" : isComplete ? "font-medium text-slate-700" : "font-normal text-slate-500"}`}>{label}</span>
-                      {index < 2 && <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />}
+                    <li key={label} aria-current={isCurrent ? "step" : undefined} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                      {isComplete ? (
+                        <button
+                          type="button"
+                          aria-label={`Go back to ${label}`}
+                          disabled={busy || registrationSaved}
+                          onClick={() => {
+                            setMessage("");
+                            setStep(itemStep as 1 | 2 | 3);
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          className="inline-flex min-h-8 items-center gap-2 rounded-md text-left transition-colors hover:text-[var(--event-accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {stepIndicator}
+                        </button>
+                      ) : <span className="inline-flex min-h-8 items-center gap-2">{stepIndicator}</span>}
+                      {index < 3 && <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />}
                     </li>
                   );
                 })}
               </ol>
-              <div role="progressbar" aria-label="Registration progress" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step < 3 ? step : 3} className="relative mt-2 h-3.5 overflow-hidden rounded-full bg-slate-200">
-                <div className="h-full rounded-full bg-orange-600 transition-[width] duration-300" style={{ width: `${((step < 3 ? step : 3) / 3) * 100}%` }} />
-                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-medium leading-none text-slate-900">Step {step < 3 ? step : 3} of 3</span>
+              <div role="progressbar" aria-label="Registration progress" aria-valuemin={1} aria-valuemax={4} aria-valuenow={Math.min(step, 4)} className="relative mt-2 h-3.5 overflow-hidden rounded-full bg-slate-200">
+                <div className="h-full rounded-full bg-[var(--event-accent)] transition-[width] duration-300" style={{ width: `${(Math.min(step, 4) / 4) * 100}%` }} />
+                <span className="absolute inset-0 flex items-center justify-center text-[10px] font-medium leading-none text-slate-900">Step {Math.min(step, 4)} of 4</span>
               </div>
             </div>
             {step === 1 && <div className="space-y-5">
@@ -837,8 +885,8 @@ export default function RegisterPage({
                   </div>
                   <span className="inline-flex w-fit shrink-0 rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">Version {data.waiver?.version ?? 1}</span>
                 </div>
-                <div role="region" aria-label="Complete participant waiver" tabIndex={0} className="mx-auto h-[min(32vh,250px)] w-full max-w-5xl overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-4 text-[15px] leading-7 text-slate-700 break-words focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500 sm:h-[min(38vh,340px)] sm:p-5">
-                  <div className="mx-auto max-w-[78ch] space-y-5">
+                <div role="region" aria-label="Complete participant waiver" tabIndex={0} className="mx-auto h-[min(46vh,420px)] min-h-64 w-full max-w-5xl overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-slate-50 p-4 text-[15px] leading-7 text-slate-700 break-words focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500 sm:h-[min(54vh,520px)] sm:p-6">
+                  <div className="space-y-5">
                     {participantWaiverSections.map((section) => <section key={section.title}>
                       <h3 className="font-bold text-slate-900">{section.title}</h3>
                       <p className="mt-1">{section.content}{section.title.startsWith("11.") && <> <Link href="/legal/privacy" target="_blank" rel="noreferrer" className="font-semibold text-orange-700 underline underline-offset-2">Read the Privacy Notice</Link>.</>}</p>
@@ -849,10 +897,12 @@ export default function RegisterPage({
                     </section>}
                   </div>
                 </div>
+                <p className="mx-auto mt-2 w-full max-w-5xl text-xs text-slate-500">Scroll within the waiver to read all terms before agreeing.</p>
               </div>
 
-              <fieldset className="mx-auto w-full max-w-5xl px-4 sm:px-5">
+              <fieldset className="mx-auto w-full max-w-5xl space-y-1 rounded-lg bg-slate-50 px-4 py-3 sm:px-5">
                 <legend className="sr-only">Required agreements</legend>
+                <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Required agreements</p>
                 <div className="mx-auto w-full space-y-1">
                   <label className="flex min-h-9 cursor-pointer items-center gap-2 py-1 text-[13px] leading-5 text-slate-600">
                     <input type="checkbox" checked={allWaiversAccepted} onChange={(event) => setRegistrants((current) => current.map((registrant) => ({ ...registrant, acceptWaiver: event.target.checked })))} className="relative h-4 w-4 shrink-0 appearance-none rounded-[4px] border border-green-700 bg-white checked:bg-green-700 checked:after:absolute checked:after:left-[5px] checked:after:top-[1px] checked:after:h-2.5 checked:after:w-1 checked:after:rotate-45 checked:after:border-b-2 checked:after:border-r-2 checked:after:border-white checked:after:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-700" />
@@ -860,10 +910,22 @@ export default function RegisterPage({
                   </label>
                   <label className="flex min-h-9 cursor-pointer items-center gap-2 py-1 text-[13px] leading-5 text-slate-600">
                     <input type="checkbox" checked={acceptPlatformTerms} onChange={(event) => setAcceptPlatformTerms(event.target.checked)} className="relative h-4 w-4 shrink-0 appearance-none rounded-[4px] border border-green-700 bg-white checked:bg-green-700 checked:after:absolute checked:after:left-[5px] checked:after:top-[1px] checked:after:h-2.5 checked:after:w-1 checked:after:rotate-45 checked:after:border-b-2 checked:after:border-r-2 checked:after:border-white checked:after:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-700" />
-                    <span className="min-w-0 break-words lg:whitespace-nowrap">I agree to the <Link href="/legal/terms" target="_blank" rel="noreferrer" className="font-medium text-indigo-600 underline underline-offset-2">Platform Disclaimer and Terms and Conditions</Link>.</span>
+                    <span className="min-w-0 break-words lg:whitespace-nowrap">I agree to RaceDeck’s <Link href="/legal/terms" target="_blank" rel="noreferrer" className="font-medium text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Terms of Service</Link>. This is separate from the event waiver and Privacy Policy acknowledgment.</span>
                   </label>
                 </div>
               </fieldset>
+
+              {(() => {
+                const healthFieldIds = new Set(data.fields.filter((field) => field.section_key === "health").map((field) => field.id));
+                const registrantsWithHealthAnswers = registrants.map((registrant, index) => ({ registrant, index })).filter(({ registrant }) => Object.entries(registrant.answers).some(([fieldId, value]) => healthFieldIds.has(fieldId) && value.trim()));
+                return registrantsWithHealthAnswers.length > 0 && <section aria-label="Health information consent" className="mx-auto w-full max-w-5xl space-y-3 rounded-lg bg-amber-50/70 px-4 py-3 sm:px-5">
+                  <div><h3 className="text-sm font-bold text-slate-900">Health information for event safety</h3><p className="mt-1 text-sm leading-6 text-slate-700">You provided health information. Consent is required for the organizer and authorized event personnel to use it for event safety and emergency response.</p></div>
+                  {registrantsWithHealthAnswers.map(({ registrant, index }) => <label key={registrant.id} className="flex cursor-pointer items-start gap-2 text-sm leading-6 text-slate-800">
+                    <input type="checkbox" checked={registrant.acceptHealthDataConsent} onChange={(event) => setRegistrants((current) => current.map((item) => item.id === registrant.id ? { ...item, acceptHealthDataConsent: event.target.checked } : item))} className="mt-1 h-4 w-4 shrink-0 accent-orange-600" />
+                    <span>I consent to using the health information I provided for Registrant {index + 1}. <span className="font-semibold text-orange-700">Required</span></span>
+                  </label>)}
+                </section>;
+              })()}
 
             </section>}
             {step === 3 && <section aria-labelledby="payment-review-heading" className="mx-auto w-full max-w-5xl space-y-4">
@@ -919,8 +981,52 @@ export default function RegisterPage({
             </section>}
             {step === 4 && <section aria-labelledby="payment-checkout-heading" className="mx-auto grid w-full max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
               <div className="space-y-4">
-                <header><h2 id="payment-checkout-heading" className="text-xl font-extrabold text-[#071b41] sm:text-2xl">Payment</h2><p className="mt-1 text-sm text-slate-600">Your participant details have been reviewed. Complete payment to finish registration.</p></header>
-                <section aria-labelledby="secure-payment-heading" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                <header><h2 id="payment-checkout-heading" className="text-xl font-extrabold text-[#071b41] sm:text-2xl">Registration details</h2></header>
+                <section aria-label="Registration details" className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-4 shadow-sm sm:px-5">
+                  {registrants.map((registrant, index) => {
+                    const category = data.categories.find((item) => item.id === registrant.categoryId);
+                    const categoryName = category?.name ?? (category?.distance_km ? `${category.distance_km}K` : "Registration");
+                    const firstName = registrant.answers.first_name?.trim() ?? "";
+                    const lastName = registrant.answers.last_name?.trim() ?? "";
+                    const participantName = [firstName, lastName].filter(Boolean).join(" ") || `Participant ${index + 1}`;
+                    const earlyBird = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
+                    const categoryAmount = Number(earlyBird ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0);
+                    const kitChoices = data.kits.filter((kit) => kit.category_id === null || kit.category_id === category?.id).flatMap((kit) => kit.race_kit_items ?? []).filter((item) => item.is_active && registrant.kitSelections[item.id]);
+                    const merchandiseChoices = data.merchandise.filter((item) => (registrant.merchandiseSelections[item.id]?.quantity ?? 0) > 0);
+                    const merchandiseAmount = merchandiseChoices.reduce((sum, item) => sum + item.unit_price * registrant.merchandiseSelections[item.id].quantity, 0);
+                    return <article key={registrant.id} className="flex flex-wrap items-center gap-3 py-4 sm:flex-nowrap sm:gap-4">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="break-words font-bold text-[#071b41]">{participantName}</h3>
+                        <p className="mt-0.5 text-sm text-slate-600">{categoryName}</p>
+                        {(registrant.answers.email?.trim() || registrant.answers.contact_number?.trim()) && <div className="mt-1 flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+                          {registrant.answers.email?.trim() && <span className="inline-flex min-w-0 items-center gap-1.5"><Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" /><span className="break-all">{registrant.answers.email}</span></span>}
+                          {registrant.answers.contact_number?.trim() && <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" /><span>{registrant.answers.contact_number}</span></span>}
+                        </div>}
+                        {kitChoices.map((item) => <p key={item.id} className="text-sm text-slate-600">{item.item_name}: {registrant.kitSelections[item.id]}</p>)}
+                        {merchandiseChoices.map((item) => { const selection = registrant.merchandiseSelections[item.id]; return <p key={item.id} className="text-sm text-slate-600">{item.name}{selection.variant ? `: ${selection.variant}` : ` × ${selection.quantity}`}</p>; })}
+                      </div>
+                      <span className="shrink-0 text-sm font-bold text-slate-900">{peso(categoryAmount + merchandiseAmount)}</span>
+                      <button type="button" onClick={() => { setStep(1); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="min-h-9 shrink-0 px-1 text-sm font-medium text-[#0b2b5b] underline underline-offset-2">Edit</button>
+                    </article>;
+                  })}
+                </section>
+                {registrants.map((registrant, index) => {
+                  const claimingItem = data.kits.filter((kit) => kit.category_id === null || kit.category_id === registrant.categoryId).flatMap((kit) => kit.race_kit_items ?? []).find((item) => item.item_name.trim().toLocaleLowerCase() === "race kit claiming" && registrant.kitSelections[item.id]?.toLocaleLowerCase().includes("delivery"));
+                  if (!claimingItem) return null;
+                  const updateDelivery = (key: keyof RegistrantDraft["deliveryDetails"], value: string) => setRegistrants((current) => current.map((item) => item.id === registrant.id ? { ...item, deliveryDetails: { ...item.deliveryDetails, [key]: value } } : item));
+                  const inputClass = "min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100";
+                  return <section key={`delivery-${registrant.id}`} aria-labelledby={`delivery-heading-${registrant.id}`} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                    <div><h3 id={`delivery-heading-${registrant.id}`} className="text-lg font-bold text-[#071b41]">Delivery information{registrants.length > 1 ? ` · Participant ${index + 1}` : ""}</h3><p className="mt-1 text-sm text-slate-600">Provide the address where this race kit should be delivered.</p></div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-sm font-semibold text-slate-700">Contact person *<input required value={registrant.deliveryDetails.contactPerson || [registrant.answers.first_name, registrant.answers.last_name].filter(Boolean).join(" ")} onChange={(event) => updateDelivery("contactPerson", event.target.value)} className={`mt-1.5 ${inputClass}`} /></label>
+                      <label className="text-sm font-semibold text-slate-700">Mobile number *<input required type="tel" value={registrant.deliveryDetails.mobileNumber || registrant.answers.contact_number || ""} onChange={(event) => updateDelivery("mobileNumber", event.target.value)} className={`mt-1.5 ${inputClass}`} /></label>
+                      <label className="text-sm font-semibold text-slate-700 sm:col-span-2">Barangay, city/municipality, province *<input required value={registrant.deliveryDetails.locality} onChange={(event) => updateDelivery("locality", event.target.value)} className={`mt-1.5 ${inputClass}`} placeholder="Barangay, City/Municipality, Province" /></label>
+                      <label className="text-sm font-semibold text-slate-700 sm:col-span-2">Complete address *<textarea required value={registrant.deliveryDetails.address || registrant.answers.address || ""} onChange={(event) => updateDelivery("address", event.target.value)} className={`mt-1.5 min-h-20 ${inputClass}`} placeholder="House No./Unit No., street, subdivision" /></label>
+                      <label className="text-sm font-semibold text-slate-700 sm:col-span-2">Special delivery instructions <textarea value={registrant.deliveryDetails.instructions} onChange={(event) => updateDelivery("instructions", event.target.value)} maxLength={500} className={`mt-1.5 min-h-20 ${inputClass}`} placeholder="Optional" /></label>
+                    </div>
+                  </section>;
+                })}
+                <section aria-labelledby="secure-payment-heading" className="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
                   <h3 id="secure-payment-heading" className="flex items-center gap-2 font-bold text-[#071b41]"><LockKeyhole className="h-5 w-5" aria-hidden="true" />Choose a payment method</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">Select how you’d like to pay. You’ll continue to PayMongo to securely complete checkout.</p>
                   <div role="radiogroup" aria-label="Payment method" className="mt-4 grid gap-2 sm:grid-cols-3">
@@ -934,10 +1040,10 @@ export default function RegisterPage({
                   </div>
                   <p className="mt-3 text-xs leading-5 text-slate-500">Payment is processed securely by PayMongo. RaceDeck does not collect your wallet credentials.</p>
                 </section>
-                <section aria-labelledby="promo-code-heading" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                  <h3 id="promo-code-heading" className="font-bold text-[#071b41]">Promo code <span className="font-normal text-slate-500">(optional)</span></h3>
+                <section aria-labelledby="promo-code-hidden-heading" className="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+                  <h3 id="promo-code-hidden-heading" className="font-bold text-[#071b41]">Promo code <span className="font-normal text-slate-500">(optional)</span></h3>
                   <p className="mt-1 text-sm text-slate-600">Apply a code before continuing to checkout.</p>
-                  <div className="mt-3 flex gap-2"><label className="sr-only" htmlFor="registration-promo-code">Promo code</label><div className="relative min-w-0 flex-1"><Tag className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" /><input id="registration-promo-code" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Enter promo code" className="min-h-10 w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" /></div><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="min-h-10 rounded-lg border border-[#0b2b5b] px-3 text-sm font-semibold text-[#0b2b5b] hover:bg-blue-50">Apply</button></div>
+                  <div className="mt-3 flex gap-2"><label className="sr-only" htmlFor="registration-promo-code-hidden">Promo code</label><div className="relative min-w-0 flex-1"><Tag className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" /><input id="registration-promo-code-hidden" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Enter promo code" className="min-h-10 w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" /></div><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="min-h-10 rounded-lg border border-[#0b2b5b] px-3 text-sm font-semibold text-[#0b2b5b] hover:bg-blue-50">Apply</button></div>
                   {promoStatus && <p role="status" className="mt-2 text-xs leading-5 text-slate-500">{promoStatus}</p>}
                   <p className="mt-2 text-xs leading-5 text-slate-500">Promo codes are validated when checkout starts. Eligible discounts will be reflected in the payment amount.</p>
                 </section>
@@ -945,19 +1051,28 @@ export default function RegisterPage({
               </div>
               <aside aria-label="Payment total" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:sticky lg:top-6">
                 <h3 className="text-lg font-bold text-[#071b41]">Amount due</h3>
-                <p className="mt-1 text-sm text-slate-600">{registrants.length} participant{registrants.length === 1 ? "" : "s"} · {data.event.name}</p>
-                <div className="mt-4 space-y-2 border-y border-slate-100 py-4">{registrants.map((registrant, index) => { const category = data.categories.find((item) => item.id === registrant.categoryId); const earlyBird = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow); const categoryAmount = Number(earlyBird ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0); const categoryName = category?.distance_km ? `${category.distance_km}K Registration` : `${category?.name ?? "Registration"}`; return <Fragment key={registrant.id}><div className="flex justify-between gap-3 text-sm"><span className="min-w-0 break-words">{registrants.length > 1 ? `Participant ${index + 1} · ` : ""}{categoryName}</span><span className="shrink-0">{peso(categoryAmount)}</span></div>{data.merchandise.filter((item) => (registrant.merchandiseSelections[item.id]?.quantity ?? 0) > 0).map((item) => <div key={item.id} className="flex justify-between gap-3 text-sm text-slate-600"><span className="min-w-0 break-words">{item.name} × {registrant.merchandiseSelections[item.id].quantity}</span><span className="shrink-0">{peso(item.unit_price * registrant.merchandiseSelections[item.id].quantity)}</span></div>)}</Fragment>; })}</div>
+                <section aria-labelledby="promo-code-heading" className="mt-4 border-t border-slate-100 pt-4">
+                  <h4 id="promo-code-heading" className="text-sm font-bold text-[#071b41]">Promo code <span className="font-normal text-slate-500">(optional)</span></h4>
+                  <div className="mt-2 flex gap-2"><label className="sr-only" htmlFor="registration-promo-code">Promo code</label><input id="registration-promo-code" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Enter promo code" className="min-h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" /><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="min-h-10 shrink-0 rounded-lg border border-[#0b2b5b] px-3 text-sm font-semibold text-[#0b2b5b] hover:bg-blue-50">Apply</button></div>
+                  {promoStatus && <p role="status" className="mt-2 text-xs leading-5 text-slate-500">{promoStatus}</p>}
+                  <p className="mt-2 text-xs leading-5 text-slate-500">Eligible discounts appear in the payment amount.</p>
+                </section>
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 text-sm text-slate-600">
+                  <div className="flex items-center justify-between gap-3"><span>Registration and merchandise subtotal</span><span className="font-medium text-slate-900">{peso(registrationSubtotal)}</span></div>
+                  {serviceFee > 0 && <div className="flex items-center justify-between gap-3"><span>RaceDeck service fee ({paidParticipantCount} paid {paidParticipantCount === 1 ? "participant" : "participants"})</span><span className="font-medium text-slate-900">{peso(serviceFee)}</span></div>}
+                  {data.payment_processing_fee_passed_through && <p className="text-xs leading-5 text-slate-500">PayMongo may add the applicable processing fee at secure checkout. The exact amount depends on the payment method you choose there.</p>}
+                </div>
                 <div className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-orange-50 px-3 py-3 text-base font-extrabold text-orange-700"><span>Total</span><span>{peso(selectedTotal)}</span></div>
                 <button type="button" onClick={() => { setStep(3); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} disabled={busy || registrationSaved} className="mt-4 min-h-11 w-full rounded-lg border border-[#0b2b5b] bg-white px-4 py-2.5 text-sm font-semibold text-[#0b2b5b] transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">← Back to review</button>
-                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment} className="mt-2 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:bg-slate-300"><LockKeyhole className="h-4 w-4" aria-hidden="true" />{busy ? "Preparing secure checkout..." : "Pay & Complete Registration"}</button>}
+                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment} className="mt-2 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"><LockKeyhole className="h-4 w-4" aria-hidden="true" />{busy ? "Preparing secure checkout..." : "Pay & Complete Registration"}</button>}
               </aside>
             </section>}
             {step === 2 ? <div className="mx-auto flex w-full max-w-5xl flex-col-reverse items-stretch gap-3 sm:flex-row sm:items-center sm:justify-start">
               <button type="button" onClick={() => { setStep(1); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-slate-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-600 sm:w-auto"><span aria-hidden="true">←</span> Back</button>
-              <button disabled={busy || !selectedCategoriesAvailable || !canReviewPayment} className="inline-flex min-h-11 w-full min-w-[220px] items-center justify-center gap-2 rounded-lg bg-[#ed3b36] px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#d92f2b] disabled:cursor-not-allowed disabled:bg-slate-300 sm:w-auto">{busy ? "Preparing review..." : <>Review Registration <span aria-hidden="true">›</span></>}</button>
+              <button disabled={busy || !selectedCategoriesAvailable || !canReviewPayment} className="inline-flex min-h-11 w-full min-w-[220px] items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-6 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:w-auto">{busy ? "Preparing review..." : <>Review Registration <span aria-hidden="true">›</span></>}</button>
             </div> : step === 3 ? <div className="mx-auto flex w-full max-w-5xl flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button type="button" onClick={() => { setStep(2); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50">Back to waiver</button>
-              <button disabled={busy || !selectedCategoriesAvailable} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-orange-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:bg-slate-300">Continue to Payment <span aria-hidden="true">›</span></button>
+              <button disabled={busy || !selectedCategoriesAvailable} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-6 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">Continue to Payment <span aria-hidden="true">›</span></button>
             </div> : step === 4 ? null : <div className="flex flex-col-reverse items-stretch gap-3 sm:flex-row sm:items-center sm:justify-end">
               {step === 1 && <button
                 type="button"
@@ -969,7 +1084,7 @@ export default function RegisterPage({
               </button>}
               <button
                 disabled={busy || (step === 1 ? registrants.some((registrant) => !registrant.categoryId) : !selectedCategoriesAvailable)}
-                className="min-h-11 w-full min-w-[220px] rounded-lg bg-orange-600 px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:bg-slate-300 sm:w-auto"
+                className="min-h-11 w-full min-w-[220px] rounded-lg bg-[var(--event-accent)] px-6 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:w-auto"
               >
                 {busy
                   ? step === 1 ? "Continuing..." : "Opening secure payment..."

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { RACEDECK_TERMS_VERSION } from '@/lib/legal/document-versions';
 
 const acceptanceSchema = z.object({
   email: z.string().trim().email().max(320),
@@ -11,6 +12,7 @@ const acceptanceSchema = z.object({
   type: z.enum(['invite', 'magiclink']),
   password: z.string().min(8, 'Use at least 8 characters.').max(128),
   confirm_password: z.string().min(1, 'Confirm your password.'),
+  accept_terms_of_service: z.literal(true),
 }).strict().superRefine((value, context) => {
   if (Boolean(value.token_hash) === Boolean(value.access_token)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['token_hash'], message: 'Use exactly one valid invitation credential.' });
@@ -27,6 +29,30 @@ function invitationTable(admin: ReturnType<typeof createAdminClient>) {
 
 const INVITATION_SELECT = 'id,email,status,invited_by,auth_user_id,organization_id,created_at,expires_at,accepted_at,revoked_at,last_sent_at,resend_count,account_setup_completed_at';
 const activationMessage = 'Your account has been activated successfully. Log in to complete your organizer profile.';
+
+async function recordTermsAcceptance(admin: ReturnType<typeof createAdminClient>, userId: string, invitationId: string) {
+  const { data: existingUser, error: lookupError } = await admin.auth.admin.getUserById(userId);
+  if (lookupError || !existingUser.user) return false;
+  const metadata = existingUser.user.app_metadata ?? {};
+  const prior = Array.isArray(metadata.racedeck_legal_acceptances) ? metadata.racedeck_legal_acceptances : [];
+  const acceptance = {
+    document: 'terms_of_service',
+    version: RACEDECK_TERMS_VERSION,
+    accepted_at: new Date().toISOString(),
+    source: 'organizer_invitation_setup',
+    invitation_id: invitationId,
+  };
+  const alreadyRecorded = prior.some((entry) => entry && typeof entry === 'object'
+    && 'document' in entry && entry.document === acceptance.document
+    && 'version' in entry && entry.version === acceptance.version
+    && 'source' in entry && entry.source === acceptance.source
+    && 'invitation_id' in entry && entry.invitation_id === acceptance.invitation_id);
+  if (alreadyRecorded) return true;
+  const updated = await admin.auth.admin.updateUserById(userId, {
+    app_metadata: { ...metadata, racedeck_legal_acceptances: [...prior, acceptance] },
+  });
+  return !updated.error && updated.data.user?.id === userId;
+}
 
 export async function POST(request: Request) {
   const parsed = acceptanceSchema.safeParse(await request.json().catch(() => null));
@@ -60,6 +86,9 @@ export async function POST(request: Request) {
   if (invitation.status === 'accepted') {
     if (!user || user.id !== invitation.auth_user_id || user.email?.trim().toLowerCase() !== email) {
       return NextResponse.json({ error: 'This invitation has already been used. Log in with your new password.' }, { status: 410 });
+    }
+    if (!await recordTermsAcceptance(admin, user.id, invitation.id)) {
+      return NextResponse.json({ error: 'Your agreement could not be recorded. Try again shortly.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
     }
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) return NextResponse.json({ error: 'Your account is active. Sign out, then log in with your new password.' }, { status: 503 });
@@ -114,6 +143,13 @@ export async function POST(request: Request) {
       console.error('Organizer invite identity could not be bound', bindError.code);
       return NextResponse.json({ error: 'Your account could not be activated yet. Try again shortly.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
     }
+  }
+  // Persist the affirmative agreement before the acceptance RPC grants organization access.
+  // If the RPC fails, the user can retry; the accepted version remains recorded and this
+  // operation is idempotent for the invitation/version pair.
+  if (!await recordTermsAcceptance(admin, user.id, invitation.id)) {
+    console.error('Organizer Terms acceptance could not be recorded');
+    return NextResponse.json({ error: 'Your agreement could not be recorded. Try again shortly.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
   const { data: organizationId, error: acceptanceError } = await service.rpc('accept_organizer_invitation', {
     p_invitation_id: invitation.id,

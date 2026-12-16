@@ -1,6 +1,7 @@
 "use client";
 
 import { ToastFeedback } from '@/components/toast-feedback';
+import Link from 'next/link';
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
@@ -86,6 +87,7 @@ export default function LoginPage() {
 
           <div className="text-sm"><a href="/forgot-password" className="font-medium text-slate-600 underline-offset-4 hover:text-orange-700 hover:underline">Forgot password?</a></div>
         </form>
+        <p className="mt-5 border-t border-slate-100 pt-4 text-center text-xs leading-5 text-slate-500">Review the <Link href="/legal/terms" className="font-semibold text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Terms of Service</Link> and <Link href="/legal/privacy" className="font-semibold text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Privacy Policy</Link>.</p>
       </section>
     </main>
   );

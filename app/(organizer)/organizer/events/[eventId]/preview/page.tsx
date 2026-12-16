@@ -2,18 +2,19 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { ArrowLeft, Monitor, Smartphone } from 'lucide-react';
 import type { PublicEventDetails } from '@/lib/public/events';
 import { ContentEditor } from '@/components/organizer/content-editor';
-import { EventBanner, resolveAppearanceBackground } from '@/components/public/event-banner';
+import { EventBanner, resolveAppearanceBackground, resolveAppearanceForeground } from '@/components/public/event-banner';
 import { EventDetailsClient } from '@/app/(public)/events/[eventId]/event-details-client';
-import type { EventTheme } from '@/lib/public/event-theme';
+import { eventAccentCssVariables, RACEDECK_DEFAULT_ACCENT, resolveEventAccent, type EventTheme } from '@/lib/public/event-theme';
 
 type Event = { id: string; name: string; description: string | null; event_date: string; start_time: string | null; venue: string | null; address: string | null; logo_url: string | null; banner_url: string | null; banner_position_x?: number | null; banner_position_y?: number | null; banner_zoom?: number | null; registration_availability: string; lifecycle_status: string; poster_fallback?: boolean; review_status: string; categories?: Array<{ id: string; name: string; distance_km: number | null }> };
 type Tab = string;
 type PreviewPage = { id: string; title: string; type: 'system' | 'custom'; content: string; visible: boolean; display_order?: number };
-type Appearance = { version: 1; page: { mode: 'automatic'|'solid-adaptive'|'deep-adaptive'|'custom-solid'|'adaptive-gradient'|'custom-gradient'; color?: string; gradientStart?: string; gradientEnd?: string }; banner: { mode: 'automatic'|'blurred-image'|'solid-matching'|'deep-adaptive'|'adaptive-gradient'; color?: string } };
-const AUTO_APPEARANCE: Appearance = { version: 1, page: { mode: 'automatic' }, banner: { mode: 'automatic' } };
+type Appearance = { version: 1; page: { mode: 'automatic'|'solid-adaptive'|'deep-adaptive'|'custom-solid'|'adaptive-gradient'|'custom-gradient'; color?: string; gradientStart?: string; gradientEnd?: string }; banner: { mode: 'automatic'|'blurred-image'|'solid-matching'|'deep-adaptive'|'adaptive-gradient'; color?: string }; accent: { mode: 'automatic'|'racedeck-default'|'custom'; color?: string } };
+const AUTO_APPEARANCE: Appearance = { version: 1, page: { mode: 'automatic' }, banner: { mode: 'automatic' }, accent: { mode: 'automatic' } };
 function splitContent(description: string | null) {
   const source = description ?? '';
   const markers = [
@@ -39,6 +40,7 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
   const [savedAppearance, setSavedAppearance] = useState<Appearance>(AUTO_APPEARANCE);
   const [draftAppearance, setDraftAppearance] = useState<Appearance>(AUTO_APPEARANCE);
   const [previewSize, setPreviewSize] = useState<'desktop'|'mobile'>('desktop');
+  const [previewMode, setPreviewMode] = useState<'details'|'registration'>('details');
   const [appearanceMessage, setAppearanceMessage] = useState('');
   const [savingAppearance, setSavingAppearance] = useState(false);
   const [appearanceLoading, setAppearanceLoading] = useState(true);
@@ -95,7 +97,8 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
         }
         return;
       }
-      const value = body?.settings && typeof body.settings === 'object' && 'page' in body.settings && 'banner' in body.settings ? body.settings as Appearance : AUTO_APPEARANCE;
+      const stored = body?.settings && typeof body.settings === 'object' && 'page' in body.settings && 'banner' in body.settings ? body.settings as Partial<Appearance> : AUTO_APPEARANCE;
+      const value: Appearance = { ...AUTO_APPEARANCE, ...stored, accent: stored.accent ?? { mode: 'automatic' } };
       setSavedAppearance(value);
       setDraftAppearance(value);
       setAppearancePersistenceAvailable(true);
@@ -124,10 +127,28 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
   const activeContentPage = contentPages.find((page) => page.id === tab);
   const faqContent = activeContentPage?.content && hasRichContent(activeContentPage.content) ? activeContentPage.content : text.faqs;
   const appearanceHasUnsavedChanges = JSON.stringify(draftAppearance) !== JSON.stringify(savedAppearance);
-  const bannerSwatchTarget = draftAppearance.banner.mode === 'solid-matching' ? 'banner extension' : 'page background';
+  const eventAccent = resolveEventAccent(draftAppearance, bannerTheme);
+  const accentColorInput = draftAppearance.accent.color ?? eventAccent.color;
+  const accentColorInvalid = draftAppearance.accent.mode === 'custom' && !/^#[\da-f]{6}$/i.test(draftAppearance.accent.color ?? '');
+  const pageColorInput = draftAppearance.page.mode === 'custom-solid'
+    ? draftAppearance.page.color ?? bannerTheme?.backgroundPalette[0] ?? '#f1f5f9'
+    : bannerTheme?.solidBackground ?? '#f1f5f9';
+  const resolvedPageBackground = resolveAppearanceBackground(draftAppearance, bannerTheme);
+  const pageBackgroundHexes = Array.from(new Set(resolvedPageBackground.match(/#[\da-f]{6}/gi) ?? []), color => color.toUpperCase());
+  const pageBackgroundValue = pageBackgroundHexes.length > 1
+    ? `Stops ${pageBackgroundHexes.join(' → ')}`
+    : pageBackgroundHexes[0] ?? pageColorInput.toUpperCase();
+  const bannerColorInput = draftAppearance.banner.color ?? bannerTheme?.accentColor ?? '#f1f5f9';
+  const isHexColor = (value: string) => /^#[\da-f]{6}$/i.test(value);
+  const normalizeHex = (value: string) => /^[\da-f]{6}$/i.test(value) ? `#${value}` : value;
+  const pageColorInvalid = draftAppearance.page.mode === 'custom-solid' && draftAppearance.page.color !== undefined && !isHexColor(draftAppearance.page.color);
+  const gradientColorInvalid = draftAppearance.page.mode === 'custom-gradient'
+    && (['gradientStart', 'gradientEnd'] as const).some(key => draftAppearance.page[key] !== undefined && !isHexColor(draftAppearance.page[key] ?? ''));
+  const bannerColorInvalid = draftAppearance.banner.mode === 'solid-matching' && draftAppearance.banner.color !== undefined && !isHexColor(draftAppearance.banner.color);
+  const appearanceColorsInvalid = accentColorInvalid || pageColorInvalid || gradientColorInvalid || bannerColorInvalid;
   const heroLabel = ['published', 'ongoing'].includes(event.lifecycle_status) ? 'Featured Event' : event.lifecycle_status === 'completed' ? 'Featured Event' : 'Draft Event';
   return (
-    <main className="fixed inset-0 z-[100] h-dvh w-screen min-h-0 overflow-hidden bg-slate-100 p-0" style={{ color: bannerTheme?.foregroundColor ?? '#071b41' }}>
+    <main className="fixed inset-0 z-[100] h-dvh w-screen min-h-0 overflow-hidden bg-slate-100 p-0" style={{ color: resolveAppearanceForeground(draftAppearance, bannerTheme) }}>
       <section aria-label="Event preview workspace" className="mx-auto flex h-full w-full flex-col overflow-hidden bg-white">
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 px-3 sm:px-4">
         <Link href={`/organizer/events/${event.id}/setup/details`} className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 hover:text-orange-700"><ArrowLeft aria-hidden="true" className="h-4 w-4" />Event Preview<span className="sr-only">Back to edit</span></Link>
@@ -144,10 +165,11 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
             { label: 'Adaptive Gradient', mode: 'adaptive-gradient' as const },
             { label: 'Deep adaptive', mode: 'deep-adaptive' as const },
             { label: 'Custom gradient', mode: 'custom-gradient' as const },
-          ]).map(option => <label key={option.mode} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"><input type="radio" name="page-background" checked={draftAppearance.page.mode === option.mode || (option.mode === 'solid-adaptive' && draftAppearance.page.mode === 'custom-solid')} onChange={() => setDraftAppearance(value => ({ ...value, page: option.mode === 'custom-gradient' ? { ...value.page, mode: option.mode, gradientStart: value.page.gradientStart ?? bannerTheme?.palette[0] ?? '#f1f5f9', gradientEnd: value.page.gradientEnd ?? bannerTheme?.palette[1] ?? '#071b41' } : { ...value.page, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+          ]).map(option => <label key={option.mode} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"><input type="radio" name="page-background" checked={draftAppearance.page.mode === option.mode || (option.mode === 'solid-adaptive' && draftAppearance.page.mode === 'custom-solid')} onChange={() => setDraftAppearance(value => ({ ...value, page: option.mode === 'custom-gradient' ? { ...value.page, mode: option.mode, gradientStart: value.page.gradientStart ?? bannerTheme?.backgroundPalette[0] ?? '#f1f5f9', gradientEnd: value.page.gradientEnd ?? bannerTheme?.backgroundPalette[1] ?? '#071b41' } : { ...value.page, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
         </fieldset>
-        {(draftAppearance.page.mode === 'custom-solid' || draftAppearance.page.mode === 'solid-adaptive') && <label className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">Choose color <span className="flex items-center gap-2"><output className="font-mono text-[11px] uppercase">{(draftAppearance.page.color ?? bannerTheme?.palette[0] ?? '#f1f5f9').toUpperCase()}</output><input type="color" aria-label="Page background color" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={draftAppearance.page.color ?? bannerTheme?.palette[0] ?? '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color: e.target.value } }))} /></span></label>}
-        {draftAppearance.page.mode === 'custom-gradient' && <div className="mt-2 flex items-center gap-2 text-xs text-slate-600">Gradient stops{(['gradientStart', 'gradientEnd'] as const).map(key => <input key={key} aria-label={key === 'gradientStart' ? 'Gradient start' : 'Gradient end'} type="color" className="h-6 w-8 cursor-pointer rounded border border-slate-200" value={draftAppearance.page[key] ?? '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, [key]: e.target.value } }))} />)}</div>}
+        <p className="mt-1 break-words text-[10px] text-slate-500">Resolved: <output aria-label="Resolved page background color" className="font-mono uppercase">{pageBackgroundValue}</output></p>
+        {(draftAppearance.page.mode === 'custom-solid' || draftAppearance.page.mode === 'solid-adaptive') && <div className="mt-2">{draftAppearance.page.mode === 'custom-solid' ? <div className="flex items-center justify-between gap-2 text-xs text-slate-600"><label htmlFor="page-background-hex">Custom page color</label><div className="flex items-center gap-2"><input id="page-background-hex" type="text" aria-label="Page background HEX value" maxLength={7} spellCheck={false} value={draftAppearance.page.color ?? pageColorInput} aria-invalid={pageColorInvalid} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color: e.target.value } }))} onBlur={() => setDraftAppearance(value => value.page.color === undefined ? value : ({ ...value, page: { ...value.page, color: normalizeHex(value.page.color) } }))} className="w-24 rounded border border-slate-300 px-2 py-1 font-mono uppercase text-slate-800" placeholder="#RRGGBB" /><input type="color" aria-label="Page background color picker" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={isHexColor(pageColorInput) ? pageColorInput : '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color: e.target.value } }))} /></div></div> : <div className="flex justify-between gap-2 text-xs text-slate-600">Resolved solid color <output className="font-mono text-[11px] uppercase">{pageColorInput.toUpperCase()}</output></div>}{pageColorInvalid && <p role="alert" className="mt-1 text-[11px] text-red-700">Enter a valid page color HEX such as #1A64B7.</p>}</div>}
+        {draftAppearance.page.mode === 'custom-gradient' && <div className="mt-2 space-y-2 text-xs text-slate-600">{(['gradientStart', 'gradientEnd'] as const).map(key => { const color = draftAppearance.page[key] ?? '#f1f5f9'; const invalid = draftAppearance.page[key] !== undefined && !isHexColor(color); return <div key={key}><div className="flex items-center justify-between gap-2"><label htmlFor={`${key}-hex`}>{key === 'gradientStart' ? 'Gradient start' : 'Gradient end'}</label><span className="flex items-center gap-2"><input id={`${key}-hex`} type="text" aria-label={`${key === 'gradientStart' ? 'Gradient start' : 'Gradient end'} HEX value`} maxLength={7} spellCheck={false} value={color} aria-invalid={invalid} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, [key]: e.target.value } }))} onBlur={() => setDraftAppearance(value => ({ ...value, page: { ...value.page, [key]: normalizeHex(value.page[key] ?? '') } }))} className="w-24 rounded border border-slate-300 px-2 py-1 font-mono uppercase text-slate-800" placeholder="#RRGGBB" /><input aria-label={`${key === 'gradientStart' ? 'Gradient start' : 'Gradient end'} color picker`} type="color" className="h-6 w-8 cursor-pointer rounded border border-slate-200" value={isHexColor(color) ? color : '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, [key]: e.target.value } }))} /></span></div>{invalid && <p role="alert" className="mt-1 text-[11px] text-red-700">Enter a valid HEX color such as #1A64B7.</p>}</div>; })}</div>}
         <fieldset className="mt-4 space-y-2 border-t border-slate-200 pt-3">
           <legend className="mb-2 text-xs font-medium text-slate-700">Banner extension</legend>
           {([
@@ -158,20 +180,43 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
             { label: 'Adaptive gradient', mode: 'adaptive-gradient' as const },
           ]).map(option => <label key={option.mode} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"><input type="radio" name="banner-extension" checked={draftAppearance.banner.mode === option.mode} onChange={() => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
         </fieldset>
-        {draftAppearance.banner.mode === 'solid-matching' && <label className="mt-2 flex items-center justify-between gap-2 text-xs text-slate-600">Match color <span className="flex items-center gap-2"><output className="font-mono text-[11px] uppercase">{(draftAppearance.banner.color ?? bannerTheme?.accentColor ?? '#f1f5f9').toUpperCase()}</output><input type="color" aria-label="Banner extension color" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={draftAppearance.banner.color ?? bannerTheme?.accentColor ?? '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, color: e.target.value } }))} /></span></label>}
-        {bannerTheme?.palette?.length ? <div className="mt-3"><p className="mb-1 text-xs text-slate-600">Suggested colors for {bannerSwatchTarget}</p><div className="flex items-center gap-1.5">{bannerTheme.palette.slice(0, 5).map(color => <button type="button" key={color} title={`Use ${color} for ${bannerSwatchTarget}`} aria-label={`Use suggested color ${color} for ${bannerSwatchTarget}`} style={{ backgroundColor: color }} className="h-5 w-5 rounded-full border border-slate-300" onClick={() => setDraftAppearance(value => value.banner.mode === 'solid-matching' ? { ...value, banner: { ...value.banner, color } } : { ...value, page: { ...value.page, mode: 'custom-solid', color } })} />)}</div><p className="mt-1 text-[11px] text-slate-500">Selecting a color updates the {bannerSwatchTarget} preview.</p></div> : null}
-        <div className="mt-3 space-y-2"><button disabled={savingAppearance || appearanceLoading || !appearancePersistenceAvailable} title={!appearancePersistenceAvailable ? 'Appearance settings cannot be saved until persistence is available.' : undefined} className="w-full rounded-md bg-orange-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-60" onClick={async () => { if (!appearancePersistenceAvailable || appearanceLoading || savingAppearance) return; setSavingAppearance(true); setAppearanceMessage(''); try { const response = await fetch(`/api/organizer/events/${params.eventId}/appearance`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: draftAppearance }) }); const body = await response.json(); if (!response.ok) throw new Error(body.error ?? 'Save failed'); setSavedAppearance(body.settings); setDraftAppearance(body.settings); setAppearanceMessage('Appearance saved.'); } catch (error) { setAppearanceMessage(error instanceof Error ? error.message : 'Appearance could not be saved.'); } finally { setSavingAppearance(false); } }}>{savingAppearance ? 'Saving...' : appearanceLoading ? 'Loading settings...' : 'Save Appearance'}</button><button type="button" className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50" onClick={() => { setDraftAppearance(AUTO_APPEARANCE); setAppearanceMessage('Reset to Automatic. Save to publish this change.'); }}>Reset to Automatic</button></div>
+        {bannerTheme?.backgroundPalette.length ? <div className="mt-3"><p className="mb-1 text-xs text-slate-600">Suggested page colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.backgroundPalette.slice(0, 8).map(color => { const selected = draftAppearance.page.mode === 'custom-solid' && draftAppearance.page.color?.toLowerCase() === color.toLowerCase(); return <button type="button" key={`page-${color}`} title={`Use ${color} as the page background`} aria-label={`Use suggested page color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-6 w-6 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color } }))} />; })}</div></div> : null}
+        {draftAppearance.banner.mode === 'solid-matching' && <>
+          <div className="mt-2"><div className="flex items-center justify-between gap-2 text-xs text-slate-600"><label htmlFor="banner-extension-hex">Banner extension color</label><span className="flex items-center gap-2"><input id="banner-extension-hex" type="text" aria-label="Banner extension HEX value" maxLength={7} spellCheck={false} value={draftAppearance.banner.color ?? bannerColorInput} aria-invalid={bannerColorInvalid} onChange={e => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, color: e.target.value } }))} onBlur={() => setDraftAppearance(value => value.banner.color === undefined ? value : ({ ...value, banner: { ...value.banner, color: normalizeHex(value.banner.color) } }))} className="w-24 rounded border border-slate-300 px-2 py-1 font-mono uppercase text-slate-800" placeholder="#RRGGBB" /><input type="color" aria-label="Banner extension color picker" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={isHexColor(bannerColorInput) ? bannerColorInput : '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, color: e.target.value } }))} /></span></div>{bannerColorInvalid && <p role="alert" className="mt-1 text-[11px] text-red-700">Enter a valid banner HEX color such as #1A64B7.</p>}</div>
+          {bannerTheme?.palette.length ? <div className="mt-2"><p className="mb-1 text-xs text-slate-600">Suggested banner colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.palette.slice(0, 8).map(color => { const selected = bannerColorInput.toLowerCase() === color.toLowerCase(); return <button type="button" key={`banner-${color}`} title={`Use ${color} for banner extension`} aria-label={`Use suggested banner color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-6 w-6 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, color } }))} />; })}</div></div> : null}
+        </>}
+        <fieldset className="mt-4 space-y-2 border-t border-slate-200 pt-3">
+          <legend className="mb-2 flex w-full items-center justify-between gap-2 text-xs font-medium text-slate-700">Accent color <output aria-label="Resolved accent HEX" className="font-mono text-[11px] uppercase">{eventAccent.color}</output></legend>
+          {([
+            { label: 'Automatic', mode: 'automatic' as const },
+            { label: 'RaceDeck Default', mode: 'racedeck-default' as const },
+            { label: 'Custom color', mode: 'custom' as const },
+          ]).map(option => <label key={option.mode} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"><input type="radio" name="event-accent" checked={draftAppearance.accent.mode === option.mode} onChange={() => setDraftAppearance(value => ({ ...value, accent: option.mode === 'custom' ? { mode: 'custom', color: value.accent.color ?? eventAccent.color } : { ...value.accent, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+        </fieldset>
+        {draftAppearance.accent.mode === 'custom' && <div className="mt-2 space-y-2">
+          <label className="flex items-center justify-between gap-2 text-xs text-slate-600">Custom accent <input type="color" aria-label="Custom event accent color" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={/^#[\da-f]{6}$/i.test(accentColorInput) ? accentColorInput : RACEDECK_DEFAULT_ACCENT} onChange={event => setDraftAppearance(value => ({ ...value, accent: { ...value.accent, mode: 'custom', color: event.target.value } }))} /></label>
+          <label className="block text-xs text-slate-600">HEX value<input type="text" aria-label="Event accent HEX value" value={accentColorInput.toUpperCase()} maxLength={7} spellCheck={false} aria-invalid={accentColorInvalid} onChange={event => setDraftAppearance(value => ({ ...value, accent: { ...value.accent, mode: 'custom', color: event.target.value } }))} onBlur={() => setDraftAppearance(value => ({ ...value, accent: { ...value.accent, color: normalizeHex(value.accent.color ?? '') } }))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 font-mono uppercase text-slate-800" placeholder="#EA580C" /></label>
+          {accentColorInvalid && <p className="text-[11px] text-red-700">Enter a valid HEX color such as #EA580C.</p>}
+        </div>}
+        {bannerTheme?.accentPalette?.length ? <div className="mt-2"><p className="mb-1 text-xs text-slate-600">Suggested accent colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.accentPalette.slice(0, 8).map(color => { const selected = draftAppearance.accent.mode === 'custom' && draftAppearance.accent.color?.toLowerCase() === color.toLowerCase(); return <button type="button" key={`accent-${color}`} title={`Use ${color} as the event accent`} aria-label={`Use suggested accent color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-6 w-6 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, accent: { mode: 'custom', color } }))} />; })}</div></div> : null}
+        <div className="mt-3 space-y-2"><button disabled={savingAppearance || appearanceLoading || !appearancePersistenceAvailable || !appearanceHasUnsavedChanges || appearanceColorsInvalid} title={!appearancePersistenceAvailable ? 'Appearance settings cannot be saved until persistence is available.' : appearanceColorsInvalid ? 'Correct each invalid color value before saving.' : !appearanceHasUnsavedChanges ? 'There are no appearance changes to save.' : undefined} className="w-full rounded-md bg-orange-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-60" onClick={async () => { if (!appearancePersistenceAvailable || appearanceLoading || savingAppearance || !appearanceHasUnsavedChanges || appearanceColorsInvalid) return; setSavingAppearance(true); setAppearanceMessage(''); try { const response = await fetch(`/api/organizer/events/${params.eventId}/appearance`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: draftAppearance }) }); const body = await response.json(); if (!response.ok) throw new Error(body.error ?? 'Save failed'); setSavedAppearance(body.settings); setDraftAppearance(body.settings); setAppearanceMessage('Appearance saved.'); } catch (error) { setAppearanceMessage(error instanceof Error ? error.message : 'Appearance could not be saved.'); } finally { setSavingAppearance(false); } }}>{savingAppearance ? 'Saving...' : appearanceLoading ? 'Loading settings...' : 'Save Appearance'}</button><button type="button" className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50" onClick={() => { setDraftAppearance(AUTO_APPEARANCE); setAppearanceMessage('Reset to Automatic. Save to publish this change.'); }}>Reset to Automatic</button></div>
         <p role="status" className="mt-2 text-xs leading-4 text-slate-500">{appearanceMessage || (appearanceLoading ? 'Loading saved appearance settings…' : !appearancePersistenceAvailable ? 'Appearance settings are unavailable until the required local migration is applied.' : appearanceHasUnsavedChanges ? 'Unsaved changes apply to this preview only.' : 'Saved appearance')}</p>
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-col rounded-lg bg-slate-200 p-2">
-        <div className="mb-2 flex shrink-0 justify-end gap-1" aria-label="Preview device size">
+        <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
+        <div className="flex gap-1" aria-label="Preview page">
+          <button type="button" onClick={() => setPreviewMode('details')} aria-pressed={previewMode === 'details'} className={`rounded px-2 py-1 text-xs font-semibold ${previewMode === 'details' ? 'bg-white text-orange-700 shadow-sm' : 'text-slate-600 hover:bg-white/70'}`}>Event Details</button>
+          <button type="button" onClick={() => setPreviewMode('registration')} aria-pressed={previewMode === 'registration'} className={`rounded px-2 py-1 text-xs font-semibold ${previewMode === 'registration' ? 'bg-white text-orange-700 shadow-sm' : 'text-slate-600 hover:bg-white/70'}`}>Registration</button>
+        </div>
+        <div className="flex gap-1" aria-label="Preview device size">
           <button type="button" onClick={() => setPreviewSize('desktop')} aria-label="Desktop preview" aria-pressed={previewSize === 'desktop'} className={`grid h-7 w-8 place-items-center rounded ${previewSize === 'desktop' ? 'bg-white text-orange-700 shadow-sm' : 'text-slate-600 hover:bg-white/70'}`}><Monitor aria-hidden="true" className="h-4 w-4" /></button>
           <button type="button" onClick={() => setPreviewSize('mobile')} aria-label="Mobile preview" aria-pressed={previewSize === 'mobile'} className={`grid h-7 w-8 place-items-center rounded ${previewSize === 'mobile' ? 'bg-white text-orange-700 shadow-sm' : 'text-slate-600 hover:bg-white/70'}`}><Smartphone aria-hidden="true" className="h-4 w-4" /></button>
         </div>
+        </div>
         {!contentStorageAvailable && <p role="status" className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Custom event content is unavailable until its Supabase migration is applied.</p>}
         <div className="min-h-0 flex-1 overflow-auto rounded-md border border-slate-300 bg-white">
-        {content ? <EventDetailsClient event={content} appearanceOverride={draftAppearance} previewDevice={previewSize} onThemeChange={setBannerTheme} /> : <>
+        {previewMode === 'registration' ? <RegistrationAppearancePreview event={event} appearance={draftAppearance} theme={bannerTheme} previewSize={previewSize} /> : content ? <EventDetailsClient event={content} appearanceOverride={draftAppearance} previewDevice={previewSize} onThemeChange={setBannerTheme} /> : <>
       <article className={`mx-auto min-h-full overflow-hidden bg-white shadow-sm transition-[width] duration-200 ${previewSize === 'mobile' ? 'w-[390px] max-w-full' : 'w-full'}`}>
         <EventBanner
           variant="contained"
@@ -235,6 +280,41 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
     </main>
   );
 }
+
+function RegistrationAppearancePreview({ event, appearance, theme, previewSize }: { event: Event; appearance: Appearance; theme: EventTheme | null; previewSize: 'desktop'|'mobile' }) {
+  const accent = resolveEventAccent(appearance, theme);
+  const accentStyle = eventAccentCssVariables(accent) as CSSProperties;
+  const eventDate = new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date(`${event.event_date.slice(0, 10)}T12:00:00+08:00`));
+  return <article className={`mx-auto min-h-full overflow-hidden bg-white shadow-sm ${previewSize === 'mobile' ? 'w-[390px] max-w-full' : 'w-full'}`} style={{ ...accentStyle, color: resolveAppearanceForeground(appearance, theme) }}>
+    <EventBanner variant="contained" bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={appearance} />
+    <div className="min-h-full px-4 py-6 sm:px-6" style={{ background: resolveAppearanceBackground(appearance, theme) }}>
+      <header className="text-center">
+        <h1 style={{ color: 'var(--event-accent-text)' }} className="text-xl font-extrabold sm:text-2xl">{event.name}</h1>
+        <p className="mt-1 text-xs text-slate-500">{event.venue ?? event.address ?? 'Location to be announced'}</p>
+        <p className="text-xs text-slate-500">{eventDate}</p>
+      </header>
+      <div className="mx-auto mt-5 max-w-5xl">
+        <ol aria-label="Registration progress preview" className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs sm:gap-x-4 sm:text-sm">
+          {['Personal Information', 'Waiver Agreement', 'Review', 'Checkout'].map((label, index) => <li key={label} className="flex items-center gap-2">
+            <span className={`grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold ${index === 0 ? 'bg-[var(--event-accent)] text-[var(--event-accent-foreground)]' : 'bg-slate-500 text-white'}`}>{index + 1}</span>
+            <span className={index === 0 ? 'font-semibold text-slate-700' : 'text-slate-500'}>{label}</span>
+            {index < 3 && <span aria-hidden="true" className="text-slate-400">›</span>}
+          </li>)}
+        </ol>
+        <div className="relative mt-2 h-3 overflow-hidden rounded-full bg-slate-200"><div className="h-full w-1/4 bg-[var(--event-accent)]" /><span className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-900">Step 1 of 4</span></div>
+        <section className="mt-4 space-y-5 bg-white p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-3 border-l-4 bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)]" style={{ borderColor: 'var(--event-accent-active)' }}><span>Registrant No. 1</span><span className="text-xs font-medium">Choose a category to begin</span></div>
+          <div className="rounded border border-[var(--event-accent)] bg-[var(--event-accent-muted)] p-4">
+            <p className="font-bold text-slate-800">{event.categories?.[0]?.distance_km ? `${event.categories[0].distance_km}K` : event.categories?.[0]?.name ?? 'Race category'}</p>
+            <p className="mt-1 text-sm text-slate-600">Select a category and enter participant information.</p>
+          </div>
+          <button type="button" className="rounded px-5 py-2.5 text-sm font-bold" style={{ backgroundColor: 'var(--event-accent)', color: 'var(--event-accent-foreground)' }}>Continue</button>
+        </section>
+      </div>
+    </div>
+  </article>;
+}
+
 function PreviewEmpty({ text }: { text: string }) { return <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-sm text-slate-600">{text}</div>; }
 
 function PreviewCountdown({ eventDate, startTime }: { eventDate: string; startTime?: string | null }) {

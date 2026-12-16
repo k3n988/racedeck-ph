@@ -24,7 +24,7 @@ function fakeAdmin(options: { existing?: { id: string; status: string } | null; 
       let updateValue: Record<string, unknown> | null = null;
       let filters: Array<[string, unknown]> = [];
       const chain = {
-        select() { if (mode !== 'update') mode = 'select'; return chain; },
+        select() { if (mode !== 'update' && mode !== 'upsert') mode = 'select'; return chain; },
         eq(column: string, value: unknown) { if (mode === 'update') filters.push([column, value]); return chain; },
         in() { mode = 'select_many'; return chain; },
         insert(value: unknown) { operations.push({ table, kind: 'insert', value }); return Promise.resolve({ error: null }); },
@@ -80,6 +80,40 @@ describe('PayMongo webhook route', () => {
     const update = fake.operations.find(operation => operation.table === 'payments' && operation.kind === 'update');
     expect(response.status).toBe(200);
     expect((update?.value as { metadata?: { payment_method?: string } })?.metadata?.payment_method).toBe('qrph');
+  });
+
+  it('reconciles actual fee and net from a later signed success event without confirming twice', async () => {
+    const fake = fakeAdmin({ payment: { ...payment, racedeck_service_fee: 30, fee_configuration_version: 1, metadata: { fee_allocation: 'merchant_absorbs' } }, registration });
+    mocks.createAdminClient.mockReturnValue(fake.admin);
+    mocks.verifyWebhook
+      .mockReturnValueOnce(webhook({ eventId: 'evt-first-success' }))
+      .mockReturnValueOnce(webhook({
+        eventId: 'evt-fee-reconciled',
+        actualFee: 8.25,
+        netAmount: 491.75,
+        grossAmount: 500,
+        paidAt: '2026-12-16T04:05:06.000Z',
+        paymentMethod: 'grabpay',
+        balanceTransactionId: 'bal_test_1',
+        livemode: false,
+      }));
+
+    expect((await POST(request())).status).toBe(200);
+    expect((await POST(request())).status).toBe(200);
+
+    const updates = fake.operations.filter(operation => operation.table === 'payments' && operation.kind === 'update');
+    expect(updates[1]?.value).toMatchObject({
+      gross_amount_paid: 500,
+      actual_processing_fee: 8.25,
+      actual_net_amount: 491.75,
+      payment_method: 'grabpay',
+      fee_settlement_status: 'reconciled',
+      paid_at: '2026-12-16T04:05:06.000Z',
+    });
+    expect(fake.operations.filter(operation => operation.kind === 'rpc' && operation.table === 'confirm_registration')).toHaveLength(1);
+    // A later signed success is allowed to retry idempotent post-payment
+    // artifacts while reconciling provider fee details; registration confirm is not repeated.
+    expect(mocks.createPostPaymentArtifacts).toHaveBeenCalledTimes(2);
   });
 
   it('returns safely for a processed duplicate without reconfirming or regenerating artifacts', async () => {

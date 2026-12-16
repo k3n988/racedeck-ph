@@ -9,6 +9,7 @@ export default function OrganizerRegisterPage() {
         <p className="mt-3 text-sm leading-6 text-slate-600">A RaceDeck Super Admin must invite you by email before you can set up an organizer account. Open the secure invitation link we sent you to continue.</p>
         <p className="mt-5 text-sm text-slate-600">Already activated your account?</p>
         <Link href="/login" className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-orange-600 px-4 py-3 font-bold text-white transition hover:bg-orange-700 focus-visible:outline focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2">Go to organizer login</Link>
+        <p className="mt-5 text-center text-xs leading-5 text-slate-500">Before setting up your account, review our <Link href="/legal/terms" className="font-semibold text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Terms of Service</Link> and <Link href="/legal/privacy" className="font-semibold text-orange-700 underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Privacy Policy</Link>.</p>
       </section>
     </main>
   );

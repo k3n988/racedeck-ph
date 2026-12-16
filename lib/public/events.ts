@@ -38,6 +38,7 @@ function withDefaultBannerFrame<T extends { banner_position_x?: number | null; b
 
 export type PublicEventCard = {
   id: string; slug: string; name: string; banner_url: string | null; banner_position_x: number; banner_position_y: number; banner_zoom: number; event_date: string;
+  appearance_settings?: unknown;
   venue: string | null; address: string | null; organizer: { name: string; slug: string | null; logo_url: string | null } | null;
   social_links: EventSocialLinks | null;
   distances: number[]; category_labels: Array<{ name: string; distance_km: number | null }>; registration_availability: string; registration_closes_at: string | null;
@@ -192,7 +193,7 @@ function card(event: EventRow, categories: CategoryRow[], organizer: { name: str
   const finalAvailability = closingSoon ? 'closing_soon' : availability;
   const registrationEnabled = eventPeriod !== 'past' && ['open', 'closing_soon'].includes(finalAvailability) && availableCategories.length > 0 && !overallCapacityReached;
   const priceAvailable = event.lifecycle_status !== 'completed' && !['closed', 'sold_out'].includes(finalAvailability);
-  return { id: event.id, slug: event.slug, name: event.name, banner_url: event.banner_url, banner_position_x: event.banner_position_x ?? 50, banner_position_y: event.banner_position_y ?? 50, banner_zoom: event.banner_zoom ?? 1, event_date: event.event_date, venue: event.venue, address: event.address, organizer, social_links: event.social_links, distances, category_labels: categoryLabels, registration_availability: finalAvailability, registration_closes_at: event.registration_closes_at, starting_registration_fee: priceAvailable && fees.length ? Math.min(...fees) : null, registration_enabled: registrationEnabled, event_status: event.lifecycle_status ?? null, results_available: false, poster_fallback: false, event_period: eventPeriod };
+  return { id: event.id, slug: event.slug, name: event.name, banner_url: event.banner_url, banner_position_x: event.banner_position_x ?? 50, banner_position_y: event.banner_position_y ?? 50, banner_zoom: event.banner_zoom ?? 1, appearance_settings: event.appearance_settings, event_date: event.event_date, venue: event.venue, address: event.address, organizer, social_links: event.social_links, distances, category_labels: categoryLabels, registration_availability: finalAvailability, registration_closes_at: event.registration_closes_at, starting_registration_fee: priceAvailable && fees.length ? Math.min(...fees) : null, registration_enabled: registrationEnabled, event_status: event.lifecycle_status ?? null, results_available: false, poster_fallback: false, event_period: eventPeriod };
 }
 export const effectiveAvailability = effectiveRegistrationAvailability;
 function extractTagline(description: string | null) {
@@ -214,9 +215,10 @@ export async function getHomepagePublicEvents(): Promise<HomepagePublicEventsDat
   const db = admin as unknown as SupabaseClient;
   const pageSize = 250;
   const rows: EventRow[] = [];
-  const fields = 'id,organization_id,slug,name,banner_url,banner_position_x,banner_position_y,banner_zoom,event_date,venue,address,social_links,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,lifecycle_status,is_featured';
-  const legacyFields = 'id,organization_id,slug,name,banner_url,event_date,venue,address,social_links,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,lifecycle_status,is_featured';
+  const fields = 'id,organization_id,slug,name,banner_url,banner_position_x,banner_position_y,banner_zoom,event_date,venue,address,social_links,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,lifecycle_status,is_featured,appearance_settings';
+  const legacyFields = 'id,organization_id,slug,name,banner_url,event_date,venue,address,social_links,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,lifecycle_status,is_featured,appearance_settings';
   let useLegacyEventFields = false;
+  let includeAppearanceSettings = true;
 
   for (let offset = 0; ; offset += pageSize) {
     const loadPage = (projection: string) => db.from('events')
@@ -226,11 +228,20 @@ export async function getHomepagePublicEvents(): Promise<HomepagePublicEventsDat
       .order('event_date', { ascending: true })
       .order('name', { ascending: true })
       .range(offset, offset + pageSize - 1);
-    let { data, error } = await loadPage(useLegacyEventFields ? legacyFields : fields);
+    const projection = () => {
+      const selected = useLegacyEventFields ? legacyFields : fields;
+      return includeAppearanceSettings ? selected : selected.replace(',appearance_settings', '');
+    };
+    let { data, error } = await loadPage(projection());
+    if (error && includeAppearanceSettings && /appearance_settings/i.test(error.message ?? '') && (error.code === '42703' || error.code === 'PGRST204')) {
+      console.warn('Public event appearance settings are not available yet; using the RaceDeck default accent.');
+      includeAppearanceSettings = false;
+      ({ data, error } = await loadPage(projection()));
+    }
     if (isMissingBannerFrameColumns(error) && !useLegacyEventFields) {
       console.warn('Homepage event banner framing columns are not available yet; loading events with centered banner framing.');
       useLegacyEventFields = true;
-      ({ data, error } = await loadPage(legacyFields));
+      ({ data, error } = await loadPage(projection()));
     }
     if (error) throw new Error(`Homepage events could not be loaded: ${error.code ?? 'unknown'} ${error.message}`);
     const page = ((data ?? []) as unknown as EventRow[]).map(withDefaultBannerFrame);

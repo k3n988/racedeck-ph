@@ -2,6 +2,10 @@ type PaymentRow = {
   status: string;
   amount_paid: number | string | null;
   amount_refunded?: number | string | null;
+  organizer_payable_amount?: number | string | null;
+  actual_processing_fee?: number | string | null;
+  racedeck_service_fee?: number | string | null;
+  fee_allocation?: string | null;
   metadata?: unknown;
 };
 
@@ -23,7 +27,16 @@ function organizerAllocationCents(payment: PaymentRow) {
   const metadata = payment.metadata && typeof payment.metadata === 'object' && !Array.isArray(payment.metadata)
     ? payment.metadata as Record<string, unknown>
     : {};
-  return Math.max(0, toCents(payment.amount_paid) - toCents(metadata.platform_fee) - toCents(metadata.processing_fee));
+  const refundedCents = toCents(payment.amount_refunded);
+  if (payment.organizer_payable_amount !== null && payment.organizer_payable_amount !== undefined) {
+    return Math.max(0, toCents(payment.organizer_payable_amount) - refundedCents);
+  }
+  const platformFee = payment.racedeck_service_fee ?? metadata.platform_fee;
+  const allocation = payment.fee_allocation ?? metadata.fee_allocation;
+  const organizerProcessing = allocation === 'organizer_absorbs'
+    ? payment.actual_processing_fee ?? metadata.processing_fee
+    : 0;
+  return Math.max(0, toCents(payment.amount_paid) - refundedCents - toCents(platformFee) - toCents(organizerProcessing));
 }
 
 export function organizerAllocation(payment: PaymentRow) {

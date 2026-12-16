@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { ArrowRight, CalendarDays, MapPin } from 'lucide-react';
+import { CalendarDays, MapPin } from 'lucide-react';
 import type { HomepagePublicEventsResult, PublicEventCard } from '@/lib/public/events';
 import { RetryButton } from '@/components/public/retry-button';
+import { EventAccentAction } from '@/components/public/event-accent-action';
 
 function formatEventDate(value: string) {
   const date = new Date(`${value.slice(0, 10)}T00:00:00+08:00`);
@@ -11,14 +12,14 @@ function formatEventDate(value: string) {
 
 function EventActions({ event }: { event: PublicEventCard }) {
   const detailsHref = `/events/${event.slug}`;
-  const primaryActionClass = 'inline-flex min-h-12 w-fit items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2';
+  const actionProps = { eventName: event.name, bannerUrl: event.banner_url, appearanceSettings: event.appearance_settings };
   if (event.event_period === 'past') {
-    return <Link href={`/results?event=${encodeURIComponent(event.id)}`} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2">View Results <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>;
+    return <EventAccentAction {...actionProps} href={`/results?event=${encodeURIComponent(event.id)}`} label="View Results" />;
   }
   if (!event.registration_enabled) {
-    return <Link href={detailsHref} className={primaryActionClass}>View Details <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>;
+    return <EventAccentAction {...actionProps} href={detailsHref} label="View Details" />;
   }
-  return <Link href={detailsHref} className={primaryActionClass}>Register Now <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>;
+  return <EventAccentAction {...actionProps} href={detailsHref} label="Register Now" useRaceDeckOrange />;
 }
 
 function EventCard({ event }: { event: PublicEventCard }) {

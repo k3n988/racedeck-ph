@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { FeaturedPublicEvent } from '@/lib/public/events';
 import { bannerFrameStyle } from '@/lib/events/banner-frame';
+import { useEventAccentStyle } from '@/components/public/event-accent-action';
 
 export function HomeHero({ events, browseHref = '#home-events' }: { events: FeaturedPublicEvent[]; browseHref?: string }) {
   const [activeIndex, setActiveIndex] = useState(0);
@@ -13,6 +14,7 @@ export function HomeHero({ events, browseHref = '#home-events' }: { events: Feat
   const [reducedMotion, setReducedMotion] = useState(false);
   const safeIndex = events.length ? activeIndex % events.length : 0;
   const event = events[safeIndex];
+  const eventAccentStyle = useEventAccentStyle(event?.banner_url ?? null, event?.appearance_settings);
   const multipleEvents = events.length > 1;
   const eventIds = events.map((item) => item.id).join('|');
 
@@ -81,15 +83,15 @@ export function HomeHero({ events, browseHref = '#home-events' }: { events: Feat
       </div>}
       <div key={`${event.id}-content`} className="motion-safe:animate-[heroFade_220ms_ease-out] absolute bottom-3 left-3 z-10 sm:bottom-5 sm:left-5">
         {event.event_period === 'past' ? (
-          <Link href={`/results?event=${encodeURIComponent(event.id)}`} aria-label={`View results for ${event.name}`} className="inline-flex min-h-11 items-center rounded-lg bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-orange-600">
+          <Link href={`/results?event=${encodeURIComponent(event.id)}`} aria-label={`View results for ${event.name}`} style={eventAccentStyle} className="inline-flex min-h-11 items-center rounded-lg bg-[var(--event-accent)] px-5 py-2.5 text-sm font-bold text-[var(--event-accent-foreground)] shadow-md transition hover:bg-[var(--event-accent-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--event-accent-focus)] focus:ring-offset-2">
             View Results
           </Link>
         ) : event.registration_enabled ? (
-          <Link href={`/events/${event.slug}`} aria-label={`View details and register for ${event.name}`} className="inline-flex min-h-11 items-center rounded-lg bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-orange-600">
+          <Link href={`/events/${event.slug}`} aria-label={`View details and register for ${event.name}`} style={eventAccentStyle} className="inline-flex min-h-11 items-center rounded-lg bg-[var(--event-accent)] px-5 py-2.5 text-sm font-bold text-[var(--event-accent-foreground)] shadow-md transition hover:bg-[var(--event-accent-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--event-accent-focus)] focus:ring-offset-2">
             Register Now
           </Link>
         ) : (
-          <Link href={`/events/${event.slug}`} aria-label={`View details for ${event.name}`} className="inline-flex min-h-11 items-center rounded-lg bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-md transition hover:bg-orange-700 focus:outline-none focus:ring-2 focus:ring-white focus:ring-offset-2 focus:ring-offset-orange-600">
+          <Link href={`/events/${event.slug}`} aria-label={`View details for ${event.name}`} style={eventAccentStyle} className="inline-flex min-h-11 items-center rounded-lg bg-[var(--event-accent)] px-5 py-2.5 text-sm font-bold text-[var(--event-accent-foreground)] shadow-md transition hover:bg-[var(--event-accent-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--event-accent-focus)] focus:ring-offset-2">
             View Details
           </Link>
         )}

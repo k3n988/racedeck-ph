@@ -14,6 +14,31 @@ test.describe('RaceDeck public experience', () => {
     expect(response?.status() ?? 0).toBeLessThan(400);
   });
 
+  test('places sponsors below event details on mobile and beside details on desktop', async ({ page }) => {
+    await page.goto('/events/racedeck-local-qa-night-run');
+    const sponsors = page.getByRole('heading', { name: 'Sponsors & Partners' });
+    const eventPanel = page.locator('#event-panel');
+    await expect(sponsors).toBeVisible();
+    await expect(eventPanel).toBeVisible();
+
+    const layout = await page.evaluate(() => {
+      const sponsorHeading = Array.from(document.querySelectorAll('h2')).find((heading) => heading.textContent?.trim() === 'Sponsors & Partners');
+      const sponsorSection = sponsorHeading?.closest('section');
+      const panel = document.querySelector('#event-panel');
+      const detailsSection = panel?.closest('section');
+      if (!sponsorSection || !detailsSection) throw new Error('Event details or sponsor section is missing.');
+      const sponsorRect = sponsorSection.getBoundingClientRect();
+      const detailsRect = detailsSection.getBoundingClientRect();
+      return { viewportWidth: window.innerWidth, sponsorTop: sponsorRect.top, sponsorLeft: sponsorRect.left, detailsBottom: detailsRect.bottom, detailsLeft: detailsRect.left };
+    });
+
+    if (layout.viewportWidth < 1024) {
+      expect(layout.sponsorTop).toBeGreaterThanOrEqual(layout.detailsBottom);
+    } else {
+      expect(layout.sponsorLeft).toBeLessThan(layout.detailsLeft);
+    }
+  });
+
   test('shows organizer login and browser-side required-field validation', async ({ page }) => {
     await page.goto('/login');
     await expect(page.getByRole('heading', { name: 'Organizer and Staff Login' })).toBeVisible();
@@ -49,5 +74,64 @@ test.describe('RaceDeck public experience', () => {
     ]) {
       expect(publicText).not.toContain(privateValue);
     }
+  });
+
+  test('lets participants return from checkout to completed registration steps', async ({ page }) => {
+    const eventId = '946d2cbd-def4-5074-b18e-33af8111d89c';
+    await page.route(`**/api/events/${eventId}/registration-info`, async (route) => {
+      const response = await route.fetch();
+      const registrationInfo = await response.json();
+      registrationInfo.event.registration_availability = 'open';
+      registrationInfo.categories = registrationInfo.categories.map((category: Record<string, unknown>) => ({
+        ...category,
+        registration_availability: 'open',
+        availability_reason: '',
+      }));
+      await route.fulfill({ response, json: registrationInfo });
+    });
+
+    await page.goto(`/events/${eventId}/register`);
+    await expect(page.getByRole('heading', { name: 'RaceDeck Local QA Night Run' })).toBeVisible();
+    await page.locator('summary').filter({ hasText: 'Open' }).click();
+    await page.locator('input[type="radio"][name="category-registrant-1"]').first().check({ force: true });
+    await page.getByLabel(/First Name/).fill('Taylor');
+    await page.getByLabel(/Last Name/).fill('Runner');
+    await page.getByLabel(/Birthdate/).fill('1995-06-15');
+    await page.getByLabel(/Gender/).selectOption('prefer_not_to_say');
+    await page.getByLabel(/Email/).fill('taylor.runner@example.test');
+    await page.getByLabel(/Contact Number/).fill('09171234567');
+    await page.getByLabel(/^Address/).fill('Bacolod City');
+    await page.getByLabel(/Emergency contact person/).fill('Alex Runner');
+    await page.getByLabel(/Emergency contact phone/).fill('09179876543');
+    await page.getByLabel(/Relationship to participant/).selectOption({ label: 'Parent / guardian' });
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+
+    await expect(page.getByRole('progressbar', { name: 'Registration progress' })).toHaveAttribute('aria-valuenow', '2');
+    await page.getByLabel(/I have read and understood the terms/).check();
+    await page.getByLabel(/I agree to RaceDeck/).check();
+    await page.getByRole('button', { name: /Review Registration/ }).click();
+    await expect(page.getByRole('heading', { name: 'Review your registration' })).toBeVisible();
+    await page.getByRole('button', { name: /Continue to Payment/ }).click();
+    await expect(page.getByRole('heading', { name: 'Registration details' })).toBeVisible();
+
+    const stepperLayout = await page.getByRole('list', { name: 'Registration progress' }).evaluate((stepper) => {
+      const itemTops = Array.from(stepper.children, (item) => Math.round(item.getBoundingClientRect().top));
+      return {
+        itemTops,
+        clientWidth: stepper.clientWidth,
+        scrollWidth: stepper.scrollWidth,
+      };
+    });
+    expect(new Set(stepperLayout.itemTops).size).toBe(1);
+    if ((page.viewportSize()?.width ?? 1280) < 640) {
+      expect(stepperLayout.scrollWidth).toBeGreaterThan(stepperLayout.clientWidth);
+    }
+
+    await page.getByRole('button', { name: 'Go back to Personal Information' }).click();
+
+    await expect(page.getByRole('progressbar', { name: 'Registration progress' })).toHaveAttribute('aria-valuenow', '1');
+    await expect(page.getByLabel(/First Name/)).toHaveValue('Taylor');
+    await expect(page.getByLabel(/Last Name/)).toHaveValue('Runner');
+    await expect(page.locator('input[type="radio"][name="category-registrant-1"]').first()).toBeChecked();
   });
 });

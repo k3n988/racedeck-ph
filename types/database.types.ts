@@ -7,11 +7,6 @@ export type Json =
   | Json[]
 
 export type Database = {
-  // Allows to automatically instantiate createClient with right options
-  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
-  __InternalSupabase: {
-    PostgrestVersion: "14.5"
-  }
   graphql_public: {
     Tables: {
       [_ in never]: never
@@ -92,6 +87,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "announcements_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "announcements_event_id_fkey"
             columns: ["event_id"]
@@ -184,6 +186,74 @@ export type Database = {
         }
         Relationships: []
       }
+      bib_assignment_history: {
+        Row: {
+          assignment_source: Database["public"]["Enums"]["bib_assignment_source"]
+          bib_id: string | null
+          bib_number: number
+          change_reason: string
+          changed_at: string
+          changed_by: string | null
+          event_id: string
+          id: string
+          previous_bib_number: number | null
+          registration_id: string
+        }
+        Insert: {
+          assignment_source: Database["public"]["Enums"]["bib_assignment_source"]
+          bib_id?: string | null
+          bib_number: number
+          change_reason?: string
+          changed_at?: string
+          changed_by?: string | null
+          event_id: string
+          id?: string
+          previous_bib_number?: number | null
+          registration_id: string
+        }
+        Update: {
+          assignment_source?: Database["public"]["Enums"]["bib_assignment_source"]
+          bib_id?: string | null
+          bib_number?: number
+          change_reason?: string
+          changed_at?: string
+          changed_by?: string | null
+          event_id?: string
+          id?: string
+          previous_bib_number?: number | null
+          registration_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bib_assignment_history_bib_id_fkey"
+            columns: ["bib_id"]
+            isOneToOne: false
+            referencedRelation: "bibs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bib_assignment_history_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bib_assignment_history_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bib_assignment_history_registration_id_fkey"
+            columns: ["registration_id"]
+            isOneToOne: false
+            referencedRelation: "registrations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bibs: {
         Row: {
           assigned_at: string | null
@@ -251,6 +321,13 @@ export type Database = {
             columns: ["category_id"]
             isOneToOne: false
             referencedRelation: "race_categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bibs_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
             referencedColumns: ["id"]
           },
           {
@@ -431,7 +508,7 @@ export type Database = {
           race_category_id?: string
           rank_snapshot?: number | null
           registration_id?: string
-          result_id?: string
+          result_id?: string | null
           revocation_reason?: string | null
           revoked_at?: string | null
           revoked_by?: string | null
@@ -449,6 +526,13 @@ export type Database = {
             columns: ["bib_id"]
             isOneToOne: false
             referencedRelation: "bibs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "certificates_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
             referencedColumns: ["id"]
           },
           {
@@ -554,6 +638,13 @@ export type Database = {
           updated_by?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "content_blocks_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "content_blocks_event_id_fkey"
             columns: ["event_id"]
@@ -713,6 +804,13 @@ export type Database = {
             foreignKeyName: "email_messages_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_messages_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -815,6 +913,13 @@ export type Database = {
             foreignKeyName: "email_templates_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_templates_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -861,19 +966,43 @@ export type Database = {
         ]
       }
       event_certificate_selected_participants: {
-        Row: { created_at: string; registration_id: string; settings_id: string }
-        Insert: { created_at?: string; registration_id: string; settings_id: string }
-        Update: { created_at?: string; registration_id?: string; settings_id?: string }
+        Row: {
+          created_at: string
+          registration_id: string
+          settings_id: string
+        }
+        Insert: {
+          created_at?: string
+          registration_id: string
+          settings_id: string
+        }
+        Update: {
+          created_at?: string
+          registration_id?: string
+          settings_id?: string
+        }
         Relationships: [
-          { foreignKeyName: "event_certificate_selected_participants_registration_id_fkey"; columns: ["registration_id"]; isOneToOne: false; referencedRelation: "registrations"; referencedColumns: ["id"] },
-          { foreignKeyName: "event_certificate_selected_participants_settings_id_fkey"; columns: ["settings_id"]; isOneToOne: false; referencedRelation: "event_certificate_settings"; referencedColumns: ["id"] },
+          {
+            foreignKeyName: "event_certificate_selected_participants_registration_id_fkey"
+            columns: ["registration_id"]
+            isOneToOne: false
+            referencedRelation: "registrations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_certificate_selected_participants_settings_id_fkey"
+            columns: ["settings_id"]
+            isOneToOne: false
+            referencedRelation: "event_certificate_settings"
+            referencedColumns: ["id"]
+          },
         ]
       }
       event_certificate_settings: {
         Row: {
           certificate_message: string | null
-          certificate_type: string
           certificate_title: string | null
+          certificate_type: string
           created_at: string
           eligibility_mode: Database["public"]["Enums"]["certificate_eligibility_mode"]
           enabled: boolean
@@ -881,8 +1010,8 @@ export type Database = {
           event_logo_reference: string | null
           id: string
           organization_id: string
-          participant_eligibility: string
           organizer_logo_reference: string | null
+          participant_eligibility: string
           signatory_name: string | null
           signatory_position: string | null
           signature_image_reference: string | null
@@ -892,8 +1021,8 @@ export type Database = {
         }
         Insert: {
           certificate_message?: string | null
-          certificate_type?: string
           certificate_title?: string | null
+          certificate_type?: string
           created_at?: string
           eligibility_mode?: Database["public"]["Enums"]["certificate_eligibility_mode"]
           enabled?: boolean
@@ -901,8 +1030,8 @@ export type Database = {
           event_logo_reference?: string | null
           id?: string
           organization_id: string
-          participant_eligibility?: string
           organizer_logo_reference?: string | null
+          participant_eligibility?: string
           signatory_name?: string | null
           signatory_position?: string | null
           signature_image_reference?: string | null
@@ -912,8 +1041,8 @@ export type Database = {
         }
         Update: {
           certificate_message?: string | null
-          certificate_type?: string
           certificate_title?: string | null
+          certificate_type?: string
           created_at?: string
           eligibility_mode?: Database["public"]["Enums"]["certificate_eligibility_mode"]
           enabled?: boolean
@@ -921,8 +1050,8 @@ export type Database = {
           event_logo_reference?: string | null
           id?: string
           organization_id?: string
-          participant_eligibility?: string
           organizer_logo_reference?: string | null
+          participant_eligibility?: string
           signatory_name?: string | null
           signatory_position?: string | null
           signature_image_reference?: string | null
@@ -931,6 +1060,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "event_certificate_settings_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: true
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "event_certificate_settings_event_id_fkey"
             columns: ["event_id"]
@@ -950,6 +1086,189 @@ export type Database = {
             columns: ["template_id"]
             isOneToOne: false
             referencedRelation: "certificate_templates"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      event_content_images: {
+        Row: {
+          created_at: string
+          display_order: number
+          event_id: string
+          id: string
+          image_url: string
+          organization_id: string
+          storage_path: string
+        }
+        Insert: {
+          created_at?: string
+          display_order?: number
+          event_id: string
+          id?: string
+          image_url: string
+          organization_id: string
+          storage_path: string
+        }
+        Update: {
+          created_at?: string
+          display_order?: number
+          event_id?: string
+          id?: string
+          image_url?: string
+          organization_id?: string
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_content_images_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_content_images_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_content_images_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      event_content_pages: {
+        Row: {
+          content: string
+          created_at: string
+          display_order: number
+          event_id: string
+          id: string
+          is_visible: boolean
+          organization_id: string
+          page_key: string
+          page_type: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          content?: string
+          created_at?: string
+          display_order?: number
+          event_id: string
+          id?: string
+          is_visible?: boolean
+          organization_id: string
+          page_key: string
+          page_type?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          display_order?: number
+          event_id?: string
+          id?: string
+          is_visible?: boolean
+          organization_id?: string
+          page_key?: string
+          page_type?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_content_pages_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_content_pages_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_content_pages_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      event_merchandise: {
+        Row: {
+          created_at: string
+          description: string | null
+          display_order: number
+          event_id: string
+          id: string
+          image_urls: string[]
+          is_active: boolean
+          name: string
+          organization_id: string
+          unit_price: number
+          updated_at: string
+          variants: Json
+        }
+        Insert: {
+          created_at?: string
+          description?: string | null
+          display_order?: number
+          event_id: string
+          id?: string
+          image_urls?: string[]
+          is_active?: boolean
+          name: string
+          organization_id: string
+          unit_price: number
+          updated_at?: string
+          variants?: Json
+        }
+        Update: {
+          created_at?: string
+          description?: string | null
+          display_order?: number
+          event_id?: string
+          id?: string
+          image_urls?: string[]
+          is_active?: boolean
+          name?: string
+          organization_id?: string
+          unit_price?: number
+          updated_at?: string
+          variants?: Json
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_merchandise_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_merchandise_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_merchandise_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
         ]
@@ -980,6 +1299,13 @@ export type Database = {
           partner_type?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "event_partners_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "event_partners_event_id_fkey"
             columns: ["event_id"]
@@ -1063,6 +1389,13 @@ export type Database = {
             foreignKeyName: "event_registration_fields_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_registration_fields_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -1120,11 +1453,76 @@ export type Database = {
             foreignKeyName: "event_reminder_settings_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_reminder_settings_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
           {
             foreignKeyName: "event_reminder_settings_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      event_result_audit_logs: {
+        Row: {
+          action: string
+          actor_user_id: string
+          after_snapshot: Json | null
+          before_snapshot: Json | null
+          created_at: string
+          event_id: string
+          id: string
+          organization_id: string
+          result_batch_id: string | null
+        }
+        Insert: {
+          action: string
+          actor_user_id: string
+          after_snapshot?: Json | null
+          before_snapshot?: Json | null
+          created_at?: string
+          event_id: string
+          id?: string
+          organization_id: string
+          result_batch_id?: string | null
+        }
+        Update: {
+          action?: string
+          actor_user_id?: string
+          after_snapshot?: Json | null
+          before_snapshot?: Json | null
+          created_at?: string
+          event_id?: string
+          id?: string
+          organization_id?: string
+          result_batch_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_result_audit_logs_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_result_audit_logs_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_result_audit_logs_organization_id_fkey"
             columns: ["organization_id"]
             isOneToOne: false
             referencedRelation: "organizations"
@@ -1169,6 +1567,13 @@ export type Database = {
             foreignKeyName: "event_review_history_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_review_history_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -1207,6 +1612,13 @@ export type Database = {
             foreignKeyName: "event_routes_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_routes_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -1235,6 +1647,13 @@ export type Database = {
           scheduled_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "event_schedules_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "event_schedules_event_id_fkey"
             columns: ["event_id"]
@@ -1276,6 +1695,13 @@ export type Database = {
           to_status?: Database["public"]["Enums"]["event_lifecycle_status"]
         }
         Relationships: [
+          {
+            foreignKeyName: "event_status_history_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "event_status_history_event_id_fkey"
             columns: ["event_id"]
@@ -1326,6 +1752,13 @@ export type Database = {
           source_context?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "event_waiver_acceptances_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "event_waiver_acceptances_event_id_fkey"
             columns: ["event_id"]
@@ -1410,6 +1843,13 @@ export type Database = {
             foreignKeyName: "event_waivers_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "event_waivers_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -1429,9 +1869,9 @@ export type Database = {
           admin_removed_by: string | null
           appearance_settings: Json
           assembly_time: string | null
-          banner_url: string | null
           banner_position_x: number
           banner_position_y: number
+          banner_url: string | null
           banner_zoom: number
           created_at: string
           created_by: string | null
@@ -1443,9 +1883,9 @@ export type Database = {
           is_featured: boolean
           latitude: number | null
           lifecycle_status: Database["public"]["Enums"]["event_lifecycle_status"]
-          logo_url: string | null
           logo_position_x: number
           logo_position_y: number
+          logo_url: string | null
           logo_zoom: number
           longitude: number | null
           name: string
@@ -1454,11 +1894,11 @@ export type Database = {
           registration_availability: Database["public"]["Enums"]["registration_availability_status"]
           registration_closes_at: string | null
           registration_opens_at: string | null
+          registration_personal_fields: string[]
           review_feedback: string | null
           review_status: Database["public"]["Enums"]["event_review_status"]
           slug: string
-          social_links: Json | null
-          registration_personal_fields: string[]
+          social_links: Json
           start_time: string | null
           updated_at: string
           venue: string | null
@@ -1469,9 +1909,9 @@ export type Database = {
           admin_removed_by?: string | null
           appearance_settings?: Json
           assembly_time?: string | null
-          banner_url?: string | null
           banner_position_x?: number
           banner_position_y?: number
+          banner_url?: string | null
           banner_zoom?: number
           created_at?: string
           created_by?: string | null
@@ -1483,9 +1923,9 @@ export type Database = {
           is_featured?: boolean
           latitude?: number | null
           lifecycle_status?: Database["public"]["Enums"]["event_lifecycle_status"]
-          logo_url?: string | null
           logo_position_x?: number
           logo_position_y?: number
+          logo_url?: string | null
           logo_zoom?: number
           longitude?: number | null
           name: string
@@ -1494,11 +1934,11 @@ export type Database = {
           registration_availability?: Database["public"]["Enums"]["registration_availability_status"]
           registration_closes_at?: string | null
           registration_opens_at?: string | null
+          registration_personal_fields?: string[]
           review_feedback?: string | null
           review_status?: Database["public"]["Enums"]["event_review_status"]
           slug: string
-          social_links?: Json | null
-          registration_personal_fields?: string[]
+          social_links?: Json
           start_time?: string | null
           updated_at?: string
           venue?: string | null
@@ -1509,9 +1949,9 @@ export type Database = {
           admin_removed_by?: string | null
           appearance_settings?: Json
           assembly_time?: string | null
-          banner_url?: string | null
           banner_position_x?: number
           banner_position_y?: number
+          banner_url?: string | null
           banner_zoom?: number
           created_at?: string
           created_by?: string | null
@@ -1523,9 +1963,9 @@ export type Database = {
           is_featured?: boolean
           latitude?: number | null
           lifecycle_status?: Database["public"]["Enums"]["event_lifecycle_status"]
-          logo_url?: string | null
           logo_position_x?: number
           logo_position_y?: number
+          logo_url?: string | null
           logo_zoom?: number
           longitude?: number | null
           name?: string
@@ -1534,11 +1974,11 @@ export type Database = {
           registration_availability?: Database["public"]["Enums"]["registration_availability_status"]
           registration_closes_at?: string | null
           registration_opens_at?: string | null
+          registration_personal_fields?: string[]
           review_feedback?: string | null
           review_status?: Database["public"]["Enums"]["event_review_status"]
           slug?: string
-          social_links?: Json | null
-          registration_personal_fields?: string[]
+          social_links?: Json
           start_time?: string | null
           updated_at?: string
           venue?: string | null
@@ -1788,6 +2228,13 @@ export type Database = {
             foreignKeyName: "invoices_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoices_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -1810,6 +2257,183 @@ export type Database = {
             columns: ["registration_id"]
             isOneToOne: false
             referencedRelation: "registrations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      issue_report_attachments: {
+        Row: {
+          client_upload_id: string
+          created_at: string
+          id: string
+          message_id: string | null
+          mime_type: string
+          report_id: string
+          size_bytes: number
+          storage_path: string
+        }
+        Insert: {
+          client_upload_id: string
+          created_at?: string
+          id?: string
+          message_id?: string | null
+          mime_type: string
+          report_id: string
+          size_bytes: number
+          storage_path: string
+        }
+        Update: {
+          client_upload_id?: string
+          created_at?: string
+          id?: string
+          message_id?: string | null
+          mime_type?: string
+          report_id?: string
+          size_bytes?: number
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "issue_report_attachment_message_same_report"
+            columns: ["message_id", "report_id"]
+            isOneToOne: false
+            referencedRelation: "issue_report_messages"
+            referencedColumns: ["id", "report_id"]
+          },
+          {
+            foreignKeyName: "issue_report_attachments_report_id_fkey"
+            columns: ["report_id"]
+            isOneToOne: false
+            referencedRelation: "issue_reports"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      issue_report_messages: {
+        Row: {
+          author_id: string
+          author_role: string
+          body: string
+          created_at: string
+          id: string
+          idempotency_key: string
+          report_id: string
+        }
+        Insert: {
+          author_id: string
+          author_role: string
+          body: string
+          created_at?: string
+          id?: string
+          idempotency_key: string
+          report_id: string
+        }
+        Update: {
+          author_id?: string
+          author_role?: string
+          body?: string
+          created_at?: string
+          id?: string
+          idempotency_key?: string
+          report_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "issue_report_messages_report_id_fkey"
+            columns: ["report_id"]
+            isOneToOne: false
+            referencedRelation: "issue_reports"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      issue_reports: {
+        Row: {
+          admin_priority: string | null
+          category: string
+          contact_email: string
+          created_at: string
+          created_by: string
+          description: string
+          diagnostics: Json | null
+          event_id: string | null
+          event_name_snapshot: string | null
+          id: string
+          idempotency_key: string
+          impact: string
+          last_admin_reply_at: string | null
+          organizer_id: string
+          organizer_last_seen_at: string
+          resolved_at: string | null
+          status: string
+          ticket_no: number
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          admin_priority?: string | null
+          category: string
+          contact_email: string
+          created_at?: string
+          created_by: string
+          description: string
+          diagnostics?: Json | null
+          event_id?: string | null
+          event_name_snapshot?: string | null
+          id?: string
+          idempotency_key: string
+          impact?: string
+          last_admin_reply_at?: string | null
+          organizer_id: string
+          organizer_last_seen_at?: string
+          resolved_at?: string | null
+          status?: string
+          ticket_no?: number
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          admin_priority?: string | null
+          category?: string
+          contact_email?: string
+          created_at?: string
+          created_by?: string
+          description?: string
+          diagnostics?: Json | null
+          event_id?: string | null
+          event_name_snapshot?: string | null
+          id?: string
+          idempotency_key?: string
+          impact?: string
+          last_admin_reply_at?: string | null
+          organizer_id?: string
+          organizer_last_seen_at?: string
+          resolved_at?: string | null
+          status?: string
+          ticket_no?: number
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "issue_reports_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "issue_reports_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "issue_reports_organizer_id_fkey"
+            columns: ["organizer_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
         ]
@@ -2019,6 +2643,13 @@ export type Database = {
             foreignKeyName: "notifications_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -2048,6 +2679,38 @@ export type Database = {
             columns: ["source_announcement_id"]
             isOneToOne: false
             referencedRelation: "announcements"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      organization_integrations: {
+        Row: {
+          google_analytics_id: string | null
+          id: string
+          meta_pixel_id: string | null
+          organization_id: string
+          updated_at: string
+        }
+        Insert: {
+          google_analytics_id?: string | null
+          id?: string
+          meta_pixel_id?: string | null
+          organization_id: string
+          updated_at?: string
+        }
+        Update: {
+          google_analytics_id?: string | null
+          id?: string
+          meta_pixel_id?: string | null
+          organization_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "organization_integrations_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: true
+            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
         ]
@@ -2090,6 +2753,95 @@ export type Database = {
           },
         ]
       }
+      organization_payment_profiles: {
+        Row: {
+          account_holder_name: string
+          address_line1: string
+          address_line2: string | null
+          bank_account_number_encrypted: string
+          bank_account_number_last4: string
+          bank_address: string
+          bank_name: string
+          city: string
+          contact_phone: string
+          country_code: string
+          created_at: string
+          created_by: string | null
+          currency: string
+          id: string
+          notification_email: string
+          organization_id: string
+          payment_method: string
+          payout_frequency: string
+          postal_code: string
+          profile_name: string
+          state_province: string
+          swift_bic: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          account_holder_name: string
+          address_line1: string
+          address_line2?: string | null
+          bank_account_number_encrypted: string
+          bank_account_number_last4: string
+          bank_address: string
+          bank_name: string
+          city: string
+          contact_phone: string
+          country_code: string
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          id?: string
+          notification_email: string
+          organization_id: string
+          payment_method?: string
+          payout_frequency?: string
+          postal_code: string
+          profile_name: string
+          state_province: string
+          swift_bic: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          account_holder_name?: string
+          address_line1?: string
+          address_line2?: string | null
+          bank_account_number_encrypted?: string
+          bank_account_number_last4?: string
+          bank_address?: string
+          bank_name?: string
+          city?: string
+          contact_phone?: string
+          country_code?: string
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          id?: string
+          notification_email?: string
+          organization_id?: string
+          payment_method?: string
+          payout_frequency?: string
+          postal_code?: string
+          profile_name?: string
+          state_province?: string
+          swift_bic?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "organization_payment_profiles_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       organization_roles: {
         Row: {
           created_at: string
@@ -2111,17 +2863,40 @@ export type Database = {
         }
         Relationships: []
       }
-      organization_integrations: {
-        Row: { id: string; organization_id: string; google_analytics_id: string | null; meta_pixel_id: string | null; updated_at: string }
-        Insert: { id?: string; organization_id: string; google_analytics_id?: string | null; meta_pixel_id?: string | null; updated_at?: string }
-        Update: { id?: string; organization_id?: string; google_analytics_id?: string | null; meta_pixel_id?: string | null; updated_at?: string }
-        Relationships: [{ foreignKeyName: "organization_integrations_organization_id_fkey"; columns: ["organization_id"]; isOneToOne: true; referencedRelation: "organizations"; referencedColumns: ["id"] }]
-      }
       organization_validation_lists: {
-        Row: { id: string; organization_id: string; name: string; options: Json; created_at: string; updated_at: string }
-        Insert: { id?: string; organization_id: string; name: string; options?: Json; created_at?: string; updated_at?: string }
-        Update: { id?: string; organization_id?: string; name?: string; options?: Json; created_at?: string; updated_at?: string }
-        Relationships: [{ foreignKeyName: "organization_validation_lists_organization_id_fkey"; columns: ["organization_id"]; isOneToOne: false; referencedRelation: "organizations"; referencedColumns: ["id"] }]
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          options: Json
+          organization_id: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+          options?: Json
+          organization_id: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          options?: Json
+          organization_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "organization_validation_lists_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       organizations: {
         Row: {
@@ -2207,6 +2982,65 @@ export type Database = {
         }
         Relationships: []
       }
+      organizer_invitations: {
+        Row: {
+          accepted_at: string | null
+          account_setup_completed_at: string | null
+          auth_user_id: string | null
+          created_at: string
+          email: string
+          expires_at: string
+          id: string
+          invited_by: string | null
+          last_sent_at: string
+          organization_id: string | null
+          resend_count: number
+          revoked_at: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          accepted_at?: string | null
+          account_setup_completed_at?: string | null
+          auth_user_id?: string | null
+          created_at?: string
+          email: string
+          expires_at?: string
+          id?: string
+          invited_by?: string | null
+          last_sent_at?: string
+          organization_id?: string | null
+          resend_count?: number
+          revoked_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          accepted_at?: string | null
+          account_setup_completed_at?: string | null
+          auth_user_id?: string | null
+          created_at?: string
+          email?: string
+          expires_at?: string
+          id?: string
+          invited_by?: string | null
+          last_sent_at?: string
+          organization_id?: string | null
+          resend_count?: number
+          revoked_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "organizer_invitations_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       organizer_verifications: {
         Row: {
           business_name: string | null
@@ -2265,6 +3099,71 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      payment_fee_configuration_active: {
+        Row: {
+          configuration_version: number
+          singleton: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          configuration_version: number
+          singleton?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          configuration_version?: number
+          singleton?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "payment_fee_configuration_active_configuration_version_fkey"
+            columns: ["configuration_version"]
+            isOneToOne: false
+            referencedRelation: "payment_fee_configurations"
+            referencedColumns: ["version"]
+          },
+        ]
+      }
+      payment_fee_configurations: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          customer_pass_through_enabled: boolean
+          effective_at: string
+          fee_allocation: string
+          methods: Json
+          processing_fee_vat_bps: number
+          service_fee_per_paid_participant_cents: number
+          version: number
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          customer_pass_through_enabled?: boolean
+          effective_at?: string
+          fee_allocation?: string
+          methods: Json
+          processing_fee_vat_bps?: number
+          service_fee_per_paid_participant_cents?: number
+          version: number
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          customer_pass_through_enabled?: boolean
+          effective_at?: string
+          fee_allocation?: string
+          methods?: Json
+          processing_fee_vat_bps?: number
+          service_fee_per_paid_participant_cents?: number
+          version?: number
+        }
+        Relationships: []
       }
       payment_receipts: {
         Row: {
@@ -2358,6 +3257,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "payment_receipts_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "payment_receipts_event_id_fkey"
             columns: ["event_id"]
@@ -2457,6 +3363,13 @@ export type Database = {
             foreignKeyName: "payment_transactions_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payment_transactions_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -2552,6 +3465,13 @@ export type Database = {
             foreignKeyName: "payment_webhook_events_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payment_webhook_events_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -2587,71 +3507,116 @@ export type Database = {
       }
       payments: {
         Row: {
+          actual_net_amount: number | null
+          actual_processing_fee: number | null
           amount_due: number
           amount_paid: number
           amount_refunded: number
           checkout_url: string | null
           created_at: string
           currency: string
+          discount_amount: number
+          estimated_processing_fee: number | null
           event_id: string
           expires_at: string | null
           failure_code: string | null
           failure_message: string | null
+          fee_configuration_version: number | null
+          fee_settlement_status: string
           gateway: string
           gateway_customer_id: string | null
           gateway_payment_id: string | null
+          gross_amount_paid: number | null
           id: string
           idempotency_key: string | null
           metadata: Json
           organization_id: string
+          organizer_payable_amount: number | null
           paid_at: string | null
+          participant_count: number
+          payment_method: string | null
+          payout_fee: number | null
+          racedeck_gross_revenue: number | null
+          racedeck_net_revenue: number | null
+          racedeck_service_fee: number
           registration_id: string
+          registration_subtotal: number
           status: Database["public"]["Enums"]["payment_status"]
           updated_at: string
         }
         Insert: {
+          actual_net_amount?: number | null
+          actual_processing_fee?: number | null
           amount_due: number
           amount_paid?: number
           amount_refunded?: number
           checkout_url?: string | null
           created_at?: string
           currency?: string
+          discount_amount?: number
+          estimated_processing_fee?: number | null
           event_id: string
           expires_at?: string | null
           failure_code?: string | null
           failure_message?: string | null
+          fee_configuration_version?: number | null
+          fee_settlement_status?: string
           gateway: string
           gateway_customer_id?: string | null
           gateway_payment_id?: string | null
+          gross_amount_paid?: number | null
           id?: string
           idempotency_key?: string | null
           metadata?: Json
           organization_id: string
+          organizer_payable_amount?: number | null
           paid_at?: string | null
+          participant_count?: number
+          payment_method?: string | null
+          payout_fee?: number | null
+          racedeck_gross_revenue?: number | null
+          racedeck_net_revenue?: number | null
+          racedeck_service_fee?: number
           registration_id: string
+          registration_subtotal?: number
           status?: Database["public"]["Enums"]["payment_status"]
           updated_at?: string
         }
         Update: {
+          actual_net_amount?: number | null
+          actual_processing_fee?: number | null
           amount_due?: number
           amount_paid?: number
           amount_refunded?: number
           checkout_url?: string | null
           created_at?: string
           currency?: string
+          discount_amount?: number
+          estimated_processing_fee?: number | null
           event_id?: string
           expires_at?: string | null
           failure_code?: string | null
           failure_message?: string | null
+          fee_configuration_version?: number | null
+          fee_settlement_status?: string
           gateway?: string
           gateway_customer_id?: string | null
           gateway_payment_id?: string | null
+          gross_amount_paid?: number | null
           id?: string
           idempotency_key?: string | null
           metadata?: Json
           organization_id?: string
+          organizer_payable_amount?: number | null
           paid_at?: string | null
+          participant_count?: number
+          payment_method?: string | null
+          payout_fee?: number | null
+          racedeck_gross_revenue?: number | null
+          racedeck_net_revenue?: number | null
+          racedeck_service_fee?: number
           registration_id?: string
+          registration_subtotal?: number
           status?: Database["public"]["Enums"]["payment_status"]
           updated_at?: string
         }
@@ -2660,8 +3625,22 @@ export type Database = {
             foreignKeyName: "payments_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payments_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "payments_fee_configuration_version_fkey"
+            columns: ["fee_configuration_version"]
+            isOneToOne: false
+            referencedRelation: "payment_fee_configurations"
+            referencedColumns: ["version"]
           },
           {
             foreignKeyName: "payments_organization_id_fkey"
@@ -2747,6 +3726,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "platform_fees_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "platform_fees_event_id_fkey"
             columns: ["event_id"]
@@ -2870,6 +3856,13 @@ export type Database = {
             foreignKeyName: "promo_code_redemptions_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "promo_code_redemptions_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -2975,6 +3968,13 @@ export type Database = {
             foreignKeyName: "promo_codes_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "promo_codes_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -2992,6 +3992,7 @@ export type Database = {
           bib_prefix: string | null
           bib_range_end: number | null
           bib_range_start: number | null
+          category_group_name: string | null
           confirmed_count: number
           created_at: string
           cutoff_time: string | null
@@ -3004,16 +4005,16 @@ export type Database = {
           max_slots: number | null
           name: string
           registration_availability: Database["public"]["Enums"]["registration_availability_status"]
-          category_group_name: string | null
-          registration_opens_at: string | null
           registration_closes_at: string | null
           registration_fee: number
+          registration_opens_at: string | null
           updated_at: string
         }
         Insert: {
           bib_prefix?: string | null
           bib_range_end?: number | null
           bib_range_start?: number | null
+          category_group_name?: string | null
           confirmed_count?: number
           created_at?: string
           cutoff_time?: string | null
@@ -3026,16 +4027,16 @@ export type Database = {
           max_slots?: number | null
           name: string
           registration_availability?: Database["public"]["Enums"]["registration_availability_status"]
-          category_group_name?: string | null
-          registration_opens_at?: string | null
           registration_closes_at?: string | null
           registration_fee?: number
+          registration_opens_at?: string | null
           updated_at?: string
         }
         Update: {
           bib_prefix?: string | null
           bib_range_end?: number | null
           bib_range_start?: number | null
+          category_group_name?: string | null
           confirmed_count?: number
           created_at?: string
           cutoff_time?: string | null
@@ -3048,13 +4049,19 @@ export type Database = {
           max_slots?: number | null
           name?: string
           registration_availability?: Database["public"]["Enums"]["registration_availability_status"]
-          category_group_name?: string | null
-          registration_opens_at?: string | null
           registration_closes_at?: string | null
           registration_fee?: number
+          registration_opens_at?: string | null
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "race_categories_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "race_categories_event_id_fkey"
             columns: ["event_id"]
@@ -3096,7 +4103,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          bib_id?: string
+          bib_id?: string | null
           category_id?: string
           claim_method?: Database["public"]["Enums"]["race_kit_claim_method"]
           claimed_at?: string
@@ -3130,6 +4137,13 @@ export type Database = {
             columns: ["config_id"]
             isOneToOne: false
             referencedRelation: "race_kit_configs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "race_kit_claims_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
             referencedColumns: ["id"]
           },
           {
@@ -3188,6 +4202,13 @@ export type Database = {
             columns: ["category_id"]
             isOneToOne: false
             referencedRelation: "race_categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "race_kit_configs_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
             referencedColumns: ["id"]
           },
           {
@@ -3345,6 +4366,13 @@ export type Database = {
             foreignKeyName: "refunds_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "refunds_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -3456,7 +4484,92 @@ export type Database = {
             foreignKeyName: "registration_holds_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "registration_holds_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      registration_merchandise: {
+        Row: {
+          created_at: string
+          event_id: string
+          event_merchandise_id: string
+          id: string
+          item_name: string
+          line_total: number
+          organization_id: string
+          quantity: number
+          registration_id: string
+          unit_price: number
+          variant: string | null
+        }
+        Insert: {
+          created_at?: string
+          event_id: string
+          event_merchandise_id: string
+          id?: string
+          item_name: string
+          line_total: number
+          organization_id: string
+          quantity: number
+          registration_id: string
+          unit_price: number
+          variant?: string | null
+        }
+        Update: {
+          created_at?: string
+          event_id?: string
+          event_merchandise_id?: string
+          id?: string
+          item_name?: string
+          line_total?: number
+          organization_id?: string
+          quantity?: number
+          registration_id?: string
+          unit_price?: number
+          variant?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "registration_merchandise_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "registration_merchandise_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "registration_merchandise_event_merchandise_id_fkey"
+            columns: ["event_merchandise_id"]
+            isOneToOne: false
+            referencedRelation: "event_merchandise"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "registration_merchandise_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "registration_merchandise_registration_id_fkey"
+            columns: ["registration_id"]
+            isOneToOne: false
+            referencedRelation: "registrations"
             referencedColumns: ["id"]
           },
         ]
@@ -3640,6 +4753,13 @@ export type Database = {
             foreignKeyName: "registrations_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "registrations_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -3669,15 +4789,17 @@ export type Database = {
           imported_at: string
           imported_by: string
           invalid_row_count: number
+          is_superseded: boolean
           metadata: Json
           organization_id: string
           publication_status: Database["public"]["Enums"]["result_batch_publication_status"]
-          race_category_id: string | null
           published_at: string | null
           published_by: string | null
+          race_category_id: string | null
           row_count: number
           source_filename: string
           storage_reference: string | null
+          superseded_by_batch_id: string | null
           unmatched_row_count: number
           updated_at: string
           valid_row_count: number
@@ -3694,15 +4816,17 @@ export type Database = {
           imported_at?: string
           imported_by: string
           invalid_row_count?: number
+          is_superseded?: boolean
           metadata?: Json
           organization_id: string
           publication_status?: Database["public"]["Enums"]["result_batch_publication_status"]
-          race_category_id?: string | null
           published_at?: string | null
           published_by?: string | null
+          race_category_id?: string | null
           row_count?: number
           source_filename: string
           storage_reference?: string | null
+          superseded_by_batch_id?: string | null
           unmatched_row_count?: number
           updated_at?: string
           valid_row_count?: number
@@ -3719,15 +4843,17 @@ export type Database = {
           imported_at?: string
           imported_by?: string
           invalid_row_count?: number
+          is_superseded?: boolean
           metadata?: Json
           organization_id?: string
           publication_status?: Database["public"]["Enums"]["result_batch_publication_status"]
-          race_category_id?: string | null
           published_at?: string | null
           published_by?: string | null
+          race_category_id?: string | null
           row_count?: number
           source_filename?: string
           storage_reference?: string | null
+          superseded_by_batch_id?: string | null
           unmatched_row_count?: number
           updated_at?: string
           valid_row_count?: number
@@ -3740,7 +4866,21 @@ export type Database = {
             foreignKeyName: "result_batches_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "result_batches_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "result_batches_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
           {
@@ -3751,61 +4891,10 @@ export type Database = {
             referencedColumns: ["id"]
           },
           {
-            foreignKeyName: "result_batches_organization_id_fkey"
-            columns: ["organization_id"]
+            foreignKeyName: "result_batches_superseded_by_batch_id_fkey"
+            columns: ["superseded_by_batch_id"]
             isOneToOne: false
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
-      event_result_audit_logs: {
-        Row: {
-          action: string
-          actor_user_id: string
-          after_snapshot: Json | null
-          before_snapshot: Json | null
-          created_at: string
-          event_id: string
-          id: string
-          organization_id: string
-          result_batch_id: string | null
-        }
-        Insert: {
-          action: string
-          actor_user_id: string
-          after_snapshot?: Json | null
-          before_snapshot?: Json | null
-          created_at?: string
-          event_id: string
-          id?: string
-          organization_id: string
-          result_batch_id?: string | null
-        }
-        Update: {
-          action?: string
-          actor_user_id?: string
-          after_snapshot?: Json | null
-          before_snapshot?: Json | null
-          created_at?: string
-          event_id?: string
-          id?: string
-          organization_id?: string
-          result_batch_id?: string | null
-        }
-        Relationships: [
-          {
-            foreignKeyName: "event_result_audit_logs_event_id_fkey"
-            columns: ["event_id"]
-            isOneToOne: false
-            referencedRelation: "events"
-            referencedColumns: ["id"]
-          },
-          {
-            foreignKeyName: "event_result_audit_logs_organization_id_fkey"
-            columns: ["organization_id"]
-            isOneToOne: false
-            referencedRelation: "organizations"
+            referencedRelation: "result_batches"
             referencedColumns: ["id"]
           },
         ]
@@ -3904,6 +4993,13 @@ export type Database = {
             foreignKeyName: "results_event_id_fkey"
             columns: ["event_id"]
             isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "results_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
             referencedRelation: "events"
             referencedColumns: ["id"]
           },
@@ -3960,24 +5056,6 @@ export type Database = {
           },
         ]
       }
-      issue_reports: {
-        Row: { id: string; ticket_no: number; organizer_id: string; created_by: string; event_id: string | null; event_name_snapshot: string | null; category: string; impact: string; title: string; description: string; status: string; admin_priority: string | null; diagnostics: Json | null; contact_email: string; idempotency_key: string; last_admin_reply_at: string | null; organizer_last_seen_at: string; resolved_at: string | null; created_at: string; updated_at: string }
-        Insert: { id?: string; ticket_no?: number; organizer_id: string; created_by: string; event_id?: string | null; event_name_snapshot?: string | null; category: string; impact?: string; title: string; description: string; status?: string; admin_priority?: string | null; diagnostics?: Json | null; contact_email: string; idempotency_key: string; last_admin_reply_at?: string | null; organizer_last_seen_at?: string; resolved_at?: string | null; created_at?: string; updated_at?: string }
-        Update: { id?: string; ticket_no?: number; organizer_id?: string; created_by?: string; event_id?: string | null; event_name_snapshot?: string | null; category?: string; impact?: string; title?: string; description?: string; status?: string; admin_priority?: string | null; diagnostics?: Json | null; contact_email?: string; idempotency_key?: string; last_admin_reply_at?: string | null; organizer_last_seen_at?: string; resolved_at?: string | null; created_at?: string; updated_at?: string }
-        Relationships: []
-      }
-      issue_report_messages: {
-        Row: { id: string; report_id: string; author_role: string; author_id: string; body: string; idempotency_key: string; created_at: string }
-        Insert: { id?: string; report_id: string; author_role: string; author_id: string; body: string; idempotency_key: string; created_at?: string }
-        Update: { id?: string; report_id?: string; author_role?: string; author_id?: string; body?: string; idempotency_key?: string; created_at?: string }
-        Relationships: []
-      }
-      issue_report_attachments: {
-        Row: { id: string; report_id: string; message_id: string | null; client_upload_id: string; storage_path: string; mime_type: string; size_bytes: number; created_at: string }
-        Insert: { id?: string; report_id: string; message_id?: string | null; client_upload_id: string; storage_path: string; mime_type: string; size_bytes: number; created_at?: string }
-        Update: { id?: string; report_id?: string; message_id?: string | null; client_upload_id?: string; storage_path?: string; mime_type?: string; size_bytes?: number; created_at?: string }
-        Relationships: []
-      }
       support_cases: {
         Row: {
           assigned_staff_user_id: string | null
@@ -3994,8 +5072,8 @@ export type Database = {
           priority: Database["public"]["Enums"]["support_case_priority"]
           refund_id: string | null
           registration_id: string | null
-          requester_organization_id: string | null
           requester_email: string | null
+          requester_organization_id: string | null
           requester_user_id: string | null
           resolution_notes: string | null
           resolved_at: string | null
@@ -4018,8 +5096,8 @@ export type Database = {
           priority?: Database["public"]["Enums"]["support_case_priority"]
           refund_id?: string | null
           registration_id?: string | null
-          requester_organization_id?: string | null
           requester_email?: string | null
+          requester_organization_id?: string | null
           requester_user_id?: string | null
           resolution_notes?: string | null
           resolved_at?: string | null
@@ -4042,8 +5120,8 @@ export type Database = {
           priority?: Database["public"]["Enums"]["support_case_priority"]
           refund_id?: string | null
           registration_id?: string | null
-          requester_organization_id?: string | null
           requester_email?: string | null
+          requester_organization_id?: string | null
           requester_user_id?: string | null
           resolution_notes?: string | null
           resolved_at?: string | null
@@ -4052,6 +5130,13 @@ export type Database = {
           updated_at?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "support_cases_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: false
+            referencedRelation: "event_discovery"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "support_cases_event_id_fkey"
             columns: ["event_id"]
@@ -4143,9 +5228,118 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      event_discovery: {
+        Row: {
+          address: string | null
+          banner_url: string | null
+          event_date: string | null
+          id: string | null
+          is_featured: boolean | null
+          name: string | null
+          organization_id: string | null
+          registration_availability:
+            | Database["public"]["Enums"]["registration_availability_status"]
+            | null
+          registration_closes_at: string | null
+          registration_opens_at: string | null
+          slug: string | null
+          social_links: Json | null
+          venue: string | null
+        }
+        Insert: {
+          address?: string | null
+          banner_url?: string | null
+          event_date?: string | null
+          id?: string | null
+          is_featured?: boolean | null
+          name?: string | null
+          organization_id?: string | null
+          registration_availability?: never
+          registration_closes_at?: string | null
+          registration_opens_at?: string | null
+          slug?: string | null
+          social_links?: Json | null
+          venue?: string | null
+        }
+        Update: {
+          address?: string | null
+          banner_url?: string | null
+          event_date?: string | null
+          id?: string | null
+          is_featured?: boolean | null
+          name?: string | null
+          organization_id?: string | null
+          registration_availability?: never
+          registration_closes_at?: string | null
+          registration_opens_at?: string | null
+          slug?: string | null
+          social_links?: Json | null
+          venue?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "events_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Functions: {
+      accept_organizer_invitation: {
+        Args: {
+          p_auth_user_id: string
+          p_email: string
+          p_invitation_id: string
+        }
+        Returns: string
+      }
+      apply_refund_gateway_result: {
+        Args: {
+          p_failure_code?: string
+          p_failure_message?: string
+          p_gateway_refund_id: string
+          p_refund_id: string
+          p_status: Database["public"]["Enums"]["refund_status"]
+        }
+        Returns: {
+          amount: number
+          created_at: string
+          currency: string
+          event_id: string
+          failure_code: string | null
+          failure_message: string | null
+          gateway: string
+          gateway_refund_id: string | null
+          id: string
+          idempotency_key: string | null
+          organization_id: string
+          payment_id: string
+          processed_at: string | null
+          reason: string | null
+          registration_id: string
+          requested_by: string | null
+          status: Database["public"]["Enums"]["refund_status"]
+          transaction_id: string | null
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "refunds"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      apply_registration_validation_list: {
+        Args: { p_event_id: string; p_field_id: string; p_list_id: string }
+        Returns: number
+      }
+      archive_admin_event: {
+        Args: { p_actor_user_id: string; p_event_id: string }
+        Returns: undefined
+      }
       assign_bibs_bulk: {
         Args: {
           p_assigned_by: string
@@ -4154,10 +5348,106 @@ export type Database = {
         }
         Returns: string[]
       }
-      apply_registration_validation_list: {
-        Args: { p_event_id: string; p_field_id: string; p_list_id: string }
-        Returns: number
+      assign_manual_bib: {
+        Args: {
+          p_assigned_by: string
+          p_bib_number: number
+          p_event_id: string
+          p_registration_id: string
+        }
+        Returns: {
+          assigned_at: string | null
+          assigned_by: string | null
+          assignment_source:
+            | Database["public"]["Enums"]["bib_assignment_source"]
+            | null
+          bib_code: string
+          bib_number: number
+          category_id: string
+          created_at: string
+          event_id: string
+          id: string
+          metadata: Json
+          prefix: string | null
+          registration_id: string | null
+          released_at: string | null
+          released_by: string | null
+          status: Database["public"]["Enums"]["bib_status"]
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "bibs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
+      assign_missing_event_bibs: {
+        Args: { p_assigned_by: string; p_event_id: string }
+        Returns: Json
+      }
+      bib_management_page: {
+        Args: {
+          p_assignment_status?: string
+          p_category_id?: string
+          p_event_id: string
+          p_page?: number
+          p_page_size?: number
+          p_payment_status?: string
+          p_registration_type?: string
+          p_search?: string
+        }
+        Returns: Json
+      }
+      confirm_registration: {
+        Args: { p_registration_id: string }
+        Returns: boolean
+      }
+      create_refund_request: {
+        Args: {
+          p_amount: number
+          p_idempotency_key: string
+          p_payment_id: string
+          p_reason: string
+          p_requested_by: string
+        }
+        Returns: {
+          amount: number
+          created_at: string
+          currency: string
+          event_id: string
+          failure_code: string | null
+          failure_message: string | null
+          gateway: string
+          gateway_refund_id: string | null
+          id: string
+          idempotency_key: string | null
+          organization_id: string
+          payment_id: string
+          processed_at: string | null
+          reason: string | null
+          registration_id: string
+          requested_by: string | null
+          status: Database["public"]["Enums"]["refund_status"]
+          transaction_id: string | null
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "refunds"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      delete_admin_event: {
+        Args: { p_actor_user_id: string; p_event_id: string }
+        Returns: undefined
+      }
+      delete_organizer_draft_event: {
+        Args: { p_event_id: string; p_organization_id: string }
+        Returns: undefined
+      }
+      expire_stale_holds: { Args: never; Returns: number }
       grant_internal_user_roles: {
         Args: {
           p_actor_user_id: string
@@ -4166,11 +5456,6 @@ export type Database = {
         }
         Returns: undefined
       }
-      confirm_registration: {
-        Args: { p_registration_id: string }
-        Returns: boolean
-      }
-      expire_stale_holds: { Args: never; Returns: number }
       has_org_role: {
         Args: {
           org_id: string
@@ -4180,6 +5465,41 @@ export type Database = {
       }
       is_org_member: { Args: { org_id: string }; Returns: boolean }
       publish_event: { Args: { p_event_id: string }; Returns: string }
+      reassign_event_bib: {
+        Args: {
+          p_bib_id: string
+          p_bib_number: number
+          p_changed_by: string
+          p_confirm_claimed_correction?: boolean
+          p_event_id: string
+        }
+        Returns: {
+          assigned_at: string | null
+          assigned_by: string | null
+          assignment_source:
+            | Database["public"]["Enums"]["bib_assignment_source"]
+            | null
+          bib_code: string
+          bib_number: number
+          category_id: string
+          created_at: string
+          event_id: string
+          id: string
+          metadata: Json
+          prefix: string | null
+          registration_id: string | null
+          released_at: string | null
+          released_by: string | null
+          status: Database["public"]["Enums"]["bib_status"]
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "bibs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       redeem_promo_code: {
         Args: {
           p_category_id: string
@@ -4193,41 +5513,16 @@ export type Database = {
         }
         Returns: string
       }
+      registration_has_succeeded_payment: {
+        Args: { p_registration_id: string }
+        Returns: boolean
+      }
       release_registration_slot: {
         Args: {
           p_new_status: Database["public"]["Enums"]["registration_status"]
           p_registration_id: string
         }
         Returns: undefined
-      }
-      review_event: {
-        Args: {
-          p_event_id: string
-          p_decision: Database["public"]["Enums"]["event_review_status"]
-          p_feedback?: string | null
-        }
-        Returns: string
-      }
-      save_event_certificate_settings: {
-        Args: {
-          p_category_ids: string[]
-          p_event_id: string
-          p_organization_id: string
-          p_settings: Json
-          p_registration_ids: string[]
-        }
-        Returns: string
-      }
-      save_manual_result_group: {
-        Args: {
-          p_division: string
-          p_entries: Json
-          p_event_id: string
-          p_group_id: string | null
-          p_race_category_id: string
-          p_winner_limit: number
-        }
-        Returns: string
       }
       reserve_registration_slot: {
         Args: {
@@ -4239,6 +5534,18 @@ export type Database = {
         }
         Returns: string
       }
+      reverse_promo_redemption: {
+        Args: { p_payment_id: string; p_registration_id: string }
+        Returns: boolean
+      }
+      review_event: {
+        Args: {
+          p_decision: Database["public"]["Enums"]["event_review_status"]
+          p_event_id: string
+          p_feedback?: string
+        }
+        Returns: string
+      }
       revoke_internal_user_role: {
         Args: {
           p_actor_user_id: string
@@ -4247,14 +5554,69 @@ export type Database = {
         }
         Returns: undefined
       }
-      reverse_promo_redemption: {
-        Args: { p_payment_id: string; p_registration_id: string }
-        Returns: boolean
+      save_event_certificate_settings:
+        | {
+            Args: {
+              p_category_ids: string[]
+              p_event_id: string
+              p_organization_id: string
+              p_settings: Json
+            }
+            Returns: string
+          }
+        | {
+            Args: {
+              p_category_ids: string[]
+              p_event_id: string
+              p_organization_id: string
+              p_registration_ids?: string[]
+              p_settings: Json
+            }
+            Returns: string
+          }
+      save_manual_result_group: {
+        Args: {
+          p_division: string
+          p_entries: Json
+          p_event_id: string
+          p_group_id: string
+          p_race_category_id: string
+          p_winner_limit: number
+        }
+        Returns: string
       }
       submit_event_for_review: { Args: { p_event_id: string }; Returns: string }
       transition_manual_result_group: {
         Args: { p_action: string; p_group_id: string }
         Returns: Json
+      }
+      update_organization_member_audited: {
+        Args: {
+          p_actor_name: string
+          p_actor_role: string
+          p_actor_user_id: string
+          p_is_active: boolean
+          p_member_id: string
+          p_organization_id: string
+          p_restricted_event_ids: string[]
+          p_role: Database["public"]["Enums"]["organization_role"]
+          p_update_active: boolean
+          p_update_event_access: boolean
+          p_update_role: boolean
+        }
+        Returns: boolean
+      }
+      upsert_organization_member_audited: {
+        Args: {
+          p_actor_name: string
+          p_actor_role: string
+          p_actor_user_id: string
+          p_organization_id: string
+          p_restricted_event_ids: string[]
+          p_role: Database["public"]["Enums"]["organization_role"]
+          p_user_id: string
+        }
+        Returns: boolean
       }
       verify_certificate: {
         Args: { p_verification_token: string }
@@ -4326,7 +5688,6 @@ export type Database = {
         | "organizer_announcement"
         | "results_published"
         | "e_certificate_available"
-        | "issue_report"
         | "issue_report"
       event_lifecycle_status:
         | "draft"
@@ -4499,12 +5860,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends (DefaultSchemaTableNameOrOptions extends {
+  TableName extends DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never) = never,
+    : never = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -4528,11 +5889,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends (DefaultSchemaTableNameOrOptions extends {
+  TableName extends DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never) = never,
+    : never = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -4553,11 +5914,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends (DefaultSchemaTableNameOrOptions extends {
+  TableName extends DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never) = never,
+    : never = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -4578,11 +5939,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never) = never,
+    : never = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -4595,11 +5956,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never) = never,
+    : never = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -4854,3 +6215,4 @@ export const Constants = {
     },
   },
 } as const
+

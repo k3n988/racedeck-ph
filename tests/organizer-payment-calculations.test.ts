@@ -12,7 +12,7 @@ describe('organizer payment summaries', () => {
     ];
     expect(summarizeOrganizerPayments(payments)).toEqual({
       total_collected: 0.6,
-      organizer_revenue: 0.5,
+      organizer_revenue: 0.22,
       successful_payments: 3,
       pending_payments: 1,
       refunded_amount: 0.35,

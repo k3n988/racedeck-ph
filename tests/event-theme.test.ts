@@ -1,15 +1,49 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveAppearanceBackground, resolveBannerExtension } from '@/components/public/event-banner';
+import { bannerForegroundFitClass, resolveAppearanceBackground, resolveAppearanceForeground, resolveBannerExtension } from '@/components/public/event-banner';
 import {
   analyzeEventBanner,
   analyzeEventThemeSamples,
+  eventAccentCssVariables,
   getCachedEventBannerTheme,
   invalidateEventBannerTheme,
+  resolveEventAccent,
+  type EventTheme,
 } from '@/lib/public/event-theme';
 
 const WIDTH = 72;
 const HEIGHT = 18;
 type Rgb = [number, number, number];
+
+describe('shared event accent', () => {
+  it('uses RaceDeck orange until automatic banner analysis is available', () => {
+    expect(resolveEventAccent({ accent: { mode: 'automatic' } }, null).color).toBe('#ea580c');
+  });
+
+  it('uses the exact saved custom color and derives its shared tokens', () => {
+    const accent = resolveEventAccent({ accent: { mode: 'custom', color: '#2764d8' } }, null);
+    expect(accent.color).toBe('#2764d8');
+    expect(accent.foreground).toBe('#ffffff');
+    expect(accent.hover).not.toBe(accent.color);
+    expect(eventAccentCssVariables(accent)).toEqual({
+      '--event-accent': accent.color,
+      '--event-accent-foreground': accent.foreground,
+      '--event-accent-text': accent.text,
+      '--event-accent-hover': accent.hover,
+      '--event-accent-active': accent.active,
+      '--event-accent-muted': accent.muted,
+      '--event-accent-focus': accent.focus,
+    });
+  });
+
+  it('resolves the RaceDeck Default mode independently of banner colors', () => {
+    const theme = { accentColor: '#7847ad' } as EventTheme;
+    expect(resolveEventAccent({ accent: { mode: 'racedeck-default' } }, theme).color).toBe('#ea580c');
+  });
+
+  it('chooses a high-contrast foreground for mid-tone custom colors', () => {
+    expect(resolveEventAccent({ accent: { mode: 'custom', color: '#808080' } }, null).foreground).toBe('#000000');
+  });
+});
 
 function parseHex(hex: string): Rgb {
   return [1, 3, 5].map((index) => Number.parseInt(hex.slice(index, index + 2), 16)) as Rgb;
@@ -94,6 +128,23 @@ function chromaticBrandOnWhitePixels(brand: Rgb) {
   });
 }
 
+function backgroundWithSupportingBrand(background: string, accent: string) {
+  const backgroundRgb = parseHex(background);
+  const accentRgb = parseHex(accent);
+  return pixelsFor((x, y) => x >= 23 && x < 50 && y >= 4 && y < 14 ? accentRgb : backgroundRgb);
+}
+
+function posterStyleBanner(background: string, accent: string) {
+  const backgroundRgb = parseHex(background);
+  const accentRgb = parseHex(accent);
+  const white = parseHex('#ffffff');
+  return pixelsFor((x, y) => {
+    const inPanel = x >= 20 && x < 52 && y >= 4 && y < 14;
+    const inWhiteMark = inPanel && (x - 24) ** 2 + (y - 9) ** 2 < 2 ** 2;
+    return inWhiteMark ? white : inPanel ? accentRgb : backgroundRgb;
+  });
+}
+
 function channelChroma(hex: string) {
   const channels = parseHex(hex);
   return Math.max(...channels) - Math.min(...channels);
@@ -107,7 +158,7 @@ describe('adaptive event banner theme', () => {
 
   it('uses a readable charcoal background for predominantly black artwork', () => {
     const theme = themeFor(solid('#050505'));
-    expect(theme).toMatchObject({ mode: 'solid', pageBackground: '#303744', foregroundColor: '#ffffff' });
+    expect(theme).toMatchObject({ mode: 'deep', pageBackground: '#303744', foregroundColor: '#ffffff' });
   });
 
   it('selects solid brand-tinted backgrounds for blue and red artwork', () => {
@@ -132,43 +183,42 @@ describe('adaptive event banner theme', () => {
     expect(theme?.palette.some((color) => channelChroma(color) > 100)).toBe(true);
   });
 
-  it('selects a deep matching banner extension independently from the page background', () => {
+  it('uses the soft blurred banner extension independently from the page background', () => {
     const theme = themeFor(solid('#ed4c94'));
     expect(theme?.mode).toBe('solid');
-    expect(theme?.extension).toBe('deep');
-    expect(theme?.extensionBackground).toMatch(/^#[0-9a-f]{6}$/i);
-    expect(theme?.extensionBackground).not.toBe('#ed4c94');
+    expect(theme?.extension).toBe('blur');
+    expect(theme?.extensionBackground).toBe('#F5F7FA');
   });
 
-  it('keeps a neutral solid-color extension for uniform white artwork', () => {
+  it('uses the blurred extension mode for uniform white artwork', () => {
     const theme = themeFor(solid('#fafafa'));
-    expect(theme?.extension).toBe('solid');
-    expect(theme?.extensionBackground).toBe('#fafafa');
+    expect(theme?.extension).toBe('blur');
+    expect(theme?.extensionBackground).toBe('#F5F7FA');
   });
 
   it('can use a gradient extension while the separate page background remains solid', () => {
     const theme = themeFor(horizontalBands([parseHex('#173a87'), parseHex('#f3f4f6'), parseHex('#2a6a47')]));
-    expect(theme?.mode).toBe('solid');
-    expect(theme?.extension).toBe('gradient');
-    expect(theme?.extensionBackground).toMatch(/^linear-gradient\(90deg,/);
+    expect(theme?.pageBackground).not.toMatch(/^linear-gradient\(/);
+    expect(theme?.extension).toBe('blur');
+    expect(theme?.extensionBackground).toBe('#F5F7FA');
   });
 
   it('keeps off-white neutral artwork neutral even when it contains dark text', () => {
     const theme = themeFor(neutralPixels());
-    expect(theme?.mode).toBe('solid');
+    expect(theme?.mode).toBe('light');
     expect(theme?.pageBackground).toBe('#f5f6f8');
   });
 
   it('uses the light neutral fallback for white artwork', () => {
     const theme = themeFor(solid('#fafafa'));
-    expect(theme).toMatchObject({ mode: 'solid', pageBackground: '#f5f6f8' });
+    expect(theme).toMatchObject({ mode: 'light', pageBackground: '#f5f6f8' });
   });
 
   it('uses three ordered adaptive stops for a coherent orange-to-pink-to-purple banner', () => {
     const theme = themeFor(gradientPixels());
     expect(theme?.mode).toBe('gradient');
-    expect(theme?.extension).toBe('gradient');
-    expect(theme?.extensionBackground).toMatch(/^linear-gradient\(90deg,/);
+    expect(theme?.extension).toBe('blur');
+    expect(theme?.extensionBackground).toBe('#F5F7FA');
     expect(theme?.pageBackground).toMatch(/^linear-gradient\(110deg,/);
     const stops = Array.from(theme?.pageBackground.matchAll(/(#[0-9a-f]{6})\s+(\d+)%/gi) ?? [])
       .map((match) => ({ color: match[1].toLowerCase(), position: Number(match[2]) }));
@@ -185,9 +235,58 @@ describe('adaptive event banner theme', () => {
     expect(channelChroma(theme?.accentColor ?? '#ffffff')).toBeGreaterThan(60);
   });
 
+  it('uses a medium banner-derived automatic solid and contrast-safe foreground', () => {
+    const theme = themeFor(chromaticBrandOnWhitePixels(parseHex('#0758c9')));
+    expect(theme?.automaticBackground).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(theme?.automaticForegroundColor).toBe('#071b41');
+    expect(resolveAppearanceBackground({ page: { mode: 'automatic' } }, theme)).toBe(theme?.automaticBackground);
+    expect(resolveAppearanceForeground({ page: { mode: 'automatic' } }, theme)).toBe(theme?.automaticForegroundColor);
+    expect(resolveAppearanceForeground({ page: { mode: 'deep-adaptive' } }, theme)).toBe(theme?.foregroundColor);
+  });
+
   it('does not infer a page gradient from multicolored artwork without spatial progression', () => {
     const theme = themeFor(chromaticBrandOnWhitePixels(parseHex('#0758c9')));
     expect(theme?.mode).not.toBe('gradient');
+  });
+
+  it.each([
+    ['light blue Christmas artwork', '#bfe5fa', '#c51e35', 'light'],
+    ['light cyan nature artwork', '#bcece8', '#16834a', 'light'],
+    ['dark red Christmas artwork', '#9e1524', '#20a35a', 'deep'],
+    ['blue and gold artwork', '#174d9c', '#f4bd20', 'deep'],
+  ] as const)('separates the backdrop from a supporting accent in %s', (_label, background, expectedAccent, expectedMode) => {
+    const theme = themeFor(backgroundWithSupportingBrand(background, expectedAccent));
+    expect(theme?.mode).toBe(expectedMode);
+    expect(theme?.backgroundColor).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(theme?.accentColor).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(Math.abs(signedHueDelta(hueOf(background), hueOf(theme?.accentColor ?? '#000000')))).toBeGreaterThan(25);
+    expect(Math.abs(signedHueDelta(hueOf(expectedAccent), hueOf(theme?.accentColor ?? '#000000')))).toBeLessThan(20);
+    expect(theme?.pageBackground).not.toBe(theme?.accentColor);
+  });
+
+  it('keeps light artwork light and exposes separate solid and deep background variants', () => {
+    const theme = themeFor(backgroundWithSupportingBrand('#bfe5fa', '#c51e35'));
+    expect(theme?.lightBackground).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(theme?.solidBackground).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(theme?.deepBackground).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(theme?.lightBackground).not.toBe(theme?.deepBackground);
+    expect(theme?.pageBackground).toBe(theme?.lightBackground);
+  });
+
+  it('resolves page background modes from the artwork backdrop, independently from its accent', () => {
+    const theme = themeFor(backgroundWithSupportingBrand('#bfe5fa', '#c51e35'));
+    const deepBackground = resolveAppearanceBackground({ page: { mode: 'deep-adaptive' } }, theme);
+    expect(Math.abs(signedHueDelta(hueOf(theme?.backgroundColor ?? '#000000'), hueOf(deepBackground)))).toBeLessThan(12);
+    expect(Math.abs(signedHueDelta(hueOf(theme?.accentColor ?? '#000000'), hueOf(deepBackground)))).toBeGreaterThan(25);
+    expect(resolveAppearanceBackground({ page: { mode: 'solid-adaptive' } }, theme)).toBe(theme?.solidBackground);
+  });
+
+  it('keeps a dark red poster backdrop deep while extracting a separate green support accent', () => {
+    const theme = themeFor(posterStyleBanner('#9e1524', '#20a35a'));
+    expect(theme?.mode).toBe('deep');
+    expect(hueOf(theme?.backgroundColor ?? '#000000')).toBeGreaterThan(340);
+    expect(hueOf(theme?.accentColor ?? '#000000')).toBeGreaterThan(100);
+    expect(theme?.pageBackground).toBe(theme?.deepBackground);
   });
 
   it('uses the exact organizer-selected color for both solid banner extensions', () => {
@@ -210,13 +309,34 @@ describe('adaptive event banner theme', () => {
 
   it('uses automatic extension suppression only while automatic mode is selected', () => {
     const theme = themeFor(photoPixels());
+    expect(resolveBannerExtension({ banner: { mode: 'automatic' } }, theme, { fillsViewport: false }).mode).toBe('blur');
     expect(resolveBannerExtension({ banner: { mode: 'automatic' } }, theme, { fillsViewport: true }).mode).toBe('none');
     expect(resolveBannerExtension({ banner: { mode: 'blurred-image' } }, theme, { fillsViewport: true }).mode).toBe('blur');
   });
 
+  it('uses the adaptive color under manual blur without changing automatic extension styling', () => {
+    const theme = themeFor(photoPixels());
+    const manual = resolveBannerExtension({ banner: { mode: 'blurred-image' } }, theme, { fillsViewport: false });
+    const automatic = resolveBannerExtension({ banner: { mode: 'automatic' } }, theme, { fillsViewport: false });
+    expect(manual).toEqual({ mode: 'blur', background: theme?.automaticBackground });
+    expect(automatic).toEqual({ mode: 'blur', background: theme?.extensionBackground });
+  });
+
+  it.each([
+    ['portrait artwork', 2, 3],
+    ['landscape artwork', 3, 1],
+  ])('keeps the complete sharp foreground for %s at %sx%s aspect ratio', (_label, width, height) => {
+    expect(width / height).toBeGreaterThan(0);
+    const fit = bannerForegroundFitClass(false);
+    expect(fit).toContain('object-contain');
+    expect(fit).toContain('w-auto');
+    expect(fit).not.toContain('object-cover');
+    expect(fit).not.toContain('aspect-');
+  });
+
   it('resolves every page background mode independently', () => {
     const theme = themeFor(horizontalBands([parseHex('#173a87'), parseHex('#f3f4f6'), parseHex('#2a6a47')]));
-    expect(resolveAppearanceBackground({ page: { mode: 'automatic' } }, theme)).toBe(theme?.pageBackground);
+    expect(resolveAppearanceBackground({ page: { mode: 'automatic' } }, theme)).toBe(theme?.automaticBackground);
     expect(resolveAppearanceBackground({ page: { mode: 'solid-adaptive' } }, theme)).toMatch(/^#[0-9a-f]{6}$/i);
     expect(resolveAppearanceBackground({ page: { mode: 'adaptive-gradient' } }, theme)).toMatch(/^linear-gradient\(/);
     expect(resolveAppearanceBackground({ page: { mode: 'deep-adaptive' } }, theme)).toMatch(/^#[0-9a-f]{6}$/i);

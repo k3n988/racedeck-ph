@@ -48,7 +48,7 @@ describe('admin event review endpoint', () => {
     expect(mocks.rpc).toHaveBeenCalledWith('review_event', {
       p_event_id: eventId,
       p_decision: 'approved',
-      p_feedback: null,
+      p_feedback: undefined,
     });
   });
 });

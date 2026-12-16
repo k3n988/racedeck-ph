@@ -1,17 +1,116 @@
-export type EventThemeMode = 'solid' | 'deep' | 'gradient';
+export type EventThemeMode = 'light' | 'solid' | 'deep' | 'gradient';
 export type BannerExtensionMode = 'none' | 'solid' | 'deep' | 'gradient' | 'blur';
 
 export type EventTheme = {
   mode: EventThemeMode;
   accentColor: string;
+  backgroundColor: string;
+  lightBackground: string;
+  solidBackground: string;
+  deepBackground: string;
+  automaticBackground: string;
+  automaticForegroundColor: string;
   pageBackground: string;
   foregroundColor: string;
   extension: BannerExtensionMode;
   extensionBackground: string;
   palette: string[];
+  backgroundPalette: string[];
+  accentPalette: string[];
   imageWidth: number;
   imageHeight: number;
 };
+
+export type EventAccentMode = 'automatic' | 'racedeck-default' | 'custom';
+export type EventAccentSettings = { mode: EventAccentMode; color?: string };
+export type EventAccentTokens = {
+  color: string;
+  foreground: string;
+  text: string;
+  hover: string;
+  active: string;
+  muted: string;
+  focus: string;
+};
+export type EventAccentCssVariables = {
+  '--event-accent': string;
+  '--event-accent-foreground': string;
+  '--event-accent-text': string;
+  '--event-accent-hover': string;
+  '--event-accent-active': string;
+  '--event-accent-muted': string;
+  '--event-accent-focus': string;
+};
+
+export const RACEDECK_DEFAULT_ACCENT = '#ea580c';
+
+/** Resolve one event accent for public pages, preview, and registration. */
+export function resolveEventAccent(settings: unknown, theme: EventTheme | null): EventAccentTokens {
+  const accent = settings && typeof settings === 'object'
+    ? (settings as { accent?: Partial<EventAccentSettings> }).accent
+    : undefined;
+  const custom = accent?.mode === 'custom' && accent.color && /^#[\da-f]{6}$/i.test(accent.color)
+    ? accent.color.toLowerCase()
+    : undefined;
+  const color = accent?.mode === 'racedeck-default'
+    ? RACEDECK_DEFAULT_ACCENT
+    : custom ?? (accent?.mode === 'automatic' || !accent?.mode
+      ? validHex(theme?.accentColor) ?? RACEDECK_DEFAULT_ACCENT
+      : RACEDECK_DEFAULT_ACCENT);
+  const rgb = parseHex(color);
+  const foregroundCandidates = ['#ffffff', '#071b41', '#000000'] as const;
+  const foreground = foregroundCandidates
+    .map((candidate) => ({ color: candidate, contrast: contrastRatio(rgb, parseHex(candidate)) }))
+    .sort((left, right) => right.contrast - left.contrast)[0].color;
+  return {
+    color,
+    foreground,
+    text: accentTextColor(color),
+    hover: adjustAccent(color, -0.08),
+    active: adjustAccent(color, -0.15),
+    muted: blendHex(color, '#ffffff', 0.88),
+    focus: color,
+  };
+}
+
+export function eventAccentCssVariables(tokens: EventAccentTokens): EventAccentCssVariables {
+  return {
+    '--event-accent': tokens.color,
+    '--event-accent-foreground': tokens.foreground,
+    '--event-accent-text': tokens.text,
+    '--event-accent-hover': tokens.hover,
+    '--event-accent-active': tokens.active,
+    '--event-accent-muted': tokens.muted,
+    '--event-accent-focus': tokens.focus,
+  };
+}
+
+function validHex(value?: string | null): string | undefined {
+  return value && /^#[\da-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
+}
+
+function parseHex(hex: string): RGB {
+  return {
+    r: Number.parseInt(hex.slice(1, 3), 16),
+    g: Number.parseInt(hex.slice(3, 5), 16),
+    b: Number.parseInt(hex.slice(5, 7), 16),
+  };
+}
+
+function adjustAccent(hex: string, amount: number) {
+  const { h, s, l } = rgbToHsl(parseHex(hex));
+  return toHex(hslToRgb(h, s, Math.max(0, Math.min(1, l + amount))));
+}
+
+function blendHex(foreground: string, background: string, backgroundShare: number) {
+  const front = parseHex(foreground);
+  const back = parseHex(background);
+  return toHex({
+    r: Math.round(front.r * (1 - backgroundShare) + back.r * backgroundShare),
+    g: Math.round(front.g * (1 - backgroundShare) + back.g * backgroundShare),
+    b: Math.round(front.b * (1 - backgroundShare) + back.b * backgroundShare),
+  });
+}
 
 type RGB = { r: number; g: number; b: number };
 type ColorBucket = { color: RGB; count: number };
@@ -32,6 +131,9 @@ type ImageAnalysis = {
   centerStripShare: number;
   rightEdge: RGB;
   rightEdgeShare: number;
+  borderColor: RGB;
+  borderShare: number;
+  borderGlobalShare: number;
   bottomEdge: RGB;
   dominantShare: number;
   entropy: number;
@@ -93,15 +195,21 @@ function toHex({ r, g, b }: RGB) {
 function themedBackground(color: RGB, mode: EventThemeMode) {
   const { h, s, l } = rgbToHsl(color);
   if (isNearNeutral(color)) {
-    if (mode === 'deep') return l < 0.3 ? '#414852' : '#858b95';
+    if (mode === 'deep') return l < 0.3 ? '#303744' : '#343d4b';
+    if (mode === 'light') return l < 0.2 ? '#f1f3f6' : '#f5f6f8';
     if (l < 0.2) return '#303744';
     if (l > 0.88) return '#f5f6f8';
     return toHex(hslToRgb(h, 0.12, 0.78));
   }
+  if (mode === 'light') {
+    return toHex(hslToRgb(h, Math.min(0.42, Math.max(0.12, s * 0.48)), Math.max(0.88, l)));
+  }
   const saturation = mode === 'deep'
-    ? Math.min(0.68, Math.max(0.5, s * 0.82))
-    : Math.min(0.68, Math.max(0.52, s * 0.86));
-  const lightness = mode === 'deep' ? 0.62 : 0.64;
+    ? Math.min(0.78, Math.max(0.48, s * 0.9))
+    : Math.min(0.72, Math.max(0.42, s * 0.82));
+  const lightness = mode === 'deep'
+    ? Math.min(0.38, Math.max(0.25, l * 0.72))
+    : Math.min(0.74, Math.max(0.52, l));
   return toHex(hslToRgb(h, saturation, lightness));
 }
 
@@ -257,6 +365,13 @@ function analyzePixelBuffer(width: number, height: number, pixels: Uint8ClampedA
   const leftEdge = dominantColorInRegion(pixels, width, height, (x) => x < edgeWidth);
   const centerStrip = dominantColorInRegion(pixels, width, height, (x) => x >= centerStart && x < centerEnd);
   const rightEdge = dominantColorInRegion(pixels, width, height, (x) => x >= width - edgeWidth);
+  const borderThicknessX = Math.max(1, Math.ceil(width * 0.1));
+  const borderThicknessY = Math.max(1, Math.ceil(height * 0.12));
+  const border = dominantColorInRegion(pixels, width, height, (x, y) =>
+    x < borderThicknessX || x >= width - borderThicknessX || y < borderThicknessY || y >= height - borderThicknessY,
+  );
+  const borderGlobalShare = colors.reduce((share, bucket) =>
+    share + (rgbDistance(bucket.color, border.color) <= 56 ? bucket.count : 0), 0) / visiblePixels;
   return {
     width: imageWidth,
     height: imageHeight,
@@ -267,6 +382,9 @@ function analyzePixelBuffer(width: number, height: number, pixels: Uint8ClampedA
     centerStripShare: centerStrip.share,
     rightEdge: rightEdge.color,
     rightEdgeShare: rightEdge.share,
+    borderColor: border.color,
+    borderShare: border.share,
+    borderGlobalShare,
     bottomEdge: averagePixels(pixels, width, height, (_x, y) => y >= height - bottomHeight),
     dominantShare: colors[0]?.count / visiblePixels || 0,
     entropy,
@@ -276,14 +394,6 @@ function analyzePixelBuffer(width: number, height: number, pixels: Uint8ClampedA
 
 function rgbDistance(left: RGB, right: RGB) {
   return Math.sqrt((left.r - right.r) ** 2 + (left.g - right.g) ** 2 + (left.b - right.b) ** 2);
-}
-
-function midpointColor(left: RGB, right: RGB): RGB {
-  return {
-    r: Math.round((left.r + right.r) / 2),
-    g: Math.round((left.g + right.g) / 2),
-    b: Math.round((left.b + right.b) / 2),
-  };
 }
 
 function signedHueDistance(from: number, to: number) {
@@ -312,60 +422,20 @@ function hasCoherentHorizontalGradient(analysis: ImageAnalysis) {
     && (centerIsDistinct ? hueProgression : edgeHueDistance >= 42);
 }
 
-function hasUsefulExtensionGradient(analysis: ImageAnalysis) {
-  const stableStrips = analysis.dominantShare >= 0.22
-    && analysis.leftEdgeShare >= 0.24
-    && analysis.centerStripShare >= 0.24
-    && analysis.rightEdgeShare >= 0.24;
-  const horizontalVariation = rgbDistance(analysis.leftEdge, analysis.centerStrip)
-    + rgbDistance(analysis.centerStrip, analysis.rightEdge);
-  return stableStrips && horizontalVariation >= 100
-    && rgbDistance(analysis.leftEdge, analysis.rightEdge) >= 54;
+function chooseBannerExtension() {
+  // The actual artwork is rendered as a soft, enlarged background layer by
+  // EventBanner. Keep the fallback under that layer neutral and unobtrusive.
+  return { extension: 'blur' as const, extensionBackground: '#F5F7FA' };
 }
 
-function deepExtensionColor(color: RGB) {
-  const { h, s, l } = rgbToHsl(color);
-  const deepLightness = l < 0.28 ? Math.max(0.2, l * 0.86) : Math.min(0.42, Math.max(0.27, l * 0.62));
-  return toHex(hslToRgb(h, Math.min(0.78, Math.max(0.38, s)), deepLightness));
-}
+const AUTOMATIC_PAGE_FALLBACK = '#F5F7FA';
 
-function chooseBannerExtension(analysis: ImageAnalysis, chromaticShare: number) {
-  const edgeHueDifference = Math.abs(signedHueDistance(rgbToHsl(analysis.leftEdge).h, rgbToHsl(analysis.rightEdge).h));
-  const leftHsl = rgbToHsl(analysis.leftEdge);
-  const rightHsl = rgbToHsl(analysis.rightEdge);
-  const edgeDistance = rgbDistance(analysis.leftEdge, analysis.rightEdge);
-  const uniformEdges = edgeDistance < 46 || (edgeDistance < 90 && edgeHueDifference < 24
-    && analysis.leftEdgeShare >= 0.24 && analysis.rightEdgeShare >= 0.24);
-  const neutralEdges = isNearNeutral(analysis.leftEdge) && isNearNeutral(analysis.rightEdge);
-  const coherentBrandEdges = uniformEdges && !neutralEdges
-    && leftHsl.s >= 0.3 && rightHsl.s >= 0.3 && edgeHueDifference < 44;
-  const photographic = analysis.entropy > 0.68 && analysis.dominantShare < 0.3 && chromaticShare >= 0.12;
-  const brandColor = coherentBrandEdges
-    ? midpointColor(analysis.leftEdge, analysis.rightEdge)
-    : analysis.colors.find((bucket) => rgbToHsl(bucket.color).s >= 0.3)?.color ?? analysis.leftEdge;
-
-  // Extension selection is intentionally independent from the page background
-  // mode: page tone is selected below from the broader banner palette.
-  if (hasCoherentHorizontalGradient(analysis) || hasUsefulExtensionGradient(analysis)) {
-    const gradient = `linear-gradient(90deg, ${toHex(analysis.leftEdge)} 0%, ${toHex(analysis.centerStrip)} 50%, ${toHex(analysis.rightEdge)} 100%)`;
-    return { extension: 'gradient' as const, extensionBackground: gradient };
-  }
-  if (photographic) {
-    return { extension: 'blur' as const, extensionBackground: toHex(midpointColor(analysis.leftEdge, analysis.rightEdge)) };
-  }
-  if (coherentBrandEdges && (leftHsl.l >= 0.36 || rightHsl.l >= 0.36)) {
-    return { extension: 'deep' as const, extensionBackground: deepExtensionColor(brandColor) };
-  }
-  if (uniformEdges || neutralEdges) {
-    return { extension: 'solid' as const, extensionBackground: toHex(midpointColor(analysis.leftEdge, analysis.rightEdge)) };
-  }
-  if (analysis.entropy > 0.56 && chromaticShare >= 0.14) {
-    return { extension: 'blur' as const, extensionBackground: toHex(midpointColor(analysis.leftEdge, analysis.rightEdge)) };
-  }
-  if (chromaticShare >= 0.2 && Math.max(leftHsl.s, rightHsl.s) >= 0.3) {
-    return { extension: 'deep' as const, extensionBackground: deepExtensionColor(brandColor) };
-  }
-  return { extension: 'solid' as const, extensionBackground: toHex(midpointColor(analysis.leftEdge, analysis.rightEdge)) };
+function automaticAdaptiveBackground(color?: RGB) {
+  if (!color) return AUTOMATIC_PAGE_FALLBACK;
+  const { h, s } = rgbToHsl(color);
+  // Keep the banner hue while placing the backdrop in a medium range so it
+  // reads as a coordinated brand surface without becoming dark or muddy.
+  return toHex(hslToRgb(h, Math.min(0.64, Math.max(0.42, s * 0.72)), 0.60));
 }
 
 function colorPriority(bucket: ColorBucket, totalPixels: number, preferBrandColors: boolean) {
@@ -378,6 +448,42 @@ function colorPriority(bucket: ColorBucket, totalPixels: number, preferBrandColo
   const highlightPenalty = l > 0.96 ? 0.35 : 1;
   const deepBlackPenalty = l < 0.035 ? 0.7 : 1;
   return share * saturationWeight * highlightPenalty * deepBlackPenalty;
+}
+
+function distinctHexPalette(colors: RGB[], limit = 8, minimumDistance = 42) {
+  const result: RGB[] = [];
+  for (const color of colors) {
+    if (!result.some((existing) => rgbDistance(existing, color) < minimumDistance)) result.push(color);
+    if (result.length >= limit) break;
+  }
+  return result.map(toHex);
+}
+
+function saturatedBackgroundVariation(color: RGB) {
+  const { h, s } = rgbToHsl(color);
+  return hslToRgb(h, Math.min(0.62, Math.max(0.34, s)), 0.72);
+}
+
+function accentWithWhiteContrast(color: RGB) {
+  const { h, s, l } = rgbToHsl(color);
+  let candidate = color;
+  let lightness = l;
+  while (contrastRatio(candidate, { r: 255, g: 255, b: 255 }) < 3 && lightness > 0.24) {
+    lightness -= 0.045;
+    candidate = hslToRgb(h, Math.max(s, 0.42), lightness);
+  }
+  return toHex(candidate);
+}
+
+function accentTextColor(hex: string) {
+  const { h, s, l } = rgbToHsl(parseHex(hex));
+  let candidate = parseHex(hex);
+  let lightness = l;
+  while (contrastRatio(candidate, { r: 255, g: 255, b: 255 }) < 4.5 && lightness > 0.16) {
+    lightness -= 0.035;
+    candidate = hslToRgb(h, Math.max(s, 0.42), lightness);
+  }
+  return contrastRatio(candidate, { r: 255, g: 255, b: 255 }) >= 4.5 ? toHex(candidate) : '#071b41';
 }
 
 function chooseTheme(analysis: ImageAnalysis): EventTheme {
@@ -393,26 +499,95 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
     .filter((bucket) => bucket.count / Math.max(1, totalPixels) >= 0.025)
     .sort((left, right) => colorPriority(right, totalPixels, preferBrandColors) - colorPriority(left, totalPixels, preferBrandColors));
   const selectedColors = rankedColors.length ? rankedColors : analysis.colors;
-  const primary = selectedColors[0]?.color ?? { r: 59, g: 79, b: 105 };
-  const primaryHsl = rgbToHsl(primary);
-  const primaryShare = selectedColors[0]?.count / Math.max(1, totalPixels) || analysis.dominantShare;
-  const complex = analysis.entropy > 0.68 && primaryShare < 0.28 && chromaticShare >= 0.16;
-  const primaryIsNeutral = isNearNeutral(primary);
-  const veryBright = !primaryIsNeutral && analysis.averageBrightness > 0.78 && primaryHsl.s > 0.14;
+  const globalBackground = analysis.colors[0]?.color ?? { r: 59, g: 79, b: 105 };
+  const borderIsRepresentative = analysis.borderShare >= 0.2 && analysis.borderGlobalShare >= 0.12;
+  const background = borderIsRepresentative ? analysis.borderColor : globalBackground;
+  const backgroundHsl = rgbToHsl(background);
+  const backgroundHue = backgroundHsl.h;
+
+  // Find a supporting foreground brand color separately from the large-area
+  // backdrop. Prefer actual image clusters with a distinct hue, then darken a
+  // pastel accent only enough to remain visible on the white content cards.
+  const accentCandidates = chromaticClusters
+    .filter((bucket) => bucket.count / Math.max(1, totalPixels) >= 0.015)
+    .map((bucket) => {
+      const { h, s, l } = rgbToHsl(bucket.color);
+      const hueSeparation = Math.abs(signedHueDistance(backgroundHue, h));
+      const backgroundLike = hueSeparation < 20 && rgbDistance(bucket.color, background) < 88;
+      const share = bucket.count / Math.max(1, totalPixels);
+      const score = share * (0.65 + s) * (hueSeparation >= 28 ? 1.4 : 0.72) * (l >= 0.18 && l <= 0.82 ? 1.08 : 0.82);
+      return { bucket, score, backgroundLike };
+    });
+  const nonBackgroundAccents = accentCandidates.filter(({ backgroundLike }) => !backgroundLike);
+  const rankedAccents = (nonBackgroundAccents.length ? nonBackgroundAccents : accentCandidates)
+    .sort((left, right) => right.score - left.score);
+  const rawAccent = rankedAccents[0]?.bucket.color ?? selectedColors[0]?.color ?? background;
+  const accentIsNeutral = isNearNeutral(rawAccent);
+  const accentColor = !rankedAccents.length
+    ? RACEDECK_DEFAULT_ACCENT
+    : accentIsNeutral
+      ? rgbToHsl(rawAccent).l < 0.2 ? '#303744' : '#64748b'
+      : accentWithWhiteContrast(rawAccent);
+
+  // Select a reliable chromatic cluster for the soft automatic page tint.
+  // Ignore near-black, near-white, and muddy/neutral clusters; retain the
+  // neutral fallback when the artwork offers no suitable brand color.
+  const automaticBackgroundColor = chromaticClusters
+    .filter((bucket) => {
+      const { s, l } = rgbToHsl(bucket.color);
+      const share = bucket.count / Math.max(1, totalPixels);
+      const isMuddyNeutral = s < 0.24 || (rgbToHsl(bucket.color).h >= 12 && rgbToHsl(bucket.color).h <= 52 && s < 0.38);
+      return share >= 0.025 && s >= 0.24 && l >= 0.12 && l <= 0.9 && !isMuddyNeutral;
+    })
+    .sort((left, right) => colorPriority(right, totalPixels, true) - colorPriority(left, totalPixels, true))[0]?.color;
+  const automaticBackground = automaticAdaptiveBackground(automaticBackgroundColor);
+  const automaticForegroundColor = foregroundFor([parseHex(automaticBackground)]);
+
+  // Strongly saturated, low-lightness backdrops often belong to dense poster
+  // artwork. Treat them as deep even when the poster is mostly one red/blue
+  // field and its entropy is low; entropy alone misses those designs.
+  const darkCinematic = backgroundHsl.l <= 0.34
+    || (backgroundHsl.s >= 0.68 && backgroundHsl.l <= 0.42)
+    || (backgroundHsl.s >= 0.68 && backgroundHsl.l <= 0.48 && analysis.entropy >= 0.48);
+  const complexDarkArtwork = analysis.entropy > 0.68 && analysis.dominantShare < 0.3
+    && chromaticShare >= 0.16 && analysis.averageBrightness < 0.58;
+  const lightIdentity = backgroundHsl.l >= 0.72;
   const spatialGradient = hasCoherentHorizontalGradient(analysis);
   const mode: EventThemeMode = spatialGradient
     ? 'gradient'
-    : complex || veryBright
+    : darkCinematic || complexDarkArtwork
       ? 'deep'
-      : 'solid';
+      : lightIdentity
+        ? 'light'
+        : 'solid';
 
-  const accentColor = primaryIsNeutral
-    ? primaryHsl.l < 0.2 ? '#303744' : '#64748b'
-    : toHex(primary);
+  const { extension, extensionBackground } = chooseBannerExtension();
 
-  const { extension, extensionBackground } = chooseBannerExtension(analysis, chromaticShare);
-
-  const palette = selectedColors.slice(0, 6).map((bucket) => toHex(bucket.color));
+  const neutralClusters = analysis.colors.filter(({ color }) => isNearNeutral(color));
+  const extractedBrandColors = chromaticClusters
+    .slice()
+    .sort((left, right) => colorPriority(right, totalPixels, true) - colorPriority(left, totalPixels, true))
+    .map(({ color }) => color);
+  const palette = distinctHexPalette([
+    background,
+    ...selectedColors.map((bucket) => bucket.color),
+    ...extractedBrandColors,
+    ...neutralClusters.map((bucket) => bucket.color),
+  ]);
+  const backgroundPalette = distinctHexPalette([
+    parseHex(themedBackground(background, 'light')),
+    saturatedBackgroundVariation(background),
+    parseHex(themedBackground(background, 'solid')),
+    parseHex(themedBackground(background, 'deep')),
+    ...extractedBrandColors.slice(0, 4).map(saturatedBackgroundVariation),
+    ...(mode === 'gradient' ? gradientStops(analysis) : []),
+    ...neutralClusters.slice(0, 3).map(({ color }) => color),
+    { r: 241, g: 245, b: 249 },
+  ], 8, 32);
+  const accentPalette = distinctHexPalette([
+    accentColor,
+    ...rankedAccents.map(({ bucket }) => accentWithWhiteContrast(bucket.color)),
+  ].map(parseHex), 8, 38);
   if (mode === 'gradient') {
     const stops = gradientStops(analysis);
     const themedStops = stops.map((color) => themedBackground(color, 'solid'));
@@ -422,6 +597,12 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
     return {
       mode,
       accentColor,
+      backgroundColor: toHex(background),
+      lightBackground: themedBackground(background, 'light'),
+      solidBackground: themedBackground(background, 'solid'),
+      deepBackground: themedBackground(background, 'deep'),
+      automaticBackground,
+      automaticForegroundColor,
       pageBackground,
       foregroundColor: foregroundFor(themedStops.map((color) => ({
         r: Number.parseInt(color.slice(1, 3), 16),
@@ -431,6 +612,8 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
       extension,
       extensionBackground,
       palette,
+      backgroundPalette,
+      accentPalette,
       imageWidth: analysis.width,
       imageHeight: analysis.height,
     };
@@ -439,9 +622,15 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
   return {
     mode,
     accentColor,
-    pageBackground: themedBackground(primary, mode),
+    backgroundColor: toHex(background),
+    lightBackground: themedBackground(background, 'light'),
+    solidBackground: themedBackground(background, 'solid'),
+    deepBackground: themedBackground(background, 'deep'),
+    automaticBackground,
+    automaticForegroundColor,
+    pageBackground: themedBackground(background, mode),
     foregroundColor: foregroundFor([(() => {
-      const color = themedBackground(primary, mode);
+      const color = themedBackground(background, mode);
       return {
         r: Number.parseInt(color.slice(1, 3), 16),
         g: Number.parseInt(color.slice(3, 5), 16),
@@ -451,6 +640,8 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
     extension,
     extensionBackground,
     palette,
+    backgroundPalette,
+    accentPalette,
     imageWidth: analysis.width,
     imageHeight: analysis.height,
   };

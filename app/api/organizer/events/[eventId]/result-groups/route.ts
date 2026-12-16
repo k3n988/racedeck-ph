@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -78,7 +79,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   if (!event) return NextResponse.json({ error: 'Event not found' }, { status: 404 });
   const internal = context.internalRoles.includes('admin') || context.internalRoles.includes('super_admin');
   if (!internal && !(await hasPermission(event.organization_id, 'upload_results', event.id))) return NextResponse.json({ error: 'Saving results requires upload_results permission' }, { status: 403 });
-  const { data, error } = await supabase.rpc('save_manual_result_group', { p_event_id: event.id, p_group_id: body.group_id ?? null, p_race_category_id: body.race_category_id, p_division: body.division!, p_winner_limit: body.winner_limit!, p_entries: body.entries });
+  const { data, error } = await supabase.rpc('save_manual_result_group', { p_event_id: event.id, p_group_id: body.group_id ?? crypto.randomUUID(), p_race_category_id: body.race_category_id, p_division: body.division!, p_winner_limit: body.winner_limit!, p_entries: body.entries });
   if (error) {
     console.error('Manual result group save failed', error);
     return NextResponse.json({ error: 'Results could not be saved. Check the category, participant assignments, and rankings, then try again.' }, { status: 409 });
