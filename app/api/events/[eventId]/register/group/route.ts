@@ -16,7 +16,8 @@ import { hasVariantSlots, loadVariantUsage, variantUsageKey } from '@/lib/events
 import { DEFAULT_PERSONAL_INFORMATION_FIELDS } from '@/lib/registration-form/personal-information-fields';
 import { findRegistrantMissingHealthConsent } from '@/lib/registrations/privacy-consent';
 import { RACEDECK_TERMS_VERSION } from '@/lib/legal/document-versions';
-import { getActivePaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
+import { getActivePaymentFeeConfig, getEnabledCheckoutMethods } from '@/lib/payments/fee-configuration.repository';
+import { readRaceKitDeliveryRates } from '@/lib/events/race-kit-delivery';
 
 const participantSchema = z.object({
   category_id: z.string().uuid(),
@@ -28,6 +29,7 @@ const participantSchema = z.object({
     locality: z.string().trim().max(200).default(''),
     address: z.string().trim().max(500).default(''),
     instructions: z.string().trim().max(500).default(''),
+    deliveryRateId: z.string().max(64).default(''),
   }).optional(),
   merchandise: z.array(z.object({ item_id: z.string().uuid(), quantity: z.number().int().min(1).max(5), variant: z.string().max(80).nullable() })).max(20).default([]),
   accept_waiver: z.boolean().default(false),
@@ -36,7 +38,7 @@ const participantSchema = z.object({
 const schema = z.object({
   registrants: z.array(participantSchema).min(1).max(10),
   promo_code: z.string().trim().min(3).max(64).optional(),
-  payment_method: z.enum(['qrph', 'paymaya', 'gcash']).default('qrph'),
+  payment_method: z.enum(['qrph', 'paymaya', 'gcash', 'card']).default('qrph'),
   idempotency_key: z.string().trim().min(16).max(120),
   accept_platform_terms: z.boolean().default(false),
   acknowledge_privacy_notice: z.boolean().default(false),
@@ -88,6 +90,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   if (registrantMissingHealthConsent >= 0) return NextResponse.json({ error: `Registrant ${registrantMissingHealthConsent + 1}: separate consent is required to submit health information.` }, { status: 400 });
 
   const kitSlotRequests: Array<{ itemId: string; itemName: string; variant: string; quantity: number; slots: number | null; registrantIndex: number }> = [];
+  const deliveryRateByRegistrant: Array<{ id: string; name: string; description: string; price_cents: number } | null> = [];
+  let deliveryTotalCents = 0;
 
   for (let index = 0; index < registrants.length; index += 1) {
     const registrant = registrants[index];
@@ -140,11 +144,25 @@ export async function POST(request: Request, { params }: { params: { eventId: st
         if (selectedOption) kitSlotRequests.push({ itemId: id, itemName: item.item_name, variant: selected, quantity: item.quantity ?? 1, slots: selectedOption.slots, registrantIndex: index + 1 });
       }
     }
-    const deliverySelected = items.some((item) => item.item_name.trim().toLocaleLowerCase() === 'race kit claiming' && registrant.race_kit_selections[item.id]?.toLocaleLowerCase().includes('delivery'));
+    const deliveryItem = items.find((item) => item.item_name.trim().toLocaleLowerCase() === 'race kit claiming' && registrant.race_kit_selections[item.id]?.toLocaleLowerCase().includes('delivery'));
+    const deliverySelected = Boolean(deliveryItem);
     if (deliverySelected) {
       const delivery = registrant.delivery_details;
       const missing = !delivery?.contactPerson || !delivery.mobileNumber || !delivery.locality || !delivery.address;
       if (missing) return NextResponse.json({ error: `Registrant ${index + 1}: complete the required race kit delivery details` }, { status: 400 });
+      const details = deliveryItem?.details && typeof deliveryItem.details === 'object' && !Array.isArray(deliveryItem.details) ? deliveryItem.details as Record<string, unknown> : {};
+      const rates = readRaceKitDeliveryRates(details.delivery_rates);
+      if (rates.length > 0) {
+        const selectedRate = rates.find((rate) => rate.id === delivery?.deliveryRateId);
+        if (!selectedRate) return NextResponse.json({ error: `Registrant ${index + 1}: choose a valid delivery area and fee` }, { status: 400 });
+        deliveryRateByRegistrant[index] = selectedRate;
+        deliveryTotalCents += selectedRate.price_cents;
+      } else {
+        deliveryRateByRegistrant[index] = null;
+      }
+    } else {
+      if (registrant.delivery_details?.deliveryRateId) return NextResponse.json({ error: `Registrant ${index + 1}: a delivery area was selected without choosing race kit delivery` }, { status: 400 });
+      deliveryRateByRegistrant[index] = null;
     }
   }
 
@@ -189,27 +207,16 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   const priceByCategoryId = new Map((categories ?? []).map((category) => [category.id, getCategoryPricing(category).amount]));
   const categoryTotal = registrants.reduce((sum, row) => sum + Number(priceByCategoryId.get(row.category_id) ?? 0), 0);
   const merchandiseTotal = (merchandiseByRegistrant as Array<NonNullable<(typeof merchandiseByRegistrant)[number]>>).flat().reduce((sum, line) => sum + line.line_total, 0);
-  const subtotal = Math.round((categoryTotal + merchandiseTotal) * 100) / 100;
+  const deliveryTotal = deliveryTotalCents / 100;
+  const subtotal = Math.round((categoryTotal + merchandiseTotal + deliveryTotal) * 100) / 100;
   const paidParticipantCount = registrants.filter((row) => Number(priceByCategoryId.get(row.category_id) ?? 0) > 0).length;
   const feeConfig = await getActivePaymentFeeConfig();
   if (!feeConfig) return NextResponse.json({ error: 'Registration payments are unavailable until the local fee configuration migration has been applied.' }, { status: 503 });
-  const methodTypes: Record<string, string> = {
-    qrph: 'qrph', gcash: 'gcash', maya: 'paymaya', grabpay: 'grab_pay', shopeepay: 'shopee_pay',
-    local_card: 'card', international_card: 'card', billease: 'billease', direct_online_banking: 'dob',
-  };
-  const enabledMethods = Object.entries(feeConfig.methods)
-    .filter(([id, method]) => id !== 'qrph_instant' && method.enabled && methodTypes[id]);
-  const providerMethodGroups = new Map<string, Array<{ id: string; permitted: boolean }>>();
-  for (const [id, method] of enabledMethods) {
-    const providerMethod = methodTypes[id];
-    const members = providerMethodGroups.get(providerMethod) ?? [];
-    members.push({ id, permitted: method.customerPassThroughPermitted });
-    providerMethodGroups.set(providerMethod, members);
-  }
-  const enabledPaymentMethodTypes = Array.from(providerMethodGroups.entries())
-    .filter(([, methods]) => feeConfig.allocation !== 'customer_pass_through' || (feeConfig.customerPassThroughEnabled && methods.every((method) => method.permitted)))
-    .map(([providerMethod]) => providerMethod);
+  const enabledPaymentMethodTypes = getEnabledCheckoutMethods(feeConfig);
   const passOnFees = feeConfig.allocation === 'customer_pass_through' && feeConfig.customerPassThroughEnabled;
+  if (!enabledPaymentMethodTypes.includes(paymentMethod)) {
+    return NextResponse.json({ error: 'That payment method is currently unavailable. Please choose another method.' }, { status: 409 });
+  }
   if (process.env.PAYMONGO_SECRET_KEY && enabledPaymentMethodTypes.length === 0) {
     return NextResponse.json({ error: 'No PayMongo payment methods have been approved and enabled for this merchant yet.' }, { status: 503 });
   }
@@ -268,7 +275,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     // The payment itself does not expire while the gateway is unconfigured.
     // Slot holds remain short-lived so unpaid entries cannot reserve capacity indefinitely.
     expires_at: process.env.PAYMONGO_SECRET_KEY ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null,
-    metadata: { checkout_group_id: groupId, registration_ids: registrations.map((row) => row.id), registration_amount: subtotal, category_amount: categoryTotal, merchandise_amount: merchandiseTotal, merchandise_items: (merchandiseByRegistrant as Array<NonNullable<(typeof merchandiseByRegistrant)[number]>>).flat().map((line) => ({ item_name: line.item_name, variant: line.variant, quantity: line.quantity, line_total: line.line_total })), participants: registrations.map((row) => ({ registration_id: row.id, registration_number: row.registration_number, name: `${row.first_name} ${row.last_name}`, category: categoryById.get(row.category_id)?.name, category_amount: Number(priceByCategoryId.get(row.category_id) ?? 0) })), payment_method: paymentMethod, processing_fee: 0, platform_fee: initialFeeQuote.serviceFeeCents / 100, discount_amount: 0, total_amount: initialFeeQuote.totalPayableCents / 100, fee_configuration_version: feeConfig.version, participant_count: paidParticipantCount, fee_allocation: feeConfig.allocation, pass_on_fees_requested: passOnFees, processing_fee_estimates: initialFeeQuote.processingFeeEstimates },
+    metadata: { checkout_group_id: groupId, registration_ids: registrations.map((row) => row.id), registration_amount: subtotal, category_amount: categoryTotal, merchandise_amount: merchandiseTotal, delivery_amount: deliveryTotal, delivery_charges: deliveryRateByRegistrant.flatMap((rate, index) => rate ? [{ participant_index: index + 1, rate_id: rate.id, area: rate.name, description: rate.description, amount: rate.price_cents / 100 }] : []), merchandise_items: (merchandiseByRegistrant as Array<NonNullable<(typeof merchandiseByRegistrant)[number]>>).flat().map((line) => ({ item_name: line.item_name, variant: line.variant, quantity: line.quantity, line_total: line.line_total })), participants: registrations.map((row) => ({ registration_id: row.id, registration_number: row.registration_number, name: `${row.first_name} ${row.last_name}`, category: categoryById.get(row.category_id)?.name, category_amount: Number(priceByCategoryId.get(row.category_id) ?? 0) })), payment_method: paymentMethod, processing_fee: 0, platform_fee: initialFeeQuote.serviceFeeCents / 100, discount_amount: 0, total_amount: initialFeeQuote.totalPayableCents / 100, fee_configuration_version: feeConfig.version, participant_count: paidParticipantCount, fee_allocation: feeConfig.allocation, pass_on_fees_requested: passOnFees, processing_fee_estimates: initialFeeQuote.processingFeeEstimates },
   }).select('id').single();
   if (paymentError || !payment) { await rollback(); return NextResponse.json({ error: 'Secure checkout could not be initialized' }, { status: 500 }); }
   paymentId = payment.id;
@@ -281,7 +288,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     const discount = Number(redemption?.discount_amount ?? 0);
     const feeParticipantCount = feeBearingParticipantCount(Math.round(subtotal * 100), Math.round(discount * 100), paidParticipantCount);
     const feeQuote = calculatePaymentFeeQuote({ registrationSubtotalCents: Math.round(subtotal * 100), discountCents: Math.round(discount * 100), participantCount: feeParticipantCount }, feeConfig);
-    const { error: pricingError } = await admin.from('payments').update({ amount_due: feeQuote.totalPayableCents / 100, registration_subtotal: subtotal, discount_amount: feeQuote.discountCents / 100, participant_count: feeParticipantCount, racedeck_service_fee: feeQuote.serviceFeeCents / 100, fee_configuration_version: Number(feeConfig.version), metadata: { checkout_group_id: groupId, registration_ids: registrations.map((row) => row.id), registration_amount: subtotal, category_amount: categoryTotal, merchandise_amount: merchandiseTotal, merchandise_items: (merchandiseByRegistrant as Array<NonNullable<(typeof merchandiseByRegistrant)[number]>>).flat().map((line) => ({ item_name: line.item_name, variant: line.variant, quantity: line.quantity, line_total: line.line_total })), participants: registrations.map((row) => ({ registration_id: row.id, registration_number: row.registration_number, name: `${row.first_name} ${row.last_name}`, category: categoryById.get(row.category_id)?.name, category_amount: Number(priceByCategoryId.get(row.category_id) ?? 0) })), payment_method: paymentMethod, processing_fee: 0, platform_fee: feeQuote.serviceFeeCents / 100, discount_amount: feeQuote.discountCents / 100, total_amount: feeQuote.totalPayableCents / 100, fee_configuration_version: feeConfig.version, participant_count: feeParticipantCount, fee_allocation: feeConfig.allocation, pass_on_fees_requested: passOnFees, processing_fee_estimates: feeQuote.processingFeeEstimates } }).eq('id', payment.id);
+    const { error: pricingError } = await admin.from('payments').update({ amount_due: feeQuote.totalPayableCents / 100, registration_subtotal: subtotal, discount_amount: feeQuote.discountCents / 100, participant_count: feeParticipantCount, racedeck_service_fee: feeQuote.serviceFeeCents / 100, fee_configuration_version: Number(feeConfig.version), metadata: { checkout_group_id: groupId, registration_ids: registrations.map((row) => row.id), registration_amount: subtotal, category_amount: categoryTotal, merchandise_amount: merchandiseTotal, delivery_amount: deliveryTotal, delivery_charges: deliveryRateByRegistrant.flatMap((rate, index) => rate ? [{ participant_index: index + 1, rate_id: rate.id, area: rate.name, description: rate.description, amount: rate.price_cents / 100 }] : []), merchandise_items: (merchandiseByRegistrant as Array<NonNullable<(typeof merchandiseByRegistrant)[number]>>).flat().map((line) => ({ item_name: line.item_name, variant: line.variant, quantity: line.quantity, line_total: line.line_total })), participants: registrations.map((row) => ({ registration_id: row.id, registration_number: row.registration_number, name: `${row.first_name} ${row.last_name}`, category: categoryById.get(row.category_id)?.name, category_amount: Number(priceByCategoryId.get(row.category_id) ?? 0) })), payment_method: paymentMethod, processing_fee: 0, platform_fee: feeQuote.serviceFeeCents / 100, discount_amount: feeQuote.discountCents / 100, total_amount: feeQuote.totalPayableCents / 100, fee_configuration_version: feeConfig.version, participant_count: feeParticipantCount, fee_allocation: feeConfig.allocation, pass_on_fees_requested: passOnFees, processing_fee_estimates: feeQuote.processingFeeEstimates } }).eq('id', payment.id);
     if (pricingError) { await rollback(); return NextResponse.json({ error: 'Checkout pricing could not be saved' }, { status: 500 }); }
   }
 
@@ -296,13 +303,15 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     const categoryKits = (kits ?? []).filter((kit) => kit.category_id === registrant.category_id || kit.category_id === null);
     const kitItemNames = new Map(categoryKits.flatMap((kit) => kit.race_kit_items ?? []).map((kitItem) => [kitItem.id, kitItem.item_name]));
     const selectedKits = Object.entries(registrant.race_kit_selections).map(([itemId, variant]) => ({ item_id: itemId, item_name: kitItemNames.get(itemId) ?? null, variant: String(variant) }));
+    const selectedDeliveryRate = deliveryRateByRegistrant[index];
     const { error: activityError } = await admin.from('registration_activity').insert({ registration_id: registration.id, action: 'created', actor: userId, metadata: {
       checkout_group_id: groupId,
       registrant_number: index + 1,
       race_kit_selections: selectedKits,
       delivery_details: registrant.delivery_details && Object.values(registrant.delivery_details).some(Boolean) ? registrant.delivery_details : null,
-      privacy_notice_acknowledgment: { acknowledged: true, notice_version: '2026-12-16-draft', purpose: 'Record that the registration submitter was shown the Privacy Notice before submitting participant information.', acknowledged_at: waiverAcceptedAt },
-      sensitive_information_consent: Object.entries(registrant.answers).some(([fieldId, value]) => healthFieldIds.has(fieldId) && value.trim()) ? { accepted: true, consent_version: '2026-12-16-draft', purpose: 'Event safety and emergency response for this event; available to the organizer and authorized event personnel.', accepted_at: waiverAcceptedAt } : null,
+      delivery_rate: selectedDeliveryRate ? { id: selectedDeliveryRate.id, name: selectedDeliveryRate.name, description: selectedDeliveryRate.description, amount: selectedDeliveryRate.price_cents / 100 } : null,
+      privacy_notice_acknowledgment: { acknowledged: true, notice_version: '2026-12-16', purpose: 'Record that the registration submitter was shown the Privacy Notice before submitting participant information.', acknowledged_at: waiverAcceptedAt },
+      sensitive_information_consent: Object.entries(registrant.answers).some(([fieldId, value]) => healthFieldIds.has(fieldId) && value.trim()) ? { accepted: true, consent_version: '2026-12-16', purpose: 'Event safety and emergency response for this event; available to the organizer and authorized event personnel.', accepted_at: waiverAcceptedAt } : null,
       participant_waiver_acceptance: { accepted: true, event_id: event.id, registration_id: registration.id, waiver_id: waiver?.id ?? null, waiver_version: waiver?.version ?? 1, accepted_at: waiverAcceptedAt },
       platform_terms_acceptance: { accepted: true, terms_version: RACEDECK_TERMS_VERSION, document_path: '/legal/terms', event_id: event.id, registration_id: registration.id, accepted_at: waiverAcceptedAt },
     } });
@@ -322,7 +331,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   try {
     const amount = Number((await admin.from('payments').select('amount_due').eq('id', payment.id).single()).data?.amount_due ?? subtotal);
     const returnPath = `/events/${event.id}`;
-    const checkout = await new PayMongoProvider().createCheckout({ amount, currency: 'PHP', description: `${event.name} · ${registrations.length} participant${registrations.length === 1 ? '' : 's'}`, reference: registrations[promoAnchorIndex].registration_number, successUrl: `${process.env.NEXT_PUBLIC_SITE_URL ?? new URL(request.url).origin}${returnPath}`, cancelUrl: `${process.env.NEXT_PUBLIC_SITE_URL ?? new URL(request.url).origin}${returnPath}`, paymentMethod, paymentMethodTypes: enabledPaymentMethodTypes, passOnFees });
+    const checkout = await new PayMongoProvider().createCheckout({ amount, currency: 'PHP', description: `${event.name} · ${registrations.length} participant${registrations.length === 1 ? '' : 's'}`, reference: registrations[promoAnchorIndex].registration_number, successUrl: `${process.env.NEXT_PUBLIC_SITE_URL ?? new URL(request.url).origin}${returnPath}`, cancelUrl: `${process.env.NEXT_PUBLIC_SITE_URL ?? new URL(request.url).origin}${returnPath}`, paymentMethod, paymentMethodTypes: [paymentMethod], passOnFees });
     const { error: saveError } = await admin.from('payments').update({ gateway_payment_id: checkout.gatewayPaymentId, checkout_url: checkout.checkoutUrl }).eq('id', payment.id);
     if (saveError) throw saveError;
     if (holds.length) {

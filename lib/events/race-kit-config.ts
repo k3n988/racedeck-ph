@@ -9,12 +9,20 @@ const variantOptionSchema = z.union([
   }),
 ]);
 
+const deliveryRateSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  name: z.string().trim().min(1).max(100),
+  description: z.string().trim().min(1).max(240),
+  price_cents: z.number().int().min(0).max(100_000_000),
+});
+
 const detailsSchema = z.object({
   kind: z.enum(['product', 'text_inclusion']).optional(),
   description: z.string().max(1000).nullable().optional(),
   variants: z.array(variantOptionSchema).max(41).optional(),
   product_image_urls: z.array(z.string().url()).max(8).optional(),
   reference_image_url: z.string().url().nullable().optional(),
+  delivery_rates: z.array(deliveryRateSchema).max(30).optional(),
 }).passthrough();
 
 export const raceKitItemSchema = z.object({

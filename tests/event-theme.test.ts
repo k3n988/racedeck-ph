@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bannerForegroundFitClass, resolveAppearanceBackground, resolveAppearanceForeground, resolveBannerExtension, shouldCoverAutomaticBanner } from '@/components/public/event-banner';
-import { bannerFrameStyle, eventBannerAspectRatioForWidth, eventBannerHeightForWidth } from '@/lib/events/banner-frame';
+import { bannerFrameStyle, eventBannerAspectRatioForWidth, eventBannerHeightForWidth, EVENT_BANNER_MAX_WIDTH } from '@/lib/events/banner-frame';
 import {
   analyzeEventBanner,
   analyzeEventThemeSamples,
@@ -332,7 +332,7 @@ describe('adaptive event banner theme', () => {
   });
 
   it.each([390, 1024, 1920])('shares the public hero crop frame for a %spx viewport', (width) => {
-    expect(eventBannerAspectRatioForWidth(width)).toBeCloseTo(width / eventBannerHeightForWidth(width));
+    expect(eventBannerAspectRatioForWidth(width)).toBeCloseTo(Math.min(width, EVENT_BANNER_MAX_WIDTH) / eventBannerHeightForWidth(width));
     expect(bannerFrameStyle({ x: 72, y: 36, zoom: 1.2 })).toEqual({
       objectPosition: '72% 36%',
       transformOrigin: '72% 36%',

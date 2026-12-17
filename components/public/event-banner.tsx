@@ -18,6 +18,8 @@ type EventBannerProps = {
   topLeftContent?: ReactNode;
   variant?: 'full' | 'contained';
   appearanceSettings?: unknown;
+  coverOnMobile?: boolean;
+  forceCover?: boolean;
 };
 
 const fallbackBackground = '#F5F7FA';
@@ -121,6 +123,8 @@ export function EventBanner({
   topLeftContent,
   variant = 'full',
   appearanceSettings,
+  coverOnMobile = false,
+  forceCover = false,
 }: EventBannerProps) {
   // Keep the server and hydration render identical; runtime-only cached colors
   // are applied in the effect below before starting any new image analysis.
@@ -226,7 +230,9 @@ export function EventBanner({
     ? 'scale-[1.08] object-cover opacity-25 blur-[10px]'
     : 'scale-[1.18] object-cover blur-[clamp(8px,0.65vw,12px)]';
   const blurExtensionActive = Boolean(extension === 'blur' && imageReady && failedExtensionUrl !== displayBannerUrl);
-  const foregroundFit = coverAutomaticBanner ? 'h-full w-full object-cover' : bannerForegroundFitClass(Boolean(posterFallback));
+  const foregroundFit = forceCover || coverAutomaticBanner
+    ? 'h-full w-full object-cover'
+    : `${bannerForegroundFitClass(Boolean(posterFallback))}${coverOnMobile && !posterFallback ? ' max-sm:h-full max-sm:max-h-full max-sm:w-full max-sm:max-w-full max-sm:object-cover max-sm:p-0' : ''}`;
   const sectionClass = variant === 'full'
     ? 'relative isolate left-1/2 w-screen max-w-[100vw] -translate-x-1/2 overflow-hidden'
     : 'relative isolate w-full overflow-hidden';

@@ -1,4 +1,4 @@
-export type CheckoutPaymentMethod = 'qrph' | 'paymaya' | 'gcash';
+export type CheckoutPaymentMethod = 'qrph' | 'paymaya' | 'gcash' | 'card';
 export type CheckoutRequest = { amount: number; currency: string; description: string; reference: string; successUrl: string; cancelUrl: string; paymentMethod?: CheckoutPaymentMethod; paymentMethodTypes?: string[]; passOnFees?: boolean };
 export type CheckoutResult = { gatewayPaymentId: string; checkoutUrl: string };
 export type RefundRequest = { gatewayPaymentId: string; amount: number; reason: 'duplicate' | 'fraudulent' | 'requested_by_customer' | 'others'; notes: string; idempotencyKey: string };

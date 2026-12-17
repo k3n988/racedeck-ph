@@ -7,8 +7,10 @@ import { ChevronDown, PackageCheck, Plus } from 'lucide-react';
 import { parseVariantOptions, variantOptionsPayload } from '@/lib/events/variant-options';
 import { isValidRaceKitImage, MAX_RACE_KIT_ITEM_DESCRIPTION_LENGTH, MAX_RACE_KIT_PICKUP_LOCATIONS, MAX_RACE_KIT_PRODUCT_IMAGES, MAX_RACE_KIT_PRODUCT_VARIANTS, RACE_KIT_CLAIMING_ITEM, RACE_KIT_DELIVERY_OPTION } from '@/lib/events/race-kit';
 import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
+import { readRaceKitDeliveryRates } from '@/lib/events/race-kit-delivery';
 
 type KitImage = { url: string; file?: File };
+type DeliveryRateDraft = { id: string; name: string; description: string; price: string };
 type Item = {
   id: string;
   item_code: string;
@@ -62,6 +64,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
   const [variantDraft, setVariantDraft] = useState('');
   const [productImages, setProductImages] = useState<KitImage[]>([]);
   const [referenceImage, setReferenceImage] = useState<KitImage | null>(null);
+  const [deliveryRates, setDeliveryRates] = useState<DeliveryRateDraft[]>([]);
   const [itemId, setItemId] = useState<string | null>(null);
   const [editorConfigId, setEditorConfigId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -174,6 +177,9 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     else if (isProduct && !isClaimingItem && (variantNames.some((variant) => variant.length > 80) || invalidVariantSlots)) validationError = 'Each option must be 80 characters or fewer, and entered slot counts must be whole numbers from 0 to 1,000,000.';
     else if (isClaimingItem && pickupLocations.some((location) => location.length > 160)) validationError = 'Pickup locations must be 160 characters or fewer.';
     else if (isClaimingItem && pickupLocations.length === 0 && !variantNames.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase())) validationError = 'Add at least one pickup location or enable Race Kit Delivery.';
+    else if (isClaimingItem && variantNames.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()) && deliveryRates.length === 0) validationError = 'Add at least one delivery area and fee.';
+    else if (isClaimingItem && variantNames.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()) && (deliveryRates.length > 30 || deliveryRates.some((rate) => !rate.name.trim() || !rate.description.trim() || !rate.price.trim() || !Number.isFinite(Number(rate.price)) || Number(rate.price) < 0 || Number(rate.price) > 1000000))) validationError = 'Complete each delivery area, description, and valid fee from PHP 0 to PHP 1,000,000. Use no more than 30 areas.';
+    else if (isClaimingItem && new Set(deliveryRates.map((rate) => rate.name.trim().toLowerCase())).size !== deliveryRates.length) validationError = 'Each delivery area must have a unique name.';
     else if (isProduct && productImages.length > MAX_RACE_KIT_PRODUCT_IMAGES) validationError = 'Upload no more than 8 product photos.';
     else if (isProduct && invalidImage) validationError = 'Images must be JPG, PNG, or WEBP files no larger than 10 MB each.';
     if (validationError) { setEditorError(validationError); return; }
@@ -190,7 +196,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
         ...item,
         item_code: itemCode,
         item_name: name,
-        details: { ...item.details, kind: isProduct ? 'product' : 'text_inclusion', description: String(item.details.description ?? '').trim() || null, variants: isProduct ? variantOptionsPayload(variants, variantSlots) : [], product_image_urls: imageUrls, reference_image_url: sizeChartUrl },
+        details: { ...item.details, kind: isProduct ? 'product' : 'text_inclusion', description: String(item.details.description ?? '').trim() || null, variants: isProduct ? variantOptionsPayload(variants, variantSlots) : [], product_image_urls: imageUrls, reference_image_url: sizeChartUrl, delivery_rates: isClaimingItem && variants.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()) ? deliveryRates.map((rate) => ({ id: rate.id, name: rate.name.trim(), description: rate.description.trim(), price_cents: Math.round(Number(rate.price) * 100) })) : [] },
         is_required: isProduct && variants.length > 0,
       };
       const url = `/api/organizer/events/${params.eventId}/race-kit-config/${currentConfig.id}/items${itemId ? `/${itemId}` : ''}`;
@@ -219,6 +225,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     setVariantDraft('');
     setProductImages([]);
     setReferenceImage(null);
+    setDeliveryRates([]);
     setEditorError('');
   }
 
@@ -234,6 +241,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     setVariantDraft('');
     setProductImages(strings(details.product_image_urls).map((url) => ({ url })));
     setReferenceImage(typeof details.reference_image_url === 'string' ? { url: details.reference_image_url } : null);
+    setDeliveryRates(readRaceKitDeliveryRates(details.delivery_rates).map((rate) => ({ ...rate, price: (rate.price_cents / 100).toFixed(2) })));
   }
 
   function addItem(currentConfig: Config, kind: 'product' | 'text_inclusion') {
@@ -413,7 +421,18 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
                 <label className="block text-sm font-semibold text-slate-700">Size chart or reference guide <span className="font-normal text-slate-500">(optional)</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { addReferenceImage(event.target.files?.[0]); event.currentTarget.value = ''; }} className={`${inputClass} file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-2 file:py-1`} />{referenceImage && <div className="mt-2 flex items-center gap-2"><Image src={referenceImage.url} alt="Size guide preview" width={80} height={64} unoptimized className="h-16 w-20 rounded-md border border-slate-200 object-cover" /><button type="button" onClick={() => { if (referenceImage.url.startsWith('blob:')) URL.revokeObjectURL(referenceImage.url); setReferenceImage(null); }} className="text-sm font-semibold text-red-700">Remove guide</button></div>}</label>
               </div>
               {variants.length > 0 && <p className="text-sm text-slate-600">Participants must choose one option when choices are configured, matching Create Event.</p>}
-              {isClaimingItem && <label className="inline-flex cursor-pointer items-start gap-2 text-sm text-slate-700"><input type="checkbox" checked={variants.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase())} onChange={(event) => setVariants((current) => event.target.checked ? current.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()) ? current : [...current, RACE_KIT_DELIVERY_OPTION] : current.filter((variant) => variant.toLocaleLowerCase() !== RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()))} className="mt-0.5 h-4 w-4 accent-orange-600" /><span><span className="font-semibold">Enable Race Kit Delivery</span><span className="mt-0.5 block text-xs text-slate-500">Participants can choose delivery to the address entered during registration.</span></span></label>}
+              {isClaimingItem && <>
+                <label className="inline-flex cursor-pointer items-start gap-2 text-sm text-slate-700"><input type="checkbox" checked={variants.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase())} onChange={(event) => setVariants((current) => event.target.checked ? current.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()) ? current : [...current, RACE_KIT_DELIVERY_OPTION] : current.filter((variant) => variant.toLocaleLowerCase() !== RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()))} className="mt-0.5 h-4 w-4 accent-orange-600" /><span><span className="font-semibold">Enable Race Kit Delivery</span><span className="mt-0.5 block text-xs text-slate-500">Participants choose a delivery area and its fee at checkout.</span></span></label>
+                {variants.some((variant) => variant.toLocaleLowerCase() === RACE_KIT_DELIVERY_OPTION.toLocaleLowerCase()) && <div className="space-y-3 rounded-xl border border-orange-100 bg-white p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="text-sm font-bold text-[#071b41]">Delivery areas and fees</h4><p className="mt-1 text-xs text-slate-600">The selected fee is added to the participant’s checkout total.</p></div><button type="button" disabled={deliveryRates.length >= 30} onClick={() => setDeliveryRates((current) => [...current, { id: crypto.randomUUID(), name: '', description: '', price: '' }])} className="rounded-lg border border-orange-300 px-3 py-2 text-xs font-bold text-orange-800 disabled:opacity-50">+ Add area</button></div>
+                  {deliveryRates.map((rate, rateIndex) => <div key={rate.id} className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_10rem_auto] sm:items-end">
+                    <label className="block text-xs font-semibold text-slate-700">Area or rate name<input value={rate.name} maxLength={100} onChange={(event) => setDeliveryRates((current) => current.map((row) => row.id === rate.id ? { ...row, name: event.target.value } : row))} placeholder="e.g. Around Luzon" className={inputClass} /></label>
+                    <label className="block text-xs font-semibold text-slate-700">Description<input value={rate.description} maxLength={240} onChange={(event) => setDeliveryRates((current) => current.map((row) => row.id === rate.id ? { ...row, description: event.target.value } : row))} placeholder="e.g. Delivery to Luzon addresses" className={inputClass} /></label>
+                    <label className="block text-xs font-semibold text-slate-700">Delivery fee (PHP)<input type="number" min="0" max="1000000" step="0.01" inputMode="decimal" value={rate.price} onChange={(event) => setDeliveryRates((current) => current.map((row) => row.id === rate.id ? { ...row, price: event.target.value } : row))} placeholder="150.00" className={inputClass} /></label>
+                    <button type="button" disabled={deliveryRates.length <= 1} onClick={() => setDeliveryRates((current) => current.filter((row) => row.id !== rate.id))} aria-label={`Remove delivery rate ${rate.name || rateIndex + 1}`} className="min-h-10 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40">Remove</button>
+                  </div>)}
+                </div>}
+              </>}
               </>}
               {editorError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{editorError}</p>}
               <div className="flex flex-wrap gap-2"><button disabled={busy || !item.item_name.trim()} className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">{busy ? 'Saving…' : itemId ? 'Save item' : 'Add included item'}</button><button type="button" disabled={busy} onClick={resetItemEditor} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700">Cancel</button></div>

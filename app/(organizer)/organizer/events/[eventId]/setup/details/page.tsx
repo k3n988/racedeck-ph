@@ -321,6 +321,9 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error ?? 'Event changes could not be saved.');
+      if (result.banner_frame_saved === false && (bannerFrame.x !== 50 || bannerFrame.y !== 50 || bannerFrame.zoom !== 1)) {
+        throw new Error('The selected banner crop was not saved. Apply the pending Supabase banner framing migration, then try again.');
+      }
       if (result.logo_frame_saved === false && (logoFrame.x !== 50 || logoFrame.y !== 50 || logoFrame.zoom !== 1)) {
         throw new Error('The selected logo crop was not saved. Apply the pending Supabase logo framing migration, then try again.');
       }
@@ -478,7 +481,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
             </label>
             {bannerUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading bannerâ€¦</p>}
             {bannerUploadError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{bannerUploadError}</p>}
-            {!previewUrl ? <div className="mt-4 grid min-h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload a banner to preview and adjust its crop.</div> : <div className="mt-4"><BannerFrameEditor src={previewUrl} value={bannerFrame} onChange={setBannerFrame} disabled={!profileEditable || bannerUploading} /></div>}
+            {!previewUrl ? <div className="mt-4 grid min-h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload a banner to preview and adjust its crop.</div> : <div className="mt-4"><BannerFrameEditor src={previewUrl} value={bannerFrame} onChange={setBannerFrame} disabled={!profileEditable || bannerUploading} /><p className="mt-2 text-xs leading-5 text-slate-500">After applying the crop, select Save event details to update the public banner.</p></div>}
             {previewUrl && profileEditable && <button type="button" onClick={() => setPreviewUrl('')} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50"><Trash2 size={15} aria-hidden="true" />Remove banner</button>}
           </div>
         </div>

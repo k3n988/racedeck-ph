@@ -8,7 +8,8 @@ import { categoryRegistrationAvailabilityReason, effectiveCategoryAvailability }
 import { parseVariantOptions } from '@/lib/events/variant-options';
 import { loadVariantUsage, variantUsageKey } from '@/lib/events/variant-inventory';
 import { DEFAULT_PERSONAL_INFORMATION_FIELDS } from '@/lib/registration-form/personal-information-fields';
-import { getActivePaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
+import { getActivePaymentFeeConfig, getEnabledCheckoutMethods } from '@/lib/payments/fee-configuration.repository';
+import { readRaceKitDeliveryRates } from '@/lib/events/race-kit-delivery';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -209,12 +210,12 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
       is_active: item.is_active,
       display_order: item.display_order,
       unavailable_variants: options.filter((option) => option.slots !== null && (variantUsage.kit.get(variantUsageKey(item.id, option.name)) ?? 0) * quantity >= option.slots).map((option) => option.name),
-      details: { ...details, variants: options.map((option) => option.name) },
+      details: { ...details, variants: options.map((option) => option.name), delivery_rates: readRaceKitDeliveryRates(details.delivery_rates) },
     };
   }) }));
   const eventRegistrationAvailability = ['closed', 'not_yet_open'].includes(availability)
     ? availability
     : overallCapacityReached ? 'sold_out' : availability;
   const feeConfig = await getActivePaymentFeeConfig().catch(() => null);
-  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: eventRegistrationAvailability }, service_fee_per_paid_participant_cents: feeConfig?.serviceFeePerPaidParticipantCents ?? 3000, payment_processing_fee_passed_through: feeConfig?.allocation === 'customer_pass_through' && feeConfig.customerPassThroughEnabled, categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
+  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: eventRegistrationAvailability }, service_fee_per_paid_participant_cents: feeConfig?.serviceFeePerPaidParticipantCents ?? 3000, payment_processing_fee_passed_through: feeConfig?.allocation === 'customer_pass_through' && feeConfig.customerPassThroughEnabled, available_payment_methods: feeConfig ? getEnabledCheckoutMethods(feeConfig) : [], categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
 }

@@ -19,13 +19,14 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
             <div className="absolute right-0 top-full z-40 mt-2 grid min-w-44 gap-1 rounded-xl border border-slate-200 bg-white p-2 text-sm font-bold shadow-lg">
               <Link href="/#home-events" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">Events</Link>
               <Link href="/results" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">Results</Link>
-              <Link href="/support/report" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">Contact Us</Link>
+              <Link href="/contact" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">Contact Us</Link>
+              <Link href="/about" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">About RaceDeck</Link>
             </div>
           </details>
           <div className="ml-auto hidden items-center gap-7 text-sm font-bold lg:flex">
             <Link href="/#home-events" className="transition hover:text-orange-600">Events</Link>
             <Link href="/results" className="transition hover:text-orange-600">Results</Link>
-            <Link href="/support/report" className="transition hover:text-orange-600">Contact Us</Link>
+            <Link href="/contact" className="transition hover:text-orange-600">Contact Us</Link>
           </div>
         </nav>
       </header>
@@ -35,7 +36,11 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-7 text-sm text-slate-600 sm:px-6">
           <div className="w-full sm:w-auto">
             <p className="font-bold text-slate-900">RaceDeck PH</p>
-            <p className="mt-1 text-xs">Race registration and event operations.</p>
+            <p className="mt-1 text-xs">A product operated by E-TERNAL SOFTWARE DEVELOPMENT SERVICES</p>
+            <p className="mt-1 max-w-md text-xs leading-5">Blk 8 Lot 16 Paglaum Village, Brgy. Mansilingan, Bacolod City, Philippines</p>
+            <a href="tel:+639677636730" className="mt-1 inline-block text-xs font-semibold text-slate-700 hover:text-orange-700">Customer service: 0967 763 6730</a>
+            <a href="mailto:recedecksupport@gmail.com" className="mt-1 block text-xs font-semibold text-slate-700 hover:text-orange-700">recedecksupport@gmail.com</a>
+            <p className="mt-1 text-xs">For support, use <Link href="/contact" className="font-semibold underline underline-offset-2 hover:text-orange-700">Contact Us</Link>.</p>
             <Image
               src="/bir.jpg"
               alt="Bureau of Internal Revenue registration seal and details"
@@ -46,8 +51,9 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
             />
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-semibold">
-            <Link href="/support/report" className="hover:text-orange-600">Report an issue</Link>
             <Link href="/login" className="hover:text-orange-600">Login</Link>
+            <Link href="/contact" className="hover:text-orange-600">Contact Us</Link>
+            <Link href="/about" className="hover:text-orange-600">About RaceDeck</Link>
             <Link href="/legal/privacy" className="hover:text-orange-600">Privacy</Link>
             <Link href="/legal/terms" className="hover:text-orange-600">Terms</Link>
             <Link href="/legal/refund-policy" className="hover:text-orange-600">Refund Policy</Link>

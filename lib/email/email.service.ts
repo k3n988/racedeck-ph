@@ -4,6 +4,11 @@ import { sanitizeReminderHtml } from '@/lib/email/reminder-content';
 import { AUTOMATIC_EMAIL_RETRY_LIMIT } from '@/lib/email/delivery-policy';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database.types';
+import { renderToBuffer } from '@react-pdf/renderer';
+import React from 'react';
+import { ReceiptTemplate } from '@/lib/invoices/receipt-template';
+import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
+import { registrationQrDataUrl } from '@/lib/qr/qr.service';
 
 type EmailRow = Database['public']['Tables']['email_messages']['Row'];
 
@@ -33,7 +38,7 @@ function renderBody(message: EmailRow): string {
     ? sanitizeReminderHtml(body)
     : `<p>${escapeHtml(body).replace(/\n/g, '<br>')}</p>`;
   const registrationQr = content.type === 'registration_confirmed' && typeof message.rendered_body_reference === 'string' && message.rendered_body_reference.startsWith('data:image/png;base64,')
-    ? '<p><strong>Your registration QR code</strong></p><p><img src="cid:registration-qr" alt="Registration QR code" width="220" height="220" style="display:block;width:220px;height:220px" /></p><p>Show this code to event staff when collecting your race kit.</p>'
+    ? '<p><strong>Your registration QR code</strong></p><p><img src="cid:registration-qr" alt="Registration QR code" width="220" height="220" style="display:block;width:220px;height:220px" /></p><p>Show this code to event staff when collecting your race kit.</p><p>Your digital registration ticket and payment acknowledgment are attached as PDF files when available.</p>'
     : '';
   return `<div style="font-family:Arial,sans-serif;line-height:1.5"><h1>${escapeHtml(message.subject)}</h1><div>${bodyMarkup}</div>${eventDetails}${registrationQr}<p style="color:#666;font-size:12px">RaceDeck PH</p></div>`;
 }
@@ -42,6 +47,48 @@ async function claim(message: EmailRow): Promise<EmailRow | null> {
   const { data } = await admin.from('email_messages').update({ status: 'sending', failure_reason: null })
     .eq('id', message.id).eq('status', message.status).is('provider_message_id', null).select('*').maybeSingle();
   return data;
+}
+
+async function registrationTicketAttachment(message: EmailRow): Promise<{ filename: string; content: string } | null> {
+  if (!message.registration_id) return null;
+  const admin = createAdminClient();
+  const { data: registration } = await admin.from('registrations').select('id,registration_number,status,first_name,last_name,event_id,category_id').eq('id', message.registration_id).maybeSingle();
+  if (!registration || registration.status !== 'confirmed') return null;
+  const [{ data: event }, { data: category }] = await Promise.all([
+    admin.from('events').select('name,event_date,venue').eq('id', registration.event_id).maybeSingle(),
+    admin.from('race_categories').select('name').eq('id', registration.category_id).maybeSingle(),
+  ]);
+  if (!event || !category) return null;
+  const qr = await registrationQrDataUrl(registration.id);
+  const eventDate = event.event_date ? new Date(event.event_date).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : 'To be confirmed';
+  const pdf = await renderToBuffer(React.createElement(RegistrationTicketTemplate, { data: {
+    event: event.name, eventDate, venue: event.venue ?? '',
+    participant: `${registration.first_name} ${registration.last_name}`,
+    registration: registration.registration_number, category: category.name, qr: qr.dataUrl,
+  } }) as unknown as React.ReactElement);
+  return { filename: `RaceDeck-ticket-${registration.registration_number.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`, content: Buffer.from(pdf).toString('base64') };
+}
+
+async function receiptAttachment(message: EmailRow): Promise<{ filename: string; content: string } | null> {
+  if (!message.receipt_id || !message.payment_id) return null;
+  const admin = createAdminClient();
+  const { data: receipt } = await admin.from('payment_receipts').select('*').eq('id', message.receipt_id).eq('payment_id', message.payment_id).maybeSingle();
+  if (!receipt || receipt.payment_status !== 'succeeded') return null;
+  const organizationResult = message.organization_id
+    ? await admin.from('organizations').select('address').eq('id', message.organization_id).maybeSingle()
+    : { data: null };
+  const organization = organizationResult.data;
+  const money = (value: number) => `${receipt.currency} ${Number(value).toFixed(2)}`;
+  const pdf = await renderToBuffer(React.createElement(ReceiptTemplate, { data: {
+    reference: receipt.receipt_reference, date: receipt.payment_date, status: receipt.payment_status,
+    organizer: receipt.organization_name, issuer_address: organization?.address ?? '', event: receipt.event_name,
+    category: receipt.race_category_name, registration: receipt.registration_number,
+    participant: receipt.participant_name, registration_amount: money(receipt.registration_amount),
+    processing_fee: money(receipt.processing_fee), platform_fee: money(receipt.platform_fee),
+    discount: money(receipt.discount_amount), total: money(receipt.total_paid),
+    method: receipt.payment_method ?? 'Not provided', transaction: receipt.gateway_transaction_reference ?? 'Not provided',
+  } }) as unknown as React.ReactElement);
+  return { filename: `RaceDeck-acknowledgment-${String(receipt.receipt_reference || 'payment').replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`, content: Buffer.from(pdf).toString('base64') };
 }
 
 async function deliver(message: EmailRow): Promise<void> {
@@ -54,6 +101,13 @@ async function deliver(message: EmailRow): Promise<void> {
     const qrData = content.type === 'registration_confirmed' && typeof message.rendered_body_reference === 'string'
       ? message.rendered_body_reference.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/)?.[1]
       : undefined;
+    const attachments: Array<{ filename: string; content: string; content_id?: string }> = [];
+    if (qrData) attachments.push({ filename: 'registration-qr.png', content: qrData, content_id: 'registration-qr' });
+    if (content.type === 'registration_confirmed') {
+      const [ticket, receipt] = await Promise.allSettled([registrationTicketAttachment(message), receiptAttachment(message)]);
+      if (ticket.status === 'fulfilled' && ticket.value) attachments.push(ticket.value);
+      if (receipt.status === 'fulfilled' && receipt.value) attachments.push(receipt.value);
+    }
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -66,7 +120,7 @@ async function deliver(message: EmailRow): Promise<void> {
         to: [message.recipient_email],
         subject: message.subject,
         html: renderBody(message),
-        ...(qrData ? { attachments: [{ filename: 'registration-qr.png', content: qrData, content_id: 'registration-qr' }] } : {}),
+        ...(attachments.length ? { attachments } : {}),
       }),
     });
     const payload = await response.json().catch(() => ({})) as { id?: unknown; message?: unknown };

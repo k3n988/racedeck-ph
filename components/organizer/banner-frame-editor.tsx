@@ -28,14 +28,12 @@ export function BannerFrameEditor({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [viewportWidth, setViewportWidth] = useState(1280);
-  const [portraitBanner, setPortraitBanner] = useState(false);
   useEffect(() => {
     if (!editing) setDraft(value);
   }, [value, editing]);
   useEffect(() => {
     setEditing(false);
     setDraft(value);
-    setPortraitBanner(false);
   }, [src, value]);
   useEffect(() => {
     const syncViewportWidth = () => setViewportWidth(document.documentElement.clientWidth);
@@ -72,13 +70,11 @@ export function BannerFrameEditor({
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         <button type="button" disabled={disabled} onClick={() => setDraft(defaultFrame)} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"><RotateCcw size={14} aria-hidden="true" />Reset</button>
         <button type="button" disabled={disabled} onClick={() => { setDraft(value); setEditing(false); }} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50">Cancel</button>
-        <button type="button" disabled={disabled} onClick={() => { onChange(draft); setEditing(false); }} className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b2b5b] px-4 py-2 text-sm font-bold text-white hover:bg-[#123c78] disabled:opacity-50"><Check size={15} aria-hidden="true" />Save crop</button>
+        <button type="button" disabled={disabled} onClick={() => { onChange(draft); setEditing(false); }} className="inline-flex items-center gap-1.5 rounded-lg bg-[#0b2b5b] px-4 py-2 text-sm font-bold text-white hover:bg-[#123c78] disabled:opacity-50"><Check size={15} aria-hidden="true" />Apply crop</button>
       </div>
-    </> : <button type="button" disabled={disabled} onClick={() => { setDraft(value); setEditing(true); }} aria-label={`Click to adjust event ${imageName} crop`} className={`group block w-full overflow-hidden ${isLogo ? "bg-white p-3 text-center" : "bg-slate-100 text-left"} focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-orange-200 disabled:cursor-default`}>
-      <span className={`relative block overflow-hidden ${isLogo ? "mx-auto h-24 w-24" : portraitBanner ? "h-64 w-full sm:h-72" : "w-full"}`} style={isLogo || portraitBanner ? undefined : { aspectRatio: String(eventBannerAspectRatioForWidth(viewportWidth)) }}>
-        <Image src={src} alt={`Uploaded event ${imageName}. Click to adjust the visible area.`} fill sizes={isLogo ? "96px" : "100vw"} unoptimized className={isLogo ? "object-cover" : "object-contain"} style={isLogo ? bannerFrameStyle(value) : undefined} onLoad={(event) => {
-          if (!isLogo) setPortraitBanner(event.currentTarget.naturalHeight > event.currentTarget.naturalWidth * 1.15);
-        }} />
+    </> : <button type="button" disabled={disabled} onClick={() => { setDraft(value); setEditing(true); }} aria-label={`Click to adjust event ${imageName} crop`} className={`group block w-full overflow-hidden ${isLogo ? "bg-white p-3 text-center" : "bg-[#071b41] text-left"} focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-orange-200 disabled:cursor-default`}>
+      <span className={`relative block overflow-hidden ${isLogo ? "mx-auto h-24 w-24" : "w-full"}`} style={isLogo ? undefined : { aspectRatio: String(eventBannerAspectRatioForWidth(viewportWidth)) }}>
+        <Image src={src} alt={`Uploaded event ${imageName} crop preview. Click to adjust the visible area.`} fill sizes={isLogo ? "96px" : "100vw"} unoptimized className="object-cover" style={bannerFrameStyle(value)} />
         {!disabled && <span className={`absolute inset-0 grid place-items-center text-xs font-bold text-white opacity-0 transition group-hover:bg-slate-950/35 group-hover:opacity-100 group-focus-visible:bg-slate-950/35 group-focus-visible:opacity-100 ${isLogo ? "bg-slate-950/0" : "bg-slate-950/0 text-sm"}`}>Click to adjust crop</span>}
       </span>
       {isLogo && <span className="mt-2 block text-xs font-semibold text-slate-600">Click to adjust logo crop</span>}

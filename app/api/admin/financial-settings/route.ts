@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getActivePaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
+import { getSavedPaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +29,7 @@ const configSchema = z.object({
 });
 const updateSchema = z.object({ configuration: configSchema }).strict();
 
-function responseConfiguration(config: NonNullable<Awaited<ReturnType<typeof getActivePaymentFeeConfig>>>, methods: Record<string, z.infer<typeof feeSchema>>) {
+function responseConfiguration(config: NonNullable<Awaited<ReturnType<typeof getSavedPaymentFeeConfig>>>, methods: Record<string, z.infer<typeof feeSchema>>) {
   return {
     version: Number(config.version),
     serviceFeeCents: config.serviceFeePerPaidParticipantCents,
@@ -43,7 +43,7 @@ export async function GET() {
   const access = await requireInternalApiRoles(['super_admin']);
   if ('response' in access) return access.response;
   const db = createAdminClient();
-  const config = await getActivePaymentFeeConfig();
+  const config = await getSavedPaymentFeeConfig();
   if (!config) return NextResponse.json({ error: 'Financial fee settings are unavailable until the local fee migration is applied.' }, { status: 503 });
   const { data: active } = await db.from('payment_fee_configuration_active').select('configuration_version').eq('singleton', true).maybeSingle();
   const methods = Object.fromEntries(methodIds.map((id) => {
@@ -103,7 +103,7 @@ export async function PUT(request: Request) {
     console.error('[Financial settings] Fee configuration activation failed', activateError);
     return NextResponse.json({ error: 'The new configuration was saved but could not be activated. Retry after refreshing.' }, { status: 500 });
   }
-  const config = await getActivePaymentFeeConfig();
+  const config = await getSavedPaymentFeeConfig();
   if (!config) return NextResponse.json({ error: 'The saved fee configuration could not be reloaded.' }, { status: 500 });
   const returnedMethods = Object.fromEntries(methodIds.map((id) => [id, {
     enabled: config.methods[id].enabled,

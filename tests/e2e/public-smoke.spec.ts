@@ -94,6 +94,7 @@ test.describe('RaceDeck public experience', () => {
     await expect(page.getByRole('heading', { name: 'RaceDeck Local QA Night Run' })).toBeVisible();
     await page.locator('summary').filter({ hasText: 'Open' }).click();
     await page.locator('input[type="radio"][name="category-registrant-1"]').first().check({ force: true });
+    await page.getByRole('radio', { name: 'Bacolod' }).check({ force: true });
     await page.getByLabel(/First Name/).fill('Taylor');
     await page.getByLabel(/Last Name/).fill('Runner');
     await page.getByLabel(/Birthdate/).fill('1995-06-15');
@@ -112,7 +113,7 @@ test.describe('RaceDeck public experience', () => {
     await page.getByRole('button', { name: /Review Registration/ }).click();
     await expect(page.getByRole('heading', { name: 'Review your registration' })).toBeVisible();
     await page.getByRole('button', { name: /Continue to Payment/ }).click();
-    await expect(page.getByRole('heading', { name: 'Registration details' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Choose a payment method' })).toBeVisible();
 
     const stepperLayout = await page.getByRole('list', { name: 'Registration progress' }).evaluate((stepper) => {
       const itemTops = Array.from(stepper.children, (item) => Math.round(item.getBoundingClientRect().top));

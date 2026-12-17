@@ -43,6 +43,7 @@ vi.mock('@/lib/supabase/admin', () => ({
 }));
 
 import { POST } from '@/app/api/auth/organizer-invite/accept/route';
+import { RACEDECK_TERMS_VERSION } from '@/lib/legal/document-versions';
 
 function request(email = 'new-organizer@example.test', acceptTerms: boolean | null = true) {
   const body = {
@@ -105,7 +106,7 @@ describe('organizer invitation acceptance route', () => {
     expect(savedAcceptances).toHaveLength(1);
     expect(savedAcceptances[0]).toMatchObject({
       document: 'terms_of_service',
-      version: '2026-12-16-draft',
+      version: RACEDECK_TERMS_VERSION,
       source: 'organizer_invitation_setup',
       invitation_id: '61c43bd8-9fcb-4e4c-8e04-7b43133ba29c',
     });
@@ -154,7 +155,7 @@ describe('organizer invitation acceptance route', () => {
   it('does not append a duplicate Terms record when retrying an accepted invitation', async () => {
     const priorAcceptance = {
       document: 'terms_of_service',
-      version: '2026-12-16-draft',
+      version: RACEDECK_TERMS_VERSION,
       accepted_at: '2026-12-16T00:00:00.000Z',
       source: 'organizer_invitation_setup',
       invitation_id: '61c43bd8-9fcb-4e4c-8e04-7b43133ba29c',

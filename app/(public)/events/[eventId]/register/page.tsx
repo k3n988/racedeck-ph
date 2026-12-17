@@ -3,9 +3,10 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { CalendarDays, ChevronRight, Clock3, LockKeyhole, Mail, MapPin, Pencil, Phone, PhoneCall, ShoppingCart, Tag, Users, Zap } from "lucide-react";
+import { CalendarDays, Check, ChevronRight, Clock3, LockKeyhole, MapPin, Pencil, PhoneCall, ShoppingCart, Users, Zap } from "lucide-react";
 import { EMERGENCY_CONTACT_RELATIONSHIPS } from "@/lib/registrations/emergency-contact";
 import { parseVariantOptions } from "@/lib/events/variant-options";
+import { readRaceKitDeliveryRates, type RaceKitDeliveryRate } from "@/lib/events/race-kit-delivery";
 import { getPublicRegistrationInfo } from "@/lib/public/registration-info-cache";
 import { EventBanner, resolveAppearanceBackground, resolveAppearanceForeground } from "@/components/public/event-banner";
 import { eventAccentCssVariables, resolveEventAccent, type EventTheme } from "@/lib/public/event-theme";
@@ -47,12 +48,23 @@ type KitConfig = { id: string; category_id: string | null; name: string; race_ki
 type MerchandiseOption = { id: string; name: string; description: string | null; unit_price: number; variants: string[]; unavailable_variants?: string[]; image_urls: string[]; display_order: number };
 const PAYMENT_METHOD_OPTIONS: Array<{ id: CheckoutPaymentMethod; label: string; detail: string; badge: string }> = [
   { id: "qrph", label: "QR Ph", detail: "Scan with a participating bank or e-wallet", badge: "QR" },
-  { id: "paymaya", label: "Maya", detail: "Continue in the Maya app", badge: "M" },
   { id: "gcash", label: "GCash", detail: "Continue in the GCash app", badge: "G" },
+  { id: "paymaya", label: "Maya", detail: "Continue in the Maya app", badge: "M" },
+  { id: "card", label: "Debit / Credit", detail: "Pay with a debit or credit card", badge: "CARD" },
 ];
+
+function PaymentBrandMark({ method, compact = false }: { method: CheckoutPaymentMethod; compact?: boolean }) {
+  const base = compact ? "text-[9px]" : "text-xs";
+  if (method === "gcash") return <span className={`font-extrabold tracking-tight text-[#0877e8] ${base}`}>G<span className="text-[#0b2b5b]">Cash</span></span>;
+  if (method === "paymaya") return <span className={`font-extrabold tracking-tight text-[#55dfa2] ${compact ? "text-[11px]" : "text-base"}`}>maya</span>;
+  if (method === "qrph") return <span className={`font-extrabold tracking-tight text-[#ec3841] ${base}`}><span className="text-[#204a9b]">QR</span> PH</span>;
+  return null;
+}
+
 type RegistrationInfo = {
   service_fee_per_paid_participant_cents?: number;
   payment_processing_fee_passed_through?: boolean;
+  available_payment_methods: CheckoutPaymentMethod[];
   event: {
     id: string;
     name: string;
@@ -89,13 +101,13 @@ type RegistrantDraft = {
   answers: Record<string, string>;
   kitSelections: Record<string, string>;
   merchandiseSelections: Record<string, { quantity: number; variant: string }>;
-  deliveryDetails: { contactPerson: string; mobileNumber: string; locality: string; address: string; instructions: string };
+  deliveryDetails: { contactPerson: string; mobileNumber: string; locality: string; address: string; instructions: string; deliveryRateId: string };
   acceptWaiver: boolean;
   acceptHealthDataConsent: boolean;
 };
 
 function blankRegistrant(id: string): RegistrantDraft {
-  return { id, categoryId: "", answers: {}, kitSelections: {}, merchandiseSelections: {}, deliveryDetails: { contactPerson: "", mobileNumber: "", locality: "", address: "", instructions: "" }, acceptWaiver: false, acceptHealthDataConsent: false };
+  return { id, categoryId: "", answers: {}, kitSelections: {}, merchandiseSelections: {}, deliveryDetails: { contactPerson: "", mobileNumber: "", locality: "", address: "", instructions: "", deliveryRateId: "" }, acceptWaiver: false, acceptHealthDataConsent: false };
 }
 
 function kitDetails(details: unknown) {
@@ -103,6 +115,7 @@ function kitDetails(details: unknown) {
   return {
     description: typeof value.description === "string" ? value.description : "",
     variants: parseVariantOptions(value.variants).map((option) => option.name),
+    deliveryRates: readRaceKitDeliveryRates(value.delivery_rates),
     images: [...(Array.isArray(value.product_image_urls) ? value.product_image_urls.filter((url): url is string => typeof url === "string") : []), ...(typeof value.reference_image_url === "string" ? [value.reference_image_url] : [])],
   };
 }
@@ -407,7 +420,16 @@ function RegistrantFields({
     return details.kind !== "text_inclusion";
   }).sort((a, b) => a.display_order - b.display_order);
   const hasIncludedProduct = selectedKits.some((item) => item.item_name.trim().toLocaleLowerCase() !== "race kit claiming");
-  const visibleKitItems = hasIncludedProduct ? selectedKits : [];
+  const hasDeliveryConfiguredClaimingItem = selectedKits.some((item) =>
+    item.item_name.trim().toLocaleLowerCase() === "race kit claiming" && kitDetails(item.details).deliveryRates.length > 0,
+  );
+  // Keep an otherwise-empty claiming section visible when organizers configured
+  // delivery rates, so participants can select delivery and its checkout fee.
+  const visibleKitItems = hasIncludedProduct
+    ? selectedKits
+    : hasDeliveryConfiguredClaimingItem
+      ? selectedKits.filter((item) => item.item_name.trim().toLocaleLowerCase() === "race kit claiming")
+      : [];
   const merchandiseTotal = data.merchandise.reduce((total, item) => total + item.unit_price * (registrant.merchandiseSelections[item.id]?.quantity ?? 0), 0);
   const updateAnswer = (key: string, value: string) => onChange({ answers: { ...registrant.answers, [key]: value } });
   const categoryFirstHint = `category-first-${registrant.id}`;
@@ -422,7 +444,7 @@ function RegistrantFields({
       .sort((a, b) => a.display_order - b.display_order);
     const distanceLabel = category.distance_km === null ? category.name : `${category.distance_km}K`;
     return <label key={category.id} style={selected ? { borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' } : undefined} className={`block rounded-xl border border-transparent p-4 transition focus-within:ring-2 focus-within:ring-[var(--event-accent-focus)] ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'} ${selected ? 'shadow-sm' : 'bg-transparent hover:bg-slate-50'}`}>
-      <input className="sr-only" type="radio" name={`category-${registrant.id}`} value={category.id} checked={selected} disabled={!available} required onChange={() => { onChange({ categoryId: category.id, kitSelections: {} }); setCategoryPickerOpen(false); }} />
+      <input className="sr-only" type="radio" name={`category-${registrant.id}`} value={category.id} checked={selected} disabled={!available} required onChange={() => { onChange({ categoryId: category.id, kitSelections: {}, deliveryDetails: { ...registrant.deliveryDetails, deliveryRateId: "" } }); setCategoryPickerOpen(false); }} />
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)] sm:gap-6">
         <div className="min-w-0">
           <div className="flex items-start gap-3">
@@ -525,7 +547,7 @@ function RegistrantFields({
         {visibleKitItems.length > 0 && <section>
           <div className="space-y-5">{visibleKitItems.map((item) => { const details = kitDetails(item.details); const isClaimingItem = item.item_name.trim().toLocaleLowerCase() === "race kit claiming"; return <article key={item.id} className="grid gap-4 py-2 sm:grid-cols-[minmax(0,1fr)_320px]">
             <div>{!isClaimingItem && details.variants.length === 0 && <h3 className="font-bold text-[#071b41]">{item.item_name}</h3>}{details.description && !isClaimingItem && <p className="mt-1 text-sm text-slate-600">{details.description}</p>}
-              {details.variants.length > 0 && <VariantChoiceGroup label={isClaimingItem ? "Pickup or delivery" : `${item.item_name} Size`} name={`kit-${registrant.id}-${item.id}`} value={registrant.kitSelections[item.id] ?? ""} variants={details.variants} unavailableVariants={item.unavailable_variants} required={item.is_required} onChange={(value) => onChange({ kitSelections: { ...registrant.kitSelections, [item.id]: value } })} />}
+              {details.variants.length > 0 && <VariantChoiceGroup label={isClaimingItem ? "Pickup or delivery" : `${item.item_name} Size`} name={`kit-${registrant.id}-${item.id}`} value={registrant.kitSelections[item.id] ?? ""} variants={details.variants} unavailableVariants={item.unavailable_variants} required={item.is_required} onChange={(value) => onChange({ kitSelections: { ...registrant.kitSelections, [item.id]: value }, ...(isClaimingItem && !value.toLocaleLowerCase().includes("delivery") ? { deliveryDetails: { ...registrant.deliveryDetails, deliveryRateId: "" } } : {}) })} />}
             </div>
             {details.images.length > 0 && <ProductImageCarousel images={details.images} label={item.item_name} />}
           </article>; })}</div>
@@ -596,6 +618,13 @@ export default function RegisterPage({
     })();
     return () => { cancelled = true; };
   }, [params.eventId, loadAttempt]);
+
+  useEffect(() => {
+    const availableMethods = data?.available_payment_methods ?? [];
+    if (availableMethods.length > 0 && !availableMethods.includes(paymentMethod)) {
+      setPaymentMethod(availableMethods[0]);
+    }
+  }, [data?.available_payment_methods, paymentMethod]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -680,6 +709,7 @@ export default function RegisterPage({
               contactPerson: registrant.deliveryDetails.contactPerson || [registrant.answers.first_name, registrant.answers.last_name].filter(Boolean).join(" "),
               mobileNumber: registrant.deliveryDetails.mobileNumber || registrant.answers.contact_number || "",
               address: registrant.deliveryDetails.address || registrant.answers.address || "",
+              deliveryRateId: registrant.deliveryDetails.deliveryRateId,
             },
             merchandise: Object.entries(registrant.merchandiseSelections).filter(([, selection]) => selection.quantity > 0).map(([item_id, selection]) => ({ item_id, quantity: selection.quantity, variant: selection.variant || null })),
             accept_waiver: registrant.acceptWaiver,
@@ -749,11 +779,16 @@ export default function RegisterPage({
         </div>
       </main>
     );
+  const selectedDeliveryRateFor = (registrant: RegistrantDraft): RaceKitDeliveryRate | null => {
+    const claimingItem = data.kits.filter((kit) => kit.category_id === null || kit.category_id === registrant.categoryId).flatMap((kit) => kit.race_kit_items ?? []).find((item) => item.item_name.trim().toLocaleLowerCase() === "race kit claiming" && registrant.kitSelections[item.id]?.toLocaleLowerCase().includes("delivery"));
+    if (!claimingItem) return null;
+    return kitDetails(claimingItem.details).deliveryRates.find((rate) => rate.id === registrant.deliveryDetails.deliveryRateId) ?? null;
+  };
   const registrationSubtotal = registrants.reduce((total, registrant) => {
     const category = data.categories.find((item) => item.id === registrant.categoryId);
     const merchandise = data.merchandise.reduce((sum, item) => sum + item.unit_price * (registrant.merchandiseSelections[item.id]?.quantity ?? 0), 0);
     const earlyBirdActive = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
-    return total + Number(earlyBirdActive ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0) + merchandise;
+    return total + Number(earlyBirdActive ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0) + merchandise + (selectedDeliveryRateFor(registrant)?.price_cents ?? 0) / 100;
   }, 0);
   const paidParticipantCount = registrants.filter((registrant) => {
     const category = data.categories.find((item) => item.id === registrant.categoryId);
@@ -979,45 +1014,59 @@ export default function RegisterPage({
               </div>
 
             </section>}
-            {step === 4 && <section aria-labelledby="payment-checkout-heading" className="mx-auto grid w-full max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
+            {step === 4 && <section aria-label="Checkout payment and order summary" className="mx-auto grid w-full max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
               <div className="space-y-4">
-                <header><h2 id="payment-checkout-heading" className="text-xl font-extrabold text-[#071b41] sm:text-2xl">Registration details</h2></header>
-                <section aria-label="Registration details" className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white px-4 shadow-sm sm:px-5">
-                  {registrants.map((registrant, index) => {
-                    const category = data.categories.find((item) => item.id === registrant.categoryId);
-                    const categoryName = category?.name ?? (category?.distance_km ? `${category.distance_km}K` : "Registration");
-                    const firstName = registrant.answers.first_name?.trim() ?? "";
-                    const lastName = registrant.answers.last_name?.trim() ?? "";
-                    const participantName = [firstName, lastName].filter(Boolean).join(" ") || `Participant ${index + 1}`;
-                    const earlyBird = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
-                    const categoryAmount = Number(earlyBird ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0);
-                    const kitChoices = data.kits.filter((kit) => kit.category_id === null || kit.category_id === category?.id).flatMap((kit) => kit.race_kit_items ?? []).filter((item) => item.is_active && registrant.kitSelections[item.id]);
-                    const merchandiseChoices = data.merchandise.filter((item) => (registrant.merchandiseSelections[item.id]?.quantity ?? 0) > 0);
-                    const merchandiseAmount = merchandiseChoices.reduce((sum, item) => sum + item.unit_price * registrant.merchandiseSelections[item.id].quantity, 0);
-                    return <article key={registrant.id} className="flex flex-wrap items-center gap-3 py-4 sm:flex-nowrap sm:gap-4">
-                      <div className="min-w-0 flex-1">
-                        <h3 className="break-words font-bold text-[#071b41]">{participantName}</h3>
-                        <p className="mt-0.5 text-sm text-slate-600">{categoryName}</p>
-                        {(registrant.answers.email?.trim() || registrant.answers.contact_number?.trim()) && <div className="mt-1 flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                          {registrant.answers.email?.trim() && <span className="inline-flex min-w-0 items-center gap-1.5"><Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" /><span className="break-all">{registrant.answers.email}</span></span>}
-                          {registrant.answers.contact_number?.trim() && <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" /><span>{registrant.answers.contact_number}</span></span>}
-                        </div>}
-                        {kitChoices.map((item) => <p key={item.id} className="text-sm text-slate-600">{item.item_name}: {registrant.kitSelections[item.id]}</p>)}
-                        {merchandiseChoices.map((item) => { const selection = registrant.merchandiseSelections[item.id]; return <p key={item.id} className="text-sm text-slate-600">{item.name}{selection.variant ? `: ${selection.variant}` : ` × ${selection.quantity}`}</p>; })}
-                      </div>
-                      <span className="shrink-0 text-sm font-bold text-slate-900">{peso(categoryAmount + merchandiseAmount)}</span>
-                      <button type="button" onClick={() => { setStep(1); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="min-h-9 shrink-0 px-1 text-sm font-medium text-[#0b2b5b] underline underline-offset-2">Edit</button>
-                    </article>;
-                  })}
+                <section aria-labelledby="secure-payment-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+                  <h3 id="secure-payment-heading" className="flex items-center gap-2 font-bold text-[#071b41]"><LockKeyhole className="h-5 w-5" aria-hidden="true" />Choose a payment method</h3>
+                  <p className="mt-2 text-sm leading-6 text-slate-600">Select how you would like to pay. You will continue to secure checkout to complete payment.</p>
+                  <fieldset className="mt-4 overflow-hidden rounded-md border border-slate-300 bg-white">
+                    <legend className="sr-only">E-wallet payment options</legend>
+                    <div className="flex items-center justify-between gap-3 px-3 py-3">
+                      <div className="min-w-0"><h4 className="text-xs font-medium text-slate-700">E-Wallet <span className="text-slate-500">(Select payment option)</span></h4><div className="mt-2 flex items-center gap-3" aria-hidden="true">{PAYMENT_METHOD_OPTIONS.filter((method) => method.id !== "card").map((method) => <span key={method.id} className={data.available_payment_methods.includes(method.id) ? "" : "opacity-40"}><PaymentBrandMark method={method.id} compact /></span>)}</div></div>
+                      {paymentMethod !== "card" && data.available_payment_methods.includes(paymentMethod) && <span aria-label="E-wallet selected" className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#a8320b] text-white"><Check className="h-4 w-4" aria-hidden="true" /></span>}
+                    </div>
+                    <div role="radiogroup" aria-label="E-wallet payment option" className="space-y-2 border-t border-slate-200 bg-white p-2">
+                      {PAYMENT_METHOD_OPTIONS.filter((method) => method.id !== "card").map((method) => {
+                        const methodEnabled = data.available_payment_methods.includes(method.id);
+                        const selected = methodEnabled && paymentMethod === method.id;
+                        return <label key={method.id} className={methodEnabled ? "cursor-pointer" : "cursor-not-allowed opacity-50"}>
+                          <input className="peer sr-only" type="radio" name="payment-method" value={method.id} checked={selected} disabled={!methodEnabled} onChange={() => setPaymentMethod(method.id)} />
+                          <span className={`flex min-h-[64px] items-center gap-4 rounded-md px-4 py-3 transition ${selected ? "bg-slate-100" : "bg-[#f1f1f1] hover:bg-slate-100"} peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--event-accent-focus)]`}>
+                            <span aria-hidden="true" className="w-12 shrink-0"><PaymentBrandMark method={method.id} /></span>
+                            <span className="text-sm font-medium text-slate-800">{method.label}</span>
+                            {!methodEnabled && <span className="ml-auto text-xs text-slate-500">Unavailable</span>}
+                            <span aria-hidden="true" className={`ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${selected ? "border-[var(--event-accent)] bg-[var(--event-accent)]" : "border-slate-500"}`}><span className={`h-2 w-2 rounded-full bg-white ${selected ? "opacity-100" : "opacity-0"}`} /></span>
+                          </span>
+                        </label>;
+                      })}
+                    </div>
+                  </fieldset>
+                  <div role="radiogroup" aria-label="Card payment option" className="mt-3">
+                    {(() => {
+                      const cardEnabled = data.available_payment_methods.includes("card");
+                      const selected = cardEnabled && paymentMethod === "card";
+                      return <label className={`block overflow-hidden rounded-md border border-slate-300 bg-white ${cardEnabled ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
+                        <input className="peer sr-only" type="radio" name="payment-method" value="card" checked={selected} disabled={!cardEnabled} onChange={() => setPaymentMethod("card")} />
+                        <span className={`flex min-h-[88px] items-center justify-between gap-4 px-3 py-3 transition ${selected ? "bg-slate-50" : "bg-white hover:bg-slate-50"} peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-inset peer-focus-visible:outline-[var(--event-accent-focus)]`}>
+                          <span><span className="block text-xs font-medium text-slate-700">Debit/Credit Card</span><span aria-hidden="true" className="mt-3 flex items-center gap-2.5 text-[10px] font-extrabold"><span className="relative flex h-4 w-8 items-center"><span className="absolute left-0 h-4 w-4 rounded-full bg-[#eb001b]" /><span className="absolute left-2.5 h-4 w-4 rounded-full bg-[#f79e1b]/95" /></span><span className="text-sm text-[#1434cb]">VISA</span><span className="grid h-5 w-7 place-items-center rounded-sm bg-[#2557a7] px-0.5 text-center text-[5px] leading-[6px] text-white">AMERICAN<br />EXPRESS</span><span className="text-slate-800">DISCOVER</span></span></span>
+                          <span className="flex shrink-0 items-center gap-2">{!cardEnabled && <span className="text-xs text-slate-500">Unavailable</span>}<span aria-hidden="true" className={`grid h-6 w-6 place-items-center rounded-full border-2 ${selected ? "border-[var(--event-accent)] bg-[var(--event-accent)] text-white" : "border-slate-400 text-transparent"}`}>{selected && <Check className="h-4 w-4" />}</span></span>
+                        </span>
+                      </label>;
+                    })()}
+                  </div>
+                  {data.available_payment_methods.length === 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Online payment methods are currently unavailable for this event. Please contact the organizer.</p>}
+                  <p className="mt-3 text-xs leading-5 text-slate-500">Payment is processed securely by the payment provider. RaceDeck does not collect your wallet or card credentials.</p>
                 </section>
                 {registrants.map((registrant, index) => {
                   const claimingItem = data.kits.filter((kit) => kit.category_id === null || kit.category_id === registrant.categoryId).flatMap((kit) => kit.race_kit_items ?? []).find((item) => item.item_name.trim().toLocaleLowerCase() === "race kit claiming" && registrant.kitSelections[item.id]?.toLocaleLowerCase().includes("delivery"));
                   if (!claimingItem) return null;
+                  const deliveryRates = kitDetails(claimingItem.details).deliveryRates;
                   const updateDelivery = (key: keyof RegistrantDraft["deliveryDetails"], value: string) => setRegistrants((current) => current.map((item) => item.id === registrant.id ? { ...item, deliveryDetails: { ...item.deliveryDetails, [key]: value } } : item));
                   const inputClass = "min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100";
                   return <section key={`delivery-${registrant.id}`} aria-labelledby={`delivery-heading-${registrant.id}`} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                     <div><h3 id={`delivery-heading-${registrant.id}`} className="text-lg font-bold text-[#071b41]">Delivery information{registrants.length > 1 ? ` · Participant ${index + 1}` : ""}</h3><p className="mt-1 text-sm text-slate-600">Provide the address where this race kit should be delivered.</p></div>
                     <div className="grid gap-3 sm:grid-cols-2">
+                      {deliveryRates.length > 0 && <label className="text-sm font-semibold text-slate-700 sm:col-span-2">Delivery area and fee *<select required value={registrant.deliveryDetails.deliveryRateId} onChange={(event) => updateDelivery("deliveryRateId", event.target.value)} className={`mt-1.5 ${inputClass}`}><option value="">Choose a delivery area</option>{deliveryRates.map((rate) => <option key={rate.id} value={rate.id}>{rate.name} — {peso(rate.price_cents / 100)}</option>)}</select>{registrant.deliveryDetails.deliveryRateId && deliveryRates.find((rate) => rate.id === registrant.deliveryDetails.deliveryRateId)?.description && <span className="mt-1 block text-xs font-normal text-slate-500">{deliveryRates.find((rate) => rate.id === registrant.deliveryDetails.deliveryRateId)?.description}</span>}</label>}
                       <label className="text-sm font-semibold text-slate-700">Contact person *<input required value={registrant.deliveryDetails.contactPerson || [registrant.answers.first_name, registrant.answers.last_name].filter(Boolean).join(" ")} onChange={(event) => updateDelivery("contactPerson", event.target.value)} className={`mt-1.5 ${inputClass}`} /></label>
                       <label className="text-sm font-semibold text-slate-700">Mobile number *<input required type="tel" value={registrant.deliveryDetails.mobileNumber || registrant.answers.contact_number || ""} onChange={(event) => updateDelivery("mobileNumber", event.target.value)} className={`mt-1.5 ${inputClass}`} /></label>
                       <label className="text-sm font-semibold text-slate-700 sm:col-span-2">Barangay, city/municipality, province *<input required value={registrant.deliveryDetails.locality} onChange={(event) => updateDelivery("locality", event.target.value)} className={`mt-1.5 ${inputClass}`} placeholder="Barangay, City/Municipality, Province" /></label>
@@ -1026,45 +1075,35 @@ export default function RegisterPage({
                     </div>
                   </section>;
                 })}
-                <section aria-labelledby="secure-payment-heading" className="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                  <h3 id="secure-payment-heading" className="flex items-center gap-2 font-bold text-[#071b41]"><LockKeyhole className="h-5 w-5" aria-hidden="true" />Choose a payment method</h3>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">Select how you’d like to pay. You’ll continue to PayMongo to securely complete checkout.</p>
-                  <div role="radiogroup" aria-label="Payment method" className="mt-4 grid gap-2 sm:grid-cols-3">
-                    {PAYMENT_METHOD_OPTIONS.map((method) => <label key={method.id} className="cursor-pointer">
-                      <input className="peer sr-only" type="radio" name="payment-method" value={method.id} checked={paymentMethod === method.id} onChange={() => setPaymentMethod(method.id)} />
-                      <span className="relative flex min-h-[76px] items-center gap-3 rounded-lg border border-slate-200 bg-white py-3 pl-3 pr-9 transition before:absolute before:right-3 before:top-1/2 before:h-4 before:w-4 before:-translate-y-1/2 before:rounded-full before:border before:border-slate-300 before:content-[''] after:absolute after:right-[17px] after:top-1/2 after:h-2 after:w-2 after:-translate-y-1/2 after:rounded-full after:bg-orange-600 after:opacity-0 after:content-[''] hover:border-orange-300 peer-checked:border-orange-600 peer-checked:bg-orange-50/60 peer-checked:ring-1 peer-checked:ring-orange-500 peer-checked:before:border-orange-600 peer-checked:after:opacity-100 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-orange-500">
-                        <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-xs font-extrabold text-[#0b2b5b]">{method.badge}</span>
-                        <span className="min-w-0 flex-1"><span className="block text-sm font-bold text-[#071b41]">{method.label}</span><span className="mt-0.5 block text-[11px] leading-4 text-slate-500">{method.detail}</span></span>
-                      </span>
-                    </label>)}
-                  </div>
-                  <p className="mt-3 text-xs leading-5 text-slate-500">Payment is processed securely by PayMongo. RaceDeck does not collect your wallet credentials.</p>
-                </section>
-                <section aria-labelledby="promo-code-hidden-heading" className="hidden rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                  <h3 id="promo-code-hidden-heading" className="font-bold text-[#071b41]">Promo code <span className="font-normal text-slate-500">(optional)</span></h3>
-                  <p className="mt-1 text-sm text-slate-600">Apply a code before continuing to checkout.</p>
-                  <div className="mt-3 flex gap-2"><label className="sr-only" htmlFor="registration-promo-code-hidden">Promo code</label><div className="relative min-w-0 flex-1"><Tag className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" /><input id="registration-promo-code-hidden" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Enter promo code" className="min-h-10 w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" /></div><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="min-h-10 rounded-lg border border-[#0b2b5b] px-3 text-sm font-semibold text-[#0b2b5b] hover:bg-blue-50">Apply</button></div>
-                  {promoStatus && <p role="status" className="mt-2 text-xs leading-5 text-slate-500">{promoStatus}</p>}
-                  <p className="mt-2 text-xs leading-5 text-slate-500">Promo codes are validated when checkout starts. Eligible discounts will be reflected in the payment amount.</p>
-                </section>
                 {registrationSaved && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950"><p className="font-bold">Registration details saved</p><p>{message}</p>{registrationReference && <p className="mt-1">Reference: <strong>{registrationReference}</strong></p>}</div>}
               </div>
-              <aside aria-label="Payment total" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:sticky lg:top-6">
-                <h3 className="text-lg font-bold text-[#071b41]">Amount due</h3>
-                <section aria-labelledby="promo-code-heading" className="mt-4 border-t border-slate-100 pt-4">
-                  <h4 id="promo-code-heading" className="text-sm font-bold text-[#071b41]">Promo code <span className="font-normal text-slate-500">(optional)</span></h4>
-                  <div className="mt-2 flex gap-2"><label className="sr-only" htmlFor="registration-promo-code">Promo code</label><input id="registration-promo-code" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Enter promo code" className="min-h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" /><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="min-h-10 shrink-0 rounded-lg border border-[#0b2b5b] px-3 text-sm font-semibold text-[#0b2b5b] hover:bg-blue-50">Apply</button></div>
-                  {promoStatus && <p role="status" className="mt-2 text-xs leading-5 text-slate-500">{promoStatus}</p>}
-                  <p className="mt-2 text-xs leading-5 text-slate-500">Eligible discounts appear in the payment amount.</p>
-                </section>
-                <div className="mt-4 space-y-2 border-t border-slate-100 pt-4 text-sm text-slate-600">
-                  <div className="flex items-center justify-between gap-3"><span>Registration and merchandise subtotal</span><span className="font-medium text-slate-900">{peso(registrationSubtotal)}</span></div>
-                  {serviceFee > 0 && <div className="flex items-center justify-between gap-3"><span>RaceDeck service fee ({paidParticipantCount} paid {paidParticipantCount === 1 ? "participant" : "participants"})</span><span className="font-medium text-slate-900">{peso(serviceFee)}</span></div>}
+              <aside aria-label="Order summary" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-6">
+                <h3 className="border-b border-slate-200 pb-3 text-xl font-extrabold text-[#071b41]">Order summary</h3>
+                <div className="space-y-3 py-4 text-sm text-slate-700">
+                  {registrants.map((registrant, index) => {
+                    const category = data.categories.find((item) => item.id === registrant.categoryId);
+                    const categoryName = category?.distance_km !== null && category?.distance_km !== undefined ? `${category.distance_km}K` : category?.name ?? "Registration";
+                    const earlyBird = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category?.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
+                    const categoryAmount = Number(earlyBird ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0);
+                    const merchandiseChoices = data.merchandise.filter((item) => (registrant.merchandiseSelections[item.id]?.quantity ?? 0) > 0);
+                    const deliveryRate = selectedDeliveryRateFor(registrant);
+                    return <Fragment key={registrant.id}>
+                      <div className="flex items-start justify-between gap-3"><span className="min-w-0">{categoryName} registration{registrants.length > 1 ? ` · Participant ${index + 1}` : ""}</span><span className="shrink-0 font-medium text-slate-900">{peso(categoryAmount)}</span></div>
+                      {deliveryRate && <div className="flex items-start justify-between gap-3"><span className="min-w-0">Race kit delivery · {deliveryRate.name}{registrants.length > 1 ? ` · Participant ${index + 1}` : ""}</span><span className="shrink-0 font-medium text-slate-900">{peso(deliveryRate.price_cents / 100)}</span></div>}
+                      {merchandiseChoices.map((item) => <div key={item.id} className="flex items-start justify-between gap-3"><span className="min-w-0">{item.name} × {registrant.merchandiseSelections[item.id].quantity}</span><span className="shrink-0 font-medium text-slate-900">{peso(item.unit_price * registrant.merchandiseSelections[item.id].quantity)}</span></div>)}
+                    </Fragment>;
+                  })}
+                  {serviceFee > 0 && <div className="flex items-start justify-between gap-3"><span>Admin fee</span><span className="shrink-0 font-medium text-slate-900">{peso(serviceFee)}</span></div>}
                   {data.payment_processing_fee_passed_through && <p className="text-xs leading-5 text-slate-500">PayMongo may add the applicable processing fee at secure checkout. The exact amount depends on the payment method you choose there.</p>}
                 </div>
-                <div className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-orange-50 px-3 py-3 text-base font-extrabold text-orange-700"><span>Total</span><span>{peso(selectedTotal)}</span></div>
-                <button type="button" onClick={() => { setStep(3); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} disabled={busy || registrationSaved} className="mt-4 min-h-11 w-full rounded-lg border border-[#0b2b5b] bg-white px-4 py-2.5 text-sm font-semibold text-[#0b2b5b] transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">← Back to review</button>
-                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment} className="mt-2 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"><LockKeyhole className="h-4 w-4" aria-hidden="true" />{busy ? "Preparing secure checkout..." : "Pay & Complete Registration"}</button>}
+                <section aria-labelledby="promo-code-heading" className="border-t border-slate-200 py-4">
+                  <label id="promo-code-heading" htmlFor="registration-promo-code" className="sr-only">Promo code</label>
+                  <div className="flex gap-2"><input id="registration-promo-code" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Promo code" className="min-h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[var(--event-accent)] focus:ring-2 focus:ring-blue-100" /><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="min-h-10 shrink-0 rounded-lg border border-[var(--event-accent)] px-4 text-sm font-semibold text-[var(--event-accent-text)] transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)]">Apply</button></div>
+                  {promoStatus && <p role="status" className="mt-2 text-xs leading-5 text-slate-500">{promoStatus}</p>}
+                </section>
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200 py-4 text-xl font-extrabold text-[#071b41]"><span>Total due</span><span className="text-[var(--event-accent-text)]">{peso(selectedTotal)}</span></div>
+                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(paymentMethod)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"><LockKeyhole className="h-5 w-5" aria-hidden="true" />{busy ? "Preparing secure checkout..." : "Continue to payment"}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>}
+                <button type="button" onClick={() => { setStep(3); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} disabled={busy || registrationSaved} className="mt-3 min-h-9 w-full text-center text-sm font-semibold text-[var(--event-accent-text)] transition hover:underline disabled:cursor-not-allowed disabled:opacity-50">← Back to review</button>
               </aside>
             </section>}
             {step === 2 ? <div className="mx-auto flex w-full max-w-5xl flex-col-reverse items-stretch gap-3 sm:flex-row sm:items-center sm:justify-start">

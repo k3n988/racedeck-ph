@@ -19,8 +19,9 @@ import { RACE_KIT_CLAIMING_ITEM, RACE_KIT_DELIVERY_OPTION } from "@/lib/events/r
 import { DEFAULT_PARTICIPANT_WAIVER_CONTENT, DEFAULT_PARTICIPANT_WAIVER_TITLE, eventWaiverContentForTitle } from "@/lib/events/default-participant-waiver";
 import { eventAssetUploadUrl } from "@/lib/events/event-asset-upload";
 
-type KitItem = { kind: "product" | "inclusion"; name: string; description: string; quantity: number; variants: string[]; variantSlots: Record<string, string>; productImages: UploadValue[]; referenceImage: UploadValue };
+type KitItem = { kind: "product" | "inclusion"; name: string; description: string; quantity: number; variants: string[]; variantSlots: Record<string, string>; productImages: UploadValue[]; referenceImage: UploadValue; deliveryRates?: Array<{ id: string; name: string; description: string; price_cents: number }> };
 type IncludedProduct = KitItem & { id: string; appliesTo: "all" | "selected"; categoryIds: string[] };
+type DeliveryRateDraft = { id: string; name: string; description: string; price: string };
 type SimpleInclusionDraft = { name: string; description: string; editingIndex: number | null };
 type MerchandiseItem = { name: string; description: string; unitPrice: string; variants: string[]; variantSlots: Record<string, string>; images: UploadValue[] };
 type Category = {
@@ -340,6 +341,7 @@ export default function CreateEventPage() {
   const [kitClaimingLocations, setKitClaimingLocations] = useState<string[]>([]);
   const [kitClaimingLocationDraft, setKitClaimingLocationDraft] = useState("");
   const [raceKitDeliveryEnabled, setRaceKitDeliveryEnabled] = useState(false);
+  const [raceKitDeliveryRates, setRaceKitDeliveryRates] = useState<DeliveryRateDraft[]>([]);
   const [merchandise, setMerchandise] = useState<MerchandiseItem[]>([]);
   const [registrationQuestions, setRegistrationQuestions] = useState<RegistrationQuestion[]>([]);
   const [registrationPersonalFields, setRegistrationPersonalFields] = useState<string[]>(DEFAULT_PERSONAL_INFORMATION_FIELDS);
@@ -353,14 +355,6 @@ export default function CreateEventPage() {
       visible: true,
       content: "",
     },
-    {
-      id: "race-mechanics",
-      title: "Race Mechanics",
-      type: "system",
-      visible: true,
-      content: "",
-    },
-    { id: "faqs", title: "FAQs", type: "system", visible: true, content: "" },
   ]);
   const [activePage, setActivePage] = useState("event-details");
   const [sponsors, setSponsors] = useState<Record<string, Sponsor[]>>({
@@ -623,6 +617,10 @@ export default function CreateEventPage() {
       if (hasPhysicalRaceKit && kitClaimingLocations.length === 0 && !raceKitDeliveryEnabled) errors.push("Race kit claiming: add at least one pickup location or enable Race Kit Delivery for included products or optional merchandise.");
       if (hasPhysicalRaceKit && kitClaimingLocations.length > 40) errors.push("Race kit claiming: use no more than 40 pickup locations.");
       if (hasPhysicalRaceKit && kitClaimingLocations.some((location) => location.length > 160)) errors.push("Race kit claiming: each pickup location must be 160 characters or fewer.");
+      if (raceKitDeliveryEnabled && raceKitDeliveryRates.length === 0) errors.push("Race Kit Delivery: add at least one delivery area and fee.");
+      if (raceKitDeliveryEnabled && raceKitDeliveryRates.length > 30) errors.push("Race Kit Delivery: add no more than 30 delivery areas.");
+      if (raceKitDeliveryEnabled && raceKitDeliveryRates.some((rate) => !rate.name.trim() || !rate.description.trim() || !rate.price.trim() || !Number.isFinite(Number(rate.price)) || Number(rate.price) < 0 || Number(rate.price) > 1000000)) errors.push("Race Kit Delivery: complete each area, description, and valid fee from PHP 0 to PHP 1,000,000.");
+      if (raceKitDeliveryEnabled && new Set(raceKitDeliveryRates.map((rate) => rate.name.trim().toLowerCase())).size !== raceKitDeliveryRates.length) errors.push("Race Kit Delivery: each delivery area must have a unique name.");
       if (kitClaimingLocations.some((location) => location.toLowerCase() === RACE_KIT_DELIVERY_OPTION.toLowerCase())) errors.push(`Race kit pickup: “${RACE_KIT_DELIVERY_OPTION}” is reserved for the delivery option. Choose a different pickup location name.`);
       merchandise.forEach((item, index) => {
         const itemLabel = `Optional merchandise ${index + 1}${item.name.trim() ? ` “${item.name.trim()}”` : ""}`;
@@ -795,7 +793,7 @@ export default function CreateEventPage() {
         item_code: `${categoryId ?? "shared"}-${index + 1}-${itemName.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30)}`,
         item_name: itemName,
         quantity: 1,
-        details: { kind: item.kind === "inclusion" ? "text_inclusion" : "product", description: item.description.trim() || null, variants: item.kind === "product" ? variantOptionsPayload(item.variants, item.variantSlots) : [], product_image_urls: productImageUrls, reference_image_url: referenceImageUrl },
+        details: { kind: item.kind === "inclusion" ? "text_inclusion" : "product", description: item.description.trim() || null, variants: item.kind === "product" ? variantOptionsPayload(item.variants, item.variantSlots) : [], product_image_urls: productImageUrls, reference_image_url: referenceImageUrl, ...(item.deliveryRates ? { delivery_rates: item.deliveryRates } : {}) },
         is_required: item.kind === "product" && item.variants.length > 0,
         is_active: true,
         display_order: index,
@@ -1060,6 +1058,7 @@ export default function CreateEventPage() {
             : "Choose where you plan to claim your included race kit.",
           quantity: 1,
           variants: [...kitClaimingLocations, ...(raceKitDeliveryEnabled ? [RACE_KIT_DELIVERY_OPTION] : [])],
+          deliveryRates: raceKitDeliveryEnabled ? raceKitDeliveryRates.map((rate) => ({ id: rate.id, name: rate.name.trim(), description: rate.description.trim(), price_cents: Math.round(Number(rate.price) * 100) })) : [],
           variantSlots: {},
           productImages: [],
           referenceImage: emptyUpload(),
@@ -1530,9 +1529,17 @@ export default function CreateEventPage() {
                 <div className="mt-4 grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
                   <label className="block text-sm font-semibold text-slate-700" htmlFor="kit-claiming-location">Pickup location{hasPhysicalRaceKit && <span className="ml-1 text-orange-600">*</span>}<input id="kit-claiming-location" value={kitClaimingLocationDraft} maxLength={160} onChange={(event) => setKitClaimingLocationDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); const next = kitClaimingLocationDraft.trim(); if (next && next.toLowerCase() !== RACE_KIT_DELIVERY_OPTION.toLowerCase() && kitClaimingLocations.length < 40 && !kitClaimingLocations.some((location) => location.toLowerCase() === next.toLowerCase())) { setKitClaimingLocations((current) => [...current, next]); setKitClaimingLocationDraft(""); } } }} placeholder="e.g. Bacolod City Government Center" className={input} /></label>
                   <button type="button" disabled={!kitClaimingLocationDraft.trim() || kitClaimingLocationDraft.trim().toLowerCase() === RACE_KIT_DELIVERY_OPTION.toLowerCase() || kitClaimingLocations.length >= 40 || kitClaimingLocations.some((location) => location.toLowerCase() === kitClaimingLocationDraft.trim().toLowerCase())} onClick={() => { const next = kitClaimingLocationDraft.trim(); if (!next || next.toLowerCase() === RACE_KIT_DELIVERY_OPTION.toLowerCase() || kitClaimingLocations.some((location) => location.toLowerCase() === next.toLowerCase())) return; setKitClaimingLocations((current) => [...current, next]); setKitClaimingLocationDraft(""); }} className="min-h-11 rounded-lg border border-orange-300 bg-white px-4 text-sm font-bold text-orange-700 disabled:cursor-not-allowed disabled:opacity-50">+ Add location</button>
-                  <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-800"><input type="checkbox" checked={raceKitDeliveryEnabled} onChange={(event) => setRaceKitDeliveryEnabled(event.target.checked)} className="h-4 w-4 shrink-0 accent-orange-600" /><span>Enable Race Kit Delivery</span></label>
+                  <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-800"><input type="checkbox" checked={raceKitDeliveryEnabled} onChange={(event) => { const enabled = event.target.checked; setRaceKitDeliveryEnabled(enabled); if (enabled && raceKitDeliveryRates.length === 0) setRaceKitDeliveryRates([{ id: crypto.randomUUID(), name: "", description: "", price: "" }]); }} className="h-4 w-4 shrink-0 accent-orange-600" /><span>Enable Race Kit Delivery</span></label>
                 </div>
-                {raceKitDeliveryEnabled && <p className="mt-2 text-sm text-slate-600">Participants may choose delivery to the address entered during registration.</p>}
+                {raceKitDeliveryEnabled && <div className="mt-4 space-y-3 rounded-xl border border-orange-100 bg-orange-50/40 p-3 sm:p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="text-sm font-bold text-[#071b41]">Delivery areas and fees</h4><p className="mt-1 text-xs leading-5 text-slate-600">Participants choosing delivery will select an area. Its fee is added to their checkout total.</p></div><button type="button" disabled={raceKitDeliveryRates.length >= 30} onClick={() => setRaceKitDeliveryRates((current) => [...current, { id: crypto.randomUUID(), name: "", description: "", price: "" }])} className="min-h-9 rounded-lg border border-orange-300 bg-white px-3 text-xs font-bold text-orange-800 disabled:opacity-50">+ Add delivery area</button></div>
+                  {raceKitDeliveryRates.map((rate, rateIndex) => <div key={rate.id} className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_10rem_auto] sm:items-end">
+                    <label className="block text-xs font-semibold text-slate-700">Area or rate name<input value={rate.name} maxLength={100} onChange={(event) => setRaceKitDeliveryRates((current) => current.map((item) => item.id === rate.id ? { ...item, name: event.target.value } : item))} placeholder="e.g. Around Luzon" className={input} /></label>
+                    <label className="block text-xs font-semibold text-slate-700">Description<input value={rate.description} maxLength={240} onChange={(event) => setRaceKitDeliveryRates((current) => current.map((item) => item.id === rate.id ? { ...item, description: event.target.value } : item))} placeholder="e.g. Delivery to Luzon addresses" className={input} /></label>
+                    <label className="block text-xs font-semibold text-slate-700">Delivery fee (PHP)<input type="number" min="0" max="1000000" step="0.01" inputMode="decimal" value={rate.price} onChange={(event) => setRaceKitDeliveryRates((current) => current.map((item) => item.id === rate.id ? { ...item, price: event.target.value } : item))} placeholder="150.00" className={input} /></label>
+                    <button type="button" disabled={raceKitDeliveryRates.length <= 1} onClick={() => setRaceKitDeliveryRates((current) => current.filter((item) => item.id !== rate.id))} aria-label={`Remove delivery rate ${rate.name || rateIndex + 1}`} className="min-h-10 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40">Remove</button>
+                  </div>)}
+                </div>}
                 {kitClaimingLocations.length > 0 ? <ul className="mt-3 flex flex-wrap gap-2" aria-label="Race kit pickup locations">{kitClaimingLocations.map((location, locationIndex) => <li key={`${location}-${locationIndex}`} className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700"><span className="break-words">{location}</span><button type="button" onClick={() => setKitClaimingLocations((current) => current.filter((_, index) => index !== locationIndex))} aria-label={`Remove ${location}`} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-500 hover:bg-orange-50 hover:text-orange-700"><X size={14} aria-hidden="true" /></button></li>)}</ul> : <p className={`mt-3 text-sm ${attemptedSteps[2] && hasPhysicalRaceKit && !raceKitDeliveryEnabled ? "font-semibold text-red-600" : "text-slate-500"}`} role={attemptedSteps[2] && hasPhysicalRaceKit && !raceKitDeliveryEnabled ? "alert" : undefined}>{hasPhysicalRaceKit ? raceKitDeliveryEnabled ? "Delivery is enabled; participants may choose it at registration." : "Add a pickup location or enable delivery to continue." : "Pickup locations are optional until you add a physical race kit item or paid merchandise."}</p>}
               </section>}
 

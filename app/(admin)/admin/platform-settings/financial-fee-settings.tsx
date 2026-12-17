@@ -112,6 +112,7 @@ export default function FinancialFeeSettings({ initialConfig }: { initialConfig:
       <div className="mb-3">
         <h3 className="font-bold text-slate-900">PayMongo method rates</h3>
         <p className="mt-1 text-xs leading-5 text-slate-500">Rates use basis points (100 bps = 1%). Fixed fees and VAT are applied per provider transaction.</p>
+        <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">Saving enabled methods does not open participant checkout. Live collection also requires an approved merchant setup and the deployment switch <code>PAYMONGO_LIVE_PAYMENTS_ENABLED=true</code> together with a configured PayMongo secret key.</p>
       </div>
       <div className="space-y-3">
         {Object.entries(configuration.methods).map(([method, fee]) => {

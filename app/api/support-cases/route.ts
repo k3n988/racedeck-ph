@@ -9,6 +9,7 @@ const reportSchema = z.object({
   description: z.string().trim().min(10).max(5000),
   email: z.string().trim().email().max(320).optional().or(z.literal('')),
   registration_number: z.string().trim().min(3).max(80).optional().or(z.literal('')),
+  website: z.string().max(200).optional(),
 });
 
 export async function POST(request: Request) {
@@ -17,7 +18,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Check the report details and try again.' }, { status: 400 });
   }
 
-  const { case_type, subject, description, email, registration_number } = parsed.data;
+  const { case_type, subject, description, email, registration_number, website } = parsed.data;
+  // Quietly discard automated submissions caught by the contact form honeypot.
+  if (website?.trim()) return NextResponse.json({ case_reference: `SUP-${new Date().getFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}` }, { status: 201 });
   const auth = await loadAuthContext();
   const admin = createAdminClient();
   let requesterUserId: string | null = auth?.user.id ?? null;
@@ -31,7 +34,7 @@ export async function POST(request: Request) {
   if (organizerMembership) {
     requesterOrganizationId = organizerMembership.organization_id;
     organizationId = organizerMembership.organization_id;
-  } else {
+  } else if (!(case_type === 'general_account' && !registration_number)) {
     if (!registration_number || !requesterEmail) {
       return NextResponse.json({ error: 'Enter the email used for your registration and its registration number.' }, { status: 400 });
     }
@@ -57,6 +60,14 @@ export async function POST(request: Request) {
 
   if (!requesterEmail) {
     return NextResponse.json({ error: 'A contact email is required to submit a report.' }, { status: 400 });
+  }
+
+  if (!auth && case_type === 'general_account') {
+    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const { count, error: rateLimitError } = await admin.from('support_cases').select('id', { head: true, count: 'exact' })
+      .eq('requester_email', requesterEmail).gte('created_at', since);
+    if (rateLimitError) return NextResponse.json({ error: 'Your message could not be submitted right now. Please try again later.' }, { status: 503 });
+    if ((count ?? 0) >= 5) return NextResponse.json({ error: 'Too many messages were sent from this email. Please try again later.' }, { status: 429 });
   }
 
   const reference = `SUP-${new Date().getFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
