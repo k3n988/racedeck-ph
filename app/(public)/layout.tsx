@@ -20,7 +20,6 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
               <Link href="/#home-events" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">Events</Link>
               <Link href="/results" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">Results</Link>
               <Link href="/contact" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">Contact Us</Link>
-              <Link href="/about" className="rounded-lg px-3 py-2.5 hover:bg-orange-50 hover:text-orange-700">About RaceDeck</Link>
             </div>
           </details>
           <div className="ml-auto hidden items-center gap-7 text-sm font-bold lg:flex">
@@ -36,7 +35,8 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 text-sm text-slate-600 sm:px-6 md:grid-cols-2 lg:grid-cols-[1.2fr_1fr_.8fr] lg:gap-12">
           <section aria-labelledby="footer-brand-heading">
             <h2 id="footer-brand-heading" className="text-base font-black tracking-tight text-[#071b41]">RaceDeck <span className="text-orange-600">PH</span></h2>
-            <p className="mt-2 max-w-sm text-xs leading-5">A product operated by E-TERNAL SOFTWARE DEVELOPMENT SERVICES.</p>
+            <p className="mt-2 max-w-sm text-xs leading-5">RaceDeck PH helps runners discover events and register with independent organizers.</p>
+            <p className="mt-1 max-w-sm text-xs leading-5">A product operated by E-TERNAL SOFTWARE DEVELOPMENT SERVICES.</p>
             <Image
               src="/bir.jpg"
               alt="Bureau of Internal Revenue registration seal and details"
@@ -63,7 +63,6 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
               <li><Link href="/#home-events" className="hover:text-orange-600">Events</Link></li>
               <li><Link href="/results" className="hover:text-orange-600">Results</Link></li>
               <li><Link href="/contact" className="hover:text-orange-600">Contact Us</Link></li>
-              <li><Link href="/about" className="hover:text-orange-600">About RaceDeck</Link></li>
             </ul>
           </nav>
         </div>

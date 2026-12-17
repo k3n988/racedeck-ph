@@ -5,6 +5,7 @@ import Image from 'next/image';
 export const metadata: Metadata = {
   title: 'Sample Registration Documents | RaceDeck PH',
   description: 'Clearly labeled synthetic previews of RaceDeck event registration confirmation, QR ticket, payment acknowledgment, and confirmation email.',
+  robots: { index: false, follow: false },
 };
 
 const money = (amount: number) => new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' }).format(amount);
