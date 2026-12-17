@@ -23,7 +23,7 @@ export default async function ContactPage() {
         <p className="mt-3 text-sm font-semibold text-slate-800">E-TERNAL SOFTWARE DEVELOPMENT SERVICES</p>
         <p className="mt-1 text-sm text-slate-600">E-ternal Solutions</p>
         <a href="tel:+639677636730" className="mt-4 inline-block text-sm font-semibold text-orange-700 underline underline-offset-2">0967 763 6730</a>
-        <a href="mailto:recedecksupport@gmail.com" className="mt-2 block text-sm font-semibold text-orange-700 underline underline-offset-2">recedecksupport@gmail.com</a>
+        <a href="mailto:racedecksupport@gmail.com" className="mt-2 block text-sm font-semibold text-orange-700 underline underline-offset-2">racedecksupport@gmail.com</a>
         <p className="mt-3 text-sm leading-6 text-slate-600">Blk 8 Lot 16 Paglaum Village, Brgy. Mansilingan, Bacolod City, Philippines</p>
         <p className="mt-4 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">This public Contact Us form is the current online support route. For event-specific questions, contact the independent organizer through the event page.</p>
       </aside>

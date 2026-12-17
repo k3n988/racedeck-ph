@@ -438,6 +438,7 @@ function RegistrantFields({
     const available = ['open', 'closing_soon'].includes(category.registration_availability);
     const earlyBirdActive = category.early_bird_fee !== null && category.early_bird_deadline !== null && Date.parse(category.early_bird_deadline) > pricingNow;
     const price = Number(earlyBirdActive ? category.early_bird_fee : category.regular_registration_fee);
+    const adminFee = price > 0 ? Number(data.service_fee_per_paid_participant_cents ?? 3000) / 100 : 0;
     const periodEnd = earlyBirdActive ? category.early_bird_deadline : category.registration_closes_at ?? data.event.registration_closes_at;
     const includedItems = data.kits.filter((kit) => kit.category_id === null || kit.category_id === category.id)
       .flatMap((kit) => kit.race_kit_items ?? []).filter((item) => item.is_active && item.item_name.trim().toLowerCase() !== "race kit claiming")
@@ -451,7 +452,7 @@ function RegistrantFields({
             <span aria-hidden="true" className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border ${selected ? 'border-[var(--event-accent)]' : 'border-slate-400'}`}>{selected && <span className="h-2.5 w-2.5 rounded-full bg-[var(--event-accent)]" />}</span>
             <div className="min-w-0">
               <span className="block font-bold text-[#0b2b5b]">{distanceLabel}</span>
-              <span className="mt-1 block text-sm font-semibold text-orange-700">{peso(price)} <span className="font-normal text-slate-600">({earlyBirdActive ? 'Early Bird' : 'Reg. Period'}){periodEnd ? ` until ${manilaShortDate(periodEnd)}` : ''}</span></span>
+              <span className="mt-1 block text-sm font-semibold text-orange-700">{peso(price)}{adminFee > 0 && <span className="font-normal text-slate-600"> (+ Php {adminFee.toFixed(0)})</span>} <span className="font-normal text-slate-600">({earlyBirdActive ? 'Early Bird' : 'Reg. Period'}){periodEnd ? ` until ${manilaShortDate(periodEnd)}` : ''}</span></span>
               {category.registration_availability !== 'open' && <span className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${available ? 'bg-emerald-100 text-emerald-800' : category.registration_availability === 'sold_out' ? 'bg-rose-100 text-rose-800' : 'bg-slate-200 text-slate-700'}`}>{available ? 'Closing soon' : category.registration_availability.replaceAll('_', ' ')}</span>}
               {!available && <p className="mt-1 text-xs text-slate-600">{category.availability_reason}</p>}
               {category.registration_availability === 'not_yet_open' && category.registration_opens_at && <p className="mt-1 text-xs text-slate-600">Opens {manilaDateTime(category.registration_opens_at)} (Manila time)</p>}

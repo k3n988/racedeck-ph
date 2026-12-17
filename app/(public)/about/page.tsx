@@ -45,7 +45,7 @@ export default function AboutPage() {
         <dt className="font-semibold text-slate-700">Owner</dt><dd>Khenje Yurag Ternal</dd>
         <dt className="font-semibold text-slate-700">Business address</dt><dd>Blk 8 Lot 16 Paglaum Village, Brgy. Mansilingan, Bacolod City, Philippines</dd>
         <dt className="font-semibold text-slate-700">Customer service</dt><dd><a className="font-semibold text-orange-700 underline underline-offset-2" href="tel:+639677636730">0967 763 6730</a></dd>
-        <dt className="font-semibold text-slate-700">Support email</dt><dd><a className="font-semibold text-orange-700 underline underline-offset-2" href="mailto:recedecksupport@gmail.com">recedecksupport@gmail.com</a></dd>
+        <dt className="font-semibold text-slate-700">Support email</dt><dd><a className="font-semibold text-orange-700 underline underline-offset-2" href="mailto:racedecksupport@gmail.com">racedecksupport@gmail.com</a></dd>
       </dl>
       <p className="mt-4 text-sm text-slate-600">For platform support, use <Link href="/contact" className="font-semibold text-orange-700 underline underline-offset-2">Contact Us</Link>. For event-specific questions, use the organizer contact shown on that event page.</p>
     </section>

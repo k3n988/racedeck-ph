@@ -82,7 +82,7 @@ export function BannerFrameEditor({
     {originalOpen && <div role="dialog" aria-modal="true" aria-label={`Original event ${imageName}`} className="fixed inset-0 z-[100] grid place-items-center bg-slate-950/85 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setOriginalOpen(false); }}>
       <div className="relative flex max-h-[92vh] w-full max-w-6xl flex-col rounded-2xl bg-white p-3 shadow-2xl sm:p-5">
         <div className="mb-3 flex items-center justify-between gap-3"><h2 className="font-bold text-[#071b41]">Original event {imageName}</h2><button type="button" autoFocus onClick={() => setOriginalOpen(false)} aria-label="Close original image" className="grid h-9 w-9 place-items-center rounded-full border border-slate-200 text-slate-700 hover:bg-slate-100"><X size={18} /></button></div>
-        <div className="relative grid min-h-0 flex-1 place-items-center overflow-auto rounded-lg bg-slate-100 p-2"><Image src={src} alt={`Original uploaded event ${imageName}`} fill sizes="100vw" unoptimized className="object-contain" /></div>
+        <div className="relative h-[min(70vh,720px)] min-h-48 w-full overflow-hidden rounded-lg bg-slate-100"><Image src={src} alt={`Original uploaded event ${imageName}`} fill sizes="100vw" unoptimized className="object-contain" /></div>
       </div>
     </div>}
   </section>;

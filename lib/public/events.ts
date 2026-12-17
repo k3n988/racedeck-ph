@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { unstable_noStore as noStore } from 'next/cache';
 import { effectiveCategoryAvailability, effectiveRegistrationAvailability } from '@/lib/events/registration-availability';
 import { getCategoryPricing } from '@/lib/events/category-pricing';
+import { getSavedPaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
 import type { EventSocialLinks } from '@/lib/events/event-social-links';
 export { publicRegistrationPath } from '@/lib/public/event-paths';
 
@@ -49,6 +50,7 @@ export type FeaturedPublicEvent = PublicEventCard;
 export type HomepagePublicEventsData = { events: PublicEventCard[]; carouselEvents: PublicEventCard[] };
 export type HomepagePublicEventsResult = HomepagePublicEventsData & { error: boolean };
 export type PublicEventDetails = PublicEventCard & {
+  admin_fee_per_registration_cents: number;
   appearance_settings?: unknown;
   e_certificates_available?: boolean;
   description: string | null; tagline: string | null; logo_url: string | null; logo_position_x: number; logo_position_y: number; logo_zoom: number; start_time: string | null;
@@ -431,7 +433,8 @@ export async function getPublicEventDetails(identifier: string): Promise<PublicE
   const detailPoster = event.banner_url ? null : contentImages.data?.[0]?.image_url ?? null;
   const displayEvent = { ...event, banner_url: event.banner_url ?? detailPoster };
   const categoryViews = categories.map((category) => ({ ...category, registration_availability: effectiveCategoryAvailability(category, event), registration_fee: getCategoryPricing(category).amount, regular_registration_fee: Number(category.registration_fee), early_bird_fee: category.early_bird_fee === null ? null : Number(category.early_bird_fee), early_bird_deadline: category.early_bird_deadline, available_slots: category.max_slots === null ? null : Math.max(0, category.max_slots - category.confirmed_count) }));
-  return { ...card(displayEvent, categories, organizer), appearance_settings: event.appearance_settings ?? {}, poster_fallback: Boolean(detailPoster), description: event.description, tagline: extractTagline(event.description), logo_url: event.logo_url, logo_position_x: event.logo_position_x ?? 50, logo_position_y: event.logo_position_y ?? 50, logo_zoom: event.logo_zoom ?? 1, start_time: event.start_time, registration_opens_at: event.registration_opens_at, assembly_time: event.assembly_time, gun_start_time: event.gun_start_time, cutoff_time: event.cutoff_time, overall_capacity: event.overall_capacity, categories: categoryViews, schedules: schedules.data ?? [], routes: routes.data ?? [], content_images: contentImages.data ?? [], content_pages: (contentPages.data ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type as 'custom' | 'system', content: page.content, visible: page.is_visible, display_order: page.display_order })), kits: (kits.data ?? []).map((kit) => ({ id: kit.id, category_id: kit.category_id, name: kit.name, description: kit.description, items: kit.race_kit_items ?? [] })), partners: eventPartners, partners_load_error: partnersLoadError, organizer_details: organizer, results_available: (resultBatches.data?.length ?? 0) > 0, e_certificates_available: certificateSettings.data?.enabled === true };
+  const paymentFeeConfig = await getSavedPaymentFeeConfig().catch(() => null);
+  return { ...card(displayEvent, categories, organizer), admin_fee_per_registration_cents: paymentFeeConfig?.serviceFeePerPaidParticipantCents ?? 3000, appearance_settings: event.appearance_settings ?? {}, poster_fallback: Boolean(detailPoster), description: event.description, tagline: extractTagline(event.description), logo_url: event.logo_url, logo_position_x: event.logo_position_x ?? 50, logo_position_y: event.logo_position_y ?? 50, logo_zoom: event.logo_zoom ?? 1, start_time: event.start_time, registration_opens_at: event.registration_opens_at, assembly_time: event.assembly_time, gun_start_time: event.gun_start_time, cutoff_time: event.cutoff_time, overall_capacity: event.overall_capacity, categories: categoryViews, schedules: schedules.data ?? [], routes: routes.data ?? [], content_images: contentImages.data ?? [], content_pages: (contentPages.data ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type as 'custom' | 'system', content: page.content, visible: page.is_visible, display_order: page.display_order })), kits: (kits.data ?? []).map((kit) => ({ id: kit.id, category_id: kit.category_id, name: kit.name, description: kit.description, items: kit.race_kit_items ?? [] })), partners: eventPartners, partners_load_error: partnersLoadError, organizer_details: organizer, results_available: (resultBatches.data?.length ?? 0) > 0, e_certificates_available: certificateSettings.data?.enabled === true };
 }
 export async function getPublicResults(input: { event?: string; participant?: string; bib?: string; category?: string; page?: number }) {
   const admin = createAdminClient(); const page = Math.max(1, input.page ?? 1);
