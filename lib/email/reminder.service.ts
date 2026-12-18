@@ -12,12 +12,25 @@ type ReminderSetting = {
   lead_time_minutes: number;
   custom_schedule_at: string | null;
   instructions: string | null;
-  events: { id: string; name: string; event_date: string } | null;
+  events: { id: string; name: string; event_date: string; assembly_time: string | null; start_time: string | null; venue: string | null; lifecycle_status: string } | null;
 };
 
-type Registration = { id: string; user_id: string | null; email: string | null };
+type Registration = {
+  id: string;
+  user_id: string | null;
+  email: string | null;
+  race_categories?: { name?: string } | null;
+  payments?: Array<{ status: string; amount_paid: number; amount_refunded: number }> | null;
+};
 const SETTING_PAGE_SIZE = 100;
 const REGISTRATION_PAGE_SIZE = 500;
+
+export function isEligibleReminderRegistration(registration: Registration): boolean {
+  if (!registration.email?.trim()) return false;
+  return !(registration.payments ?? []).some((payment) =>
+    payment.status === 'refunded' || (payment.amount_paid > 0 && payment.amount_refunded >= payment.amount_paid),
+  );
+}
 
 function dueAt(setting: ReminderSetting): Date {
   if (setting.custom_schedule_at) return new Date(setting.custom_schedule_at);
@@ -30,7 +43,7 @@ async function loadAllEnabledSettings(batchSize: number): Promise<ReminderSettin
   const rows: ReminderSetting[] = [];
   for (let offset = 0; ; offset += batchSize) {
     const { data, error } = await admin.from('event_reminder_settings')
-      .select('id,event_id,organization_id,reminder_key,reminder_type,lead_time_minutes,custom_schedule_at,instructions,events(id,name,event_date)')
+      .select('id,event_id,organization_id,reminder_key,reminder_type,lead_time_minutes,custom_schedule_at,instructions,events(id,name,event_date,assembly_time,start_time,venue,lifecycle_status)')
       .eq('enabled', true)
       .eq('reminder_key', 'organizer_event_reminder')
       .order('id')
@@ -47,14 +60,14 @@ async function loadAllConfirmedRegistrations(eventId: string): Promise<Registrat
   const rows: Registration[] = [];
   for (let offset = 0; ; offset += REGISTRATION_PAGE_SIZE) {
     const { data, error } = await admin.from('registrations')
-      .select('id,user_id,email')
+      .select('id,user_id,email,race_categories(name),payments(status,amount_paid,amount_refunded)')
       .eq('event_id', eventId)
       .eq('status', 'confirmed')
       .order('id')
       .range(offset, offset + REGISTRATION_PAGE_SIZE - 1);
     if (error) throw error;
     const page = (data ?? []) as Registration[];
-    rows.push(...page);
+    rows.push(...page.filter(isEligibleReminderRegistration));
     if (page.length < REGISTRATION_PAGE_SIZE) return rows;
   }
 }
@@ -70,6 +83,12 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
 
   for (const setting of settings) {
     if (!setting.events) continue;
+    if (setting.events.lifecycle_status === 'cancelled') {
+      const { error } = await admin.from('event_reminder_settings').update({ enabled: false })
+        .eq('id', setting.id).eq('enabled', true);
+      if (error) throw error;
+      continue;
+    }
     const content = decodeReminderContent(setting.instructions, setting.events.name);
     if (content.dispatched_at) continue;
     const eventStart = new Date(`${setting.events.event_date}T00:00:00+08:00`);
@@ -98,7 +117,8 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
     const raceDate = new Intl.DateTimeFormat('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' })
       .format(new Date(`${setting.events.event_date}T00:00:00+08:00`));
     const announcementText = content.body_format === 'html' ? reminderHtmlToPlainText(content.body) : content.body;
-    const body = `${announcementText}\n\nEvent: ${setting.events.name}\nDate: ${raceDate}\nReview your RaceDeck registration for details.`;
+    const scheduleTime = setting.events.assembly_time ?? setting.events.start_time;
+    const body = `${announcementText}\n\nEvent: ${setting.events.name}\nDate: ${raceDate}${scheduleTime ? `\nAssembly / start time: ${scheduleTime}` : ''}${setting.events.venue ? `\nVenue: ${setting.events.venue}` : ''}`;
 
     for (const registration of registrations) {
       const idempotency = `reminder:${setting.id}:${registration.id}`;
@@ -144,7 +164,7 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
           reminder_setting_id: setting.id,
           email_type: 'race_reminder',
           template_version: 1,
-          template_snapshot: { type: 'race_reminder', body: content.body, body_format: content.body_format, event_name: setting.events.name, event_date: raceDate },
+          template_snapshot: { type: 'race_reminder', body: content.body, body_format: content.body_format, event_name: setting.events.name, event_date: raceDate, event_time: scheduleTime, venue: setting.events.venue, category_name: registration.race_categories?.name ?? null },
           subject: content.subject,
           status: 'queued',
           idempotency_key: `${idempotency}:email`,

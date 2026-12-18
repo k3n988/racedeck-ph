@@ -8,8 +8,8 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   if (!payment || payment.status !== 'succeeded') return;
 
   const { data: primary } = await admin.from('registrations').select('id,registration_number,event_id,category_id,user_id,first_name,last_name,email,checkout_group_id').eq('id', payment.registration_id).maybeSingle();
-  const { data: event } = await admin.from('events').select('id,organization_id,name,event_date,venue').eq('id', payment.event_id).maybeSingle();
-  const { data: organization } = await admin.from('organizations').select('name,address,invoice_mode').eq('id', payment.organization_id).maybeSingle();
+  const { data: event } = await admin.from('events').select('id,organization_id,name,event_date,venue,assembly_time,start_time,banner_url').eq('id', payment.event_id).maybeSingle();
+  const { data: organization } = await admin.from('organizations').select('name,address,invoice_mode,contact_email,contact_phone').eq('id', payment.organization_id).maybeSingle();
   if (!primary || !event || !organization) return;
 
   const metadata = payment.metadata && typeof payment.metadata === 'object' && !Array.isArray(payment.metadata) ? payment.metadata as Record<string, unknown> : {};
@@ -22,6 +22,11 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   const categoryIds = Array.from(new Set(participants.map((row) => row.category_id)));
   const { data: categoryRows } = await admin.from('race_categories').select('id,name,registration_fee').in('id', categoryIds);
   const categories = new Map((categoryRows ?? []).map((row) => [row.id, row]));
+  const [{ data: transaction }, { data: bibRows }] = await Promise.all([
+    admin.from('payment_transactions').select('gateway_transaction_id').eq('payment_id', payment.id).eq('status', 'succeeded').order('processed_at', { ascending: false }).limit(1).maybeSingle(),
+    admin.from('bibs').select('registration_id,bib_number,bib_code').in('registration_id', participants.map((row) => row.id)).eq('status', 'active'),
+  ]);
+  const bibs = new Map((bibRows ?? []).map((row) => [row.registration_id, row]));
   const primaryCategory = categories.get(primary.category_id);
   if (!primaryCategory) return;
 
@@ -68,11 +73,32 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   await Promise.all(participants.map(async (participant) => {
     if (!participant.email) return;
     const qr = await registrationQrDataUrl(participant.id);
+    const category = categories.get(participant.category_id);
+    const bib = bibs.get(participant.id);
     await admin.from('email_messages').upsert({
       recipient_email: participant.email, recipient_user_id: participant.user_id,
       organization_id: payment.organization_id, event_id: event.id, registration_id: participant.id,
       payment_id: payment.id, receipt_id: receipt?.id ?? null, email_type: 'registration_confirmed',
-      template_version: 1, template_snapshot: { type: 'registration_confirmed', body: `Your registration for ${event.name} is confirmed.` },
+      template_version: 1, template_snapshot: {
+        type: 'registration_confirmed',
+        body: `Your registration for ${event.name} is confirmed.`,
+        participant_name: `${participant.first_name} ${participant.last_name}`,
+        event_name: event.name,
+        event_date: event.event_date,
+        event_time: event.assembly_time ?? event.start_time,
+        venue: event.venue,
+        banner_url: event.banner_url,
+        category_name: category?.name ?? 'Race category',
+        registration_reference: participant.registration_number,
+        payment_reference: transaction?.gateway_transaction_id ?? payment.gateway_payment_id,
+        payment_amount: Number(payment.amount_paid ?? payment.amount_due),
+        currency: payment.currency,
+        registration_status: 'Confirmed',
+        bib_number: bib?.bib_code ?? (bib?.bib_number ? String(bib.bib_number) : null),
+        organizer_name: organization.name,
+        organizer_email: organization.contact_email,
+        organizer_phone: organization.contact_phone,
+      },
       subject: `Registration Confirmed — ${event.name}`, rendered_body_reference: qr.dataUrl,
       status: 'queued', idempotency_key: `registration-confirmed:${participant.id}`,
     }, { onConflict: 'idempotency_key' });

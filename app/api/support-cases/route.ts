@@ -2,8 +2,12 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { loadAuthContext } from '@/lib/auth/permissions';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { sendContactEmail } from '@/lib/email/contact-smtp';
+
+export const runtime = 'nodejs';
 
 const reportSchema = z.object({
+  source: z.enum(['contact_us', 'support_report']).optional().default('support_report'),
   case_type: z.enum(['general_account', 'event', 'registration', 'payment', 'refund', 'race_kit']),
   subject: z.string().trim().min(4).max(160),
   description: z.string().trim().min(10).max(5000),
@@ -18,13 +22,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Check the report details and try again.' }, { status: 400 });
   }
 
-  const { case_type, subject, description, email, registration_number, website } = parsed.data;
+  const { source, case_type, subject, description, email, registration_number, website } = parsed.data;
   // Quietly discard automated submissions caught by the contact form honeypot.
   if (website?.trim()) return NextResponse.json({ case_reference: `SUP-${new Date().getFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}` }, { status: 201 });
   const auth = await loadAuthContext();
   const admin = createAdminClient();
   let requesterUserId: string | null = auth?.user.id ?? null;
-  const requesterEmail = auth?.user.email?.trim().toLowerCase() ?? email?.trim().toLowerCase() ?? '';
+  const requesterEmail = (source === 'contact_us' ? email : auth?.user.email ?? email)?.trim().toLowerCase() ?? '';
   let requesterOrganizationId: string | null = null;
   let organizationId: string | null = null;
   let eventId: string | null = null;
@@ -88,5 +92,32 @@ export async function POST(request: Request) {
     console.error('Support case submission failed', error);
     return NextResponse.json({ error: 'Your report could not be submitted. Please try again.' }, { status: 500 });
   }
-  return NextResponse.json({ id: supportCase.id, case_reference: supportCase.case_reference }, { status: 201 });
+
+  // Send only Contact Us notifications through RaceDeck's Gmail SMTP account.
+  // The case remains saved even if SMTP is temporarily unavailable.
+  let emailSent = false;
+  if (source === 'contact_us') {
+    try {
+      await sendContactEmail({
+        replyTo: requesterEmail,
+        subject: `[RaceDeck Support ${supportCase.case_reference}] ${subject}`,
+        text: [
+          `Support reference: ${supportCase.case_reference}`,
+          `From: ${requesterEmail}`,
+          `Topic: ${case_type}`,
+          `Subject: ${subject}`,
+          '',
+          description,
+        ].join('\n'),
+      });
+      emailSent = true;
+    } catch {
+      console.error('Contact Us email could not be delivered through configured SMTP');
+    }
+  }
+  return NextResponse.json({
+    id: supportCase.id,
+    case_reference: supportCase.case_reference,
+    email_sent: emailSent,
+  }, { status: 201 });
 }

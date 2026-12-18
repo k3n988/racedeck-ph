@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
+import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
 import { isSafeCertificateAssetUrl } from '@/lib/certificates/asset-url';
 import { formatCertificateCategoryLabel } from '@/lib/certificates/category-label';
 import { readCertificateLayout } from '@/lib/certificates/layout';
@@ -223,7 +224,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   const participants = selectedRegistrations.length;
   const newCertificates = selectedRegistrations.filter((registration) => !existingByRegistration.has(registration.id)).length;
   if (preflight) return NextResponse.json({ eligible_participants: participants, new_certificates: newCertificates, already_issued: participants - newCertificates });
-  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
+  if (!isAmazonSesConfigured()) {
     return NextResponse.json({ error: 'Certificate email delivery is not configured. Contact RaceDeck support before issuing certificates.' }, { status: 503 });
   }
   if (!newCertificates) return NextResponse.json({ participants, certificates_issued: 0, emails_queued: 0, already_issued: participants, missing_email: 0, audit_recorded: true });

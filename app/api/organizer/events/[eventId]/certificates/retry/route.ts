@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
+import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
@@ -20,7 +21,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   }
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'A valid certificate email is required.' }, { status: 400 });
-  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
+  if (!isAmazonSesConfigured()) {
     return NextResponse.json({ error: 'Email delivery is not configured. Contact RaceDeck support.' }, { status: 503 });
   }
 

@@ -10,7 +10,7 @@ function checkoutWebhook(method: string) {
         data: {
           id: 'cs_method_test',
           attributes: {
-            payments: [{ id: 'pay_method_test', attributes: { amount: 45000, status: 'paid', source: { type: method } } }],
+            payments: [{ id: 'pay_method_test', attributes: { amount: 45000, currency: 'PHP', status: 'paid', source: { type: method } } }],
           },
         },
       },
@@ -59,5 +59,9 @@ describe('PayMongo verified payment method parsing', () => {
   it('uses amount when amount_charged is not present', () => {
     const payload = checkoutWebhook('qrph');
     expect(parsePayMongoWebhookPayload(payload)).toMatchObject({ amount: 450, grossAmount: 450 });
+  });
+
+  it('parses the provider currency for server-side payment verification', () => {
+    expect(parsePayMongoWebhookPayload(checkoutWebhook('qrph')).currency).toBe('PHP');
   });
 });

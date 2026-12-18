@@ -19,6 +19,9 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
   }
   const metadata = payment.metadata && typeof payment.metadata === 'object' && !Array.isArray(payment.metadata) ? payment.metadata as Record<string, unknown> : {};
   const passOnFeesRequested = metadata.pass_on_fees_requested === true;
+  if (webhook.status === 'succeeded' && !webhook.currency) throw new PermanentWebhookError('Successful payment webhook is missing its currency');
+  if (webhook.status === 'succeeded' && webhook.currency?.toUpperCase() !== payment.currency.toUpperCase()) throw new PermanentWebhookError('Webhook currency does not match the payment intent');
+  if (webhook.status === 'succeeded' && webhook.amount === undefined) throw new PermanentWebhookError('Successful payment webhook is missing its paid amount');
   if (webhook.status === 'succeeded' && webhook.amount !== undefined && Math.round(webhook.amount * 100) !== Math.round(Number(payment.amount_due) * 100)) throw new PermanentWebhookError('Webhook amount does not match the payment intent');
   if (webhook.status === 'succeeded' && !passOnFeesRequested && webhook.grossAmount !== undefined && Math.round(webhook.grossAmount * 100) !== Math.round(Number(payment.amount_due) * 100)) throw new PermanentWebhookError('Webhook gross amount does not match the payment intent');
   const requestedRegistrationIds = Array.isArray(metadata.registration_ids) ? metadata.registration_ids.filter((id): id is string => typeof id === 'string') : [payment.registration_id];

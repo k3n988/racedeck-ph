@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
 
 export async function GET(request: Request) {
   const expected = process.env.CRON_SECRET;
@@ -8,8 +9,8 @@ export async function GET(request: Request) {
   const checks = {
     cron_secret: Boolean(expected),
     supabase_service_role: Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY),
-    resend: Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
-    resend_webhook: Boolean(process.env.RESEND_WEBHOOK_SECRET),
+    amazon_ses_v2: isAmazonSesConfigured(),
+    ses_feedback_webhook: Boolean(process.env.SES_SNS_TOPIC_ARN && process.env.AWS_REGION),
   };
   let database = false;
   try {

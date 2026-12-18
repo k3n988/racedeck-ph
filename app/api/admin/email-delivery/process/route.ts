@@ -8,7 +8,7 @@ export async function POST() {
   if ('response' in access) return access.response;
   const context = access.context;
   try {
-    const result = await processEmailQueue(25);
+    const result = await processEmailQueue();
     const admin = createAdminClient();
     const { error } = await admin.from('audit_logs').insert({
       actor_user_id: context.user.id,

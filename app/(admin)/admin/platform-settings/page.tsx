@@ -39,9 +39,9 @@ const integrations: Integration[] = [
     icon: Webhook,
   },
   {
-    name: 'Transactional email',
-    description: 'Resend delivery credentials and sender identity.',
-    variables: ['RESEND_API_KEY', 'EMAIL_FROM'],
+    name: 'Amazon SES',
+    description: 'AWS SDK credentials, region, and verified sender identity for transactional email.',
+    variables: ['AWS_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'SES_FROM_EMAIL', 'SES_SNS_TOPIC_ARN'],
     icon: Mail,
   },
   {

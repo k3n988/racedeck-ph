@@ -22,10 +22,12 @@ const styles = StyleSheet.create({
 export type RegistrationTicketData = {
   event: string;
   eventDate: string;
+  eventTime?: string;
   venue: string;
   participant: string;
   registration: string;
   category: string;
+  bibNumber?: string;
   qr: string;
 };
 
@@ -35,7 +37,7 @@ export function RegistrationTicketTemplate({ data }: { data: RegistrationTicketD
       <View style={styles.header}><Text style={styles.brand}>{pdfBranding.name}</Text><Text style={styles.subtitle}>Digital registration ticket</Text></View>
       <View style={styles.body}>
         <Text style={styles.event}>{data.event}</Text>
-        {([["Participant", data.participant], ["Registration ID", data.registration], ["Category", data.category], ["Date", data.eventDate], ["Venue", data.venue]] as const).map(([label, value]) => <View key={label} style={styles.row}><Text style={styles.label}>{label}</Text><Text style={styles.value}>{value || 'To be confirmed by organizer'}</Text></View>)}
+        {([["Participant", data.participant], ["Registration ID", data.registration], ["Category", data.category], ["Bib number", data.bibNumber], ["Date", data.eventDate], ["Assembly / start time", data.eventTime], ["Venue", data.venue]] as const).filter(([, value]) => value).map(([label, value]) => <View key={label} style={styles.row}><Text style={styles.label}>{label}</Text><Text style={styles.value}>{value || 'To be confirmed by organizer'}</Text></View>)}
         {/* This is a PDF image primitive, not an HTML image; its adjacent label provides the ticket context. */}
         {/* eslint-disable-next-line jsx-a11y/alt-text */}
         <View style={styles.qrWrap}><Image src={data.qr} style={styles.qr} /><Text style={styles.qrLabel}>Present this QR code to authorized event staff.</Text></View>

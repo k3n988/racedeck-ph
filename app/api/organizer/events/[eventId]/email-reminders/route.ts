@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
 import { decodeReminderContent, encodeReminderContent, reminderHtmlToPlainText, sanitizeReminderHtml } from '@/lib/email/reminder-content';
+import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
 import { MANUAL_REMINDER_RETRY_LIMIT } from '@/lib/email/delivery-policy';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
@@ -144,7 +145,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   if (priorEmail) return NextResponse.json({ error: 'This event reminder has already been queued and cannot be changed.' }, { status: 409 });
 
   if (parsed.data.enabled) {
-    if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
+    if (!isAmazonSesConfigured()) {
       return NextResponse.json({ error: 'Email delivery is not configured yet. Contact RaceDeck support before scheduling reminders.' }, { status: 503 });
     }
     const { count, error: recipientError } = await admin.from('registrations').select('id', { count: 'exact', head: true })

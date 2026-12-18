@@ -712,6 +712,7 @@ export type Database = {
           id: string
           idempotency_key: string
           invoice_id: string | null
+          next_attempt_at: string | null
           organization_id: string | null
           payment_id: string | null
           provider_message_id: string | null
@@ -742,6 +743,7 @@ export type Database = {
           id?: string
           idempotency_key: string
           invoice_id?: string | null
+          next_attempt_at?: string | null
           organization_id?: string | null
           payment_id?: string | null
           provider_message_id?: string | null
@@ -772,6 +774,7 @@ export type Database = {
           id?: string
           idempotency_key?: string
           invoice_id?: string | null
+          next_attempt_at?: string | null
           organization_id?: string | null
           payment_id?: string | null
           provider_message_id?: string | null
@@ -5288,6 +5291,18 @@ export type Database = {
       }
     }
     Functions: {
+      is_email_suppressed: {
+        Args: { p_email: string }
+        Returns: boolean
+      }
+      reserve_email_delivery_slot: {
+        Args: { p_interval_ms: number; p_provider: string }
+        Returns: string
+      }
+      suppress_email_address: {
+        Args: { p_email: string; p_provider_event_id: string; p_reason: string }
+        Returns: undefined
+      }
       accept_organizer_invitation: {
         Args: {
           p_auth_user_id: string
@@ -5662,13 +5677,19 @@ export type Database = {
         | "failed"
         | "bounced"
         | "suppressed"
+        | "accepted"
+        | "complained"
+        | "delivery_delay"
       email_status:
         | "queued"
         | "sending"
+        | "accepted"
+        | "uncertain"
         | "delivered"
         | "failed"
         | "bounced"
         | "suppressed"
+        | "complained"
       email_type:
         | "organizer_verification"
         | "event_approval"
@@ -6007,14 +6028,20 @@ export const Constants = {
         "failed",
         "bounced",
         "suppressed",
+        "accepted",
+        "complained",
+        "delivery_delay",
       ],
       email_status: [
         "queued",
         "sending",
+        "accepted",
+        "uncertain",
         "delivered",
         "failed",
         "bounced",
         "suppressed",
+        "complained",
       ],
       email_type: [
         "organizer_verification",

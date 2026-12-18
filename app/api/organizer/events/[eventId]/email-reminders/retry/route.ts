@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
+import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
 import { MANUAL_REMINDER_RETRY_LIMIT } from '@/lib/email/delivery-policy';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
@@ -40,7 +41,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   if (message.status !== 'failed' || !message.provider_message_id) {
     return NextResponse.json({ error: 'Only provider-confirmed failed reminders can be retried. Bounced, suppressed, and unconfirmed messages cannot be resent here.' }, { status: 409 });
   }
-  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) {
+  if (!isAmazonSesConfigured()) {
     return NextResponse.json({ error: 'Email delivery is not configured. Contact RaceDeck support.' }, { status: 503 });
   }
 
@@ -68,6 +69,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     recipient_email: registration.email.trim(),
     status: 'queued',
     retry_count: 0,
+    next_attempt_at: null,
     provider_message_id: null,
     sent_at: null,
     delivered_at: null,

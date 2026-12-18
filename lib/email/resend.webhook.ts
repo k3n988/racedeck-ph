@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database.types';
 
-type EventStatus = Database['public']['Enums']['email_delivery_event_type'];
+type EventStatus = Extract<Database['public']['Enums']['email_delivery_event_type'], 'delivered' | 'failed' | 'bounced' | 'suppressed'>;
 type ResendEvent = { type?: unknown; created_at?: unknown; data?: { email_id?: unknown; id?: unknown; to?: unknown; [key: string]: unknown }; [key: string]: unknown };
 
 function validSignature(rawBody: string, request: Request): boolean {

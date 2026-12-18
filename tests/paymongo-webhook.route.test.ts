@@ -12,7 +12,7 @@ import { POST } from '@/app/api/webhooks/paymongo/route';
 type Operation = { table: string; kind: 'insert' | 'upsert' | 'update' | 'rpc'; value?: unknown };
 
 function webhook(overrides: Partial<VerifiedWebhook> = {}): VerifiedWebhook {
-  return { eventId: 'evt-test', eventType: 'checkout_session.payment.paid', paymentId: 'cs-test', status: 'succeeded', amount: 500, gatewayTransactionId: 'pay-test', raw: { data: {} }, ...overrides };
+  return { eventId: 'evt-test', eventType: 'checkout_session.payment.paid', paymentId: 'cs-test', status: 'succeeded', amount: 500, currency: 'PHP', gatewayTransactionId: 'pay-test', raw: { data: {} }, ...overrides };
 }
 
 function fakeAdmin(options: { existing?: { id: string; status: string } | null; payment?: Record<string, unknown> | null; registration?: Record<string, unknown> | null; confirmed?: boolean; paymentStateBeforeCas?: Record<string, unknown> }) {
@@ -132,6 +132,13 @@ describe('PayMongo webhook route', () => {
 
   it('rejects a verified success whose gateway amount differs from the pending payment', async () => {
     const fake = fakeAdmin({ payment, registration }); mocks.createAdminClient.mockReturnValue(fake.admin); mocks.verifyWebhook.mockReturnValue(webhook({ amount: 499 }));
+    const response = await POST(request());
+    expect(response.status).toBe(400); expect(mocks.createPostPaymentArtifacts).not.toHaveBeenCalled();
+    expect(fake.operations.some(operation => operation.table === 'payments' && operation.kind === 'update')).toBe(false);
+  });
+
+  it('rejects a verified success with a currency that differs from the payment record', async () => {
+    const fake = fakeAdmin({ payment, registration }); mocks.createAdminClient.mockReturnValue(fake.admin); mocks.verifyWebhook.mockReturnValue(webhook({ currency: 'USD' }));
     const response = await POST(request());
     expect(response.status).toBe(400); expect(mocks.createPostPaymentArtifacts).not.toHaveBeenCalled();
     expect(fake.operations.some(operation => operation.table === 'payments' && operation.kind === 'update')).toBe(false);

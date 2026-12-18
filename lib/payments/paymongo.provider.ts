@@ -37,6 +37,7 @@ export function parsePayMongoWebhookPayload(body: JsonRecord): VerifiedWebhook {
     eventId, eventType, paymentId, status,
     amount: amountInPesos(paymentAttributes.amount),
     grossAmount: amountInPesos(paymentAttributes.amount_charged ?? resourceAttributes.amount_charged ?? paymentAttributes.amount),
+    currency: text(paymentAttributes.currency)?.toUpperCase(),
     actualFee: amountInPesos(paymentAttributes.fee),
     netAmount: amountInPesos(paymentAttributes.net_amount),
     paidAt,
@@ -84,10 +85,19 @@ export class PayMongoProvider implements PaymentGateway, RefundGateway {
 
   verifyWebhook(rawBody: string, signature: string): VerifiedWebhook {
     const secret = process.env.PAYMONGO_WEBHOOK_SECRET; if (!secret) throw new Error('Payment webhook is not configured');
-    const parts = Object.fromEntries(signature.split(',').map(part => part.split('='))); const timestamp = parts.t; const supplied = parts.v1;
-    if (!timestamp || !supplied) throw new Error('Invalid payment webhook signature');
-    const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex'); const expectedBuffer = Buffer.from(expected, 'hex'); const suppliedBuffer = Buffer.from(supplied, 'hex');
-    if (expectedBuffer.length !== suppliedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, suppliedBuffer)) throw new Error('Invalid payment webhook signature');
+    const parts = signature.split(',').map((part) => part.trim().split('='));
+    const timestamp = parts.find(([key]) => key === 't')?.[1];
+    const suppliedSignatures = parts.filter(([key]) => key === 'v1').map(([, value]) => value).filter(Boolean);
+    if (!timestamp || suppliedSignatures.length === 0) throw new Error('Invalid payment webhook signature');
+    const timestampSeconds = Number(timestamp);
+    if (!Number.isFinite(timestampSeconds) || Math.abs(Date.now() / 1000 - timestampSeconds) > 300) throw new Error('Expired payment webhook signature');
+    const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex'); const expectedBuffer = Buffer.from(expected, 'hex');
+    const valid = suppliedSignatures.some((supplied) => {
+      if (!/^[a-f0-9]{64}$/i.test(supplied)) return false;
+      const suppliedBuffer = Buffer.from(supplied, 'hex');
+      return expectedBuffer.length === suppliedBuffer.length && crypto.timingSafeEqual(expectedBuffer, suppliedBuffer);
+    });
+    if (!valid) throw new Error('Invalid payment webhook signature');
     return parsePayMongoWebhookPayload(JSON.parse(rawBody) as JsonRecord);
   }
 
