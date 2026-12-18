@@ -7,6 +7,7 @@ import { AdminPage, AdminPagination, DataTable, StatCard, StatusBadge } from '@/
 import EmailDeliveryFilters from './email-delivery-filters';
 import EmailTestSendForm from './email-test-send-form';
 import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
+import { decodeReminderContent } from '@/lib/email/reminder-content';
 
 export const dynamic = 'force-dynamic';
 const statuses = ['queued', 'sending', 'delivered', 'failed', 'bounced', 'suppressed'] as const;
@@ -18,9 +19,24 @@ export default async function AdminEmailPage({ searchParams }: { searchParams?: 
   const testSendEnabled = process.env.RACEDECK_SES_TEST_SEND_ENABLED === 'true'
     && Boolean(process.env.SES_TEST_RECIPIENT_EMAIL?.trim())
     && isAmazonSesConfigured();
-  const { data: previewEvents } = testSendEnabled
+  const { data: eventRows } = testSendEnabled
     ? await db.from('events').select('id,name,event_date').order('event_date', { ascending: false }).limit(50)
     : { data: [] };
+  const { data: reminderRows } = testSendEnabled && eventRows?.length
+    ? await db.from('event_reminder_settings').select('id,event_id,reminder_type,lead_time_minutes,custom_schedule_at,instructions')
+      .in('event_id', eventRows.map((event) => event.id)).eq('reminder_key', 'organizer_event_reminder').order('id')
+    : { data: [] };
+  const reminderLabels: Record<string, string> = {
+    race_reminder: 'Race reminder', race_tomorrow: 'Race tomorrow',
+    race_kit_claiming_deadline: 'Race kit claiming', custom: 'Custom reminder',
+  };
+  const previewEvents = (eventRows ?? []).map((event) => ({
+    ...event,
+    reminders: (reminderRows ?? []).filter((setting) => setting.event_id === event.id).map((setting) => ({
+      id: setting.id,
+      label: `${reminderLabels[setting.reminder_type] ?? 'Organizer reminder'} — ${decodeReminderContent(setting.instructions, event.name).subject.slice(0, 80)}`,
+    })),
+  }));
   const search = searchParams?.q?.replace(/[^a-zA-Z0-9\s@._-]/g, ' ').trim().slice(0, 100) ?? '';
   const status = statuses.find((item) => item === searchParams?.status);
   const page = Math.max(1, Number.parseInt(searchParams?.page ?? '1', 10) || 1);
@@ -41,7 +57,7 @@ export default async function AdminEmailPage({ searchParams }: { searchParams?: 
   const pagination = !error ? <AdminPagination page={page} total={total} pageSize={pageSize} urlFor={link} label="messages" ariaLabel="Email message pages" /> : null;
   if (!error && page > maxPage) redirect(link(maxPage));
   return <AdminPage title="Email Delivery" description="" compactTop compactSections>
-    <EmailTestSendForm enabled={testSendEnabled} events={previewEvents ?? []} />
+    <EmailTestSendForm enabled={testSendEnabled} events={previewEvents} />
     {[error, deliveredResult.error, failedResult.error, queuedResult.error].some(Boolean) && <p role="alert" className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><AlertTriangle size={18} /> Some email data could not be loaded. Retry or refresh after checking the service connection.</p>}
     <section className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="Delivered" value={deliveredResult.error ? '—' : deliveredResult.count ?? 0} detail="Provider confirmed delivery" tone="green" /><StatCard label="Failed / bounced" value={failedResult.error ? '—' : failedResult.count ?? 0} tone="orange" /><StatCard label="Queued / sending" value={queuedResult.error ? '—' : queuedResult.count ?? 0} tone="amber" /><StatCard label="Matching messages" value={error ? '—' : count ?? 0} /></section>
     <EmailDeliveryFilters search={search} status={status ?? ''} statuses={statuses} />

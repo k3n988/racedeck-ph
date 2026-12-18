@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 
-type PreviewEvent = { id: string; name: string; event_date: string };
+type PreviewReminder = { id: string; label: string };
+type PreviewEvent = { id: string; name: string; event_date: string; reminders: PreviewReminder[] };
+type PreviewKind = 'registration_pending' | 'registration_confirmed' | 'reminder' | 'certificate';
 type SesDiagnostic = {
   awsRequestId: string | null;
   principal: string | null;
@@ -16,7 +18,8 @@ type SesDiagnostic = {
 
 export default function EmailTestSendForm({ enabled, events }: { enabled: boolean; events: PreviewEvent[] }) {
   const [eventId, setEventId] = useState(events[0]?.id ?? '');
-  const [kind, setKind] = useState<'registration_pending' | 'registration_confirmed'>('registration_confirmed');
+  const [kind, setKind] = useState<PreviewKind>('registration_confirmed');
+  const [reminderId, setReminderId] = useState(events[0]?.reminders[0]?.id ?? '');
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string; diagnostic?: SesDiagnostic | null } | null>(null);
@@ -29,7 +32,7 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
       const response = await fetch('/api/admin/email-delivery/test-send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_id: eventId, kind, confirmation }),
+        body: JSON.stringify({ event_id: eventId, kind, reminder_id: kind === 'reminder' ? reminderId : undefined, confirmation }),
       });
       const result = await response.json() as { error?: string; sent?: boolean; recipient?: string; message_id?: string; diagnostic?: SesDiagnostic | null };
       if (!response.ok || !result.sent) {
@@ -49,29 +52,40 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
 
   return <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
     <h2 className="text-base font-bold text-slate-900">Send a test email</h2>
-    <p className="mt-1 max-w-3xl text-sm text-slate-600">Sends exactly one synthetic preview directly through SES to the dedicated test recipient. It bypasses the participant queue; SES account-level suppression still applies. The sample ticket QR is not valid for race-kit claiming.</p>
     {!enabled ? <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Test sending is disabled. Configure <code>RACEDECK_SES_TEST_SEND_ENABLED=true</code> and a dedicated <code>SES_TEST_RECIPIENT_EMAIL</code> for a controlled test environment.</p>
       : events.length === 0 ? <p className="mt-4 text-sm text-slate-600">No event is available to use for the preview.</p>
-      : <div className="mt-4 grid gap-3 md:grid-cols-[minmax(200px,1fr)_minmax(200px,1fr)_minmax(210px,1fr)_auto] md:items-end">
+      : <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(170px,1fr)_minmax(190px,1.15fr)_minmax(190px,1fr)_minmax(210px,1fr)_auto] xl:items-end">
         <label className="text-sm font-medium text-slate-700">Event
-          <select value={eventId} onChange={(event) => setEventId(event.target.value)} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
+          <select value={eventId} onChange={(event) => {
+            const nextEvent = events.find((item) => item.id === event.target.value);
+            setEventId(event.target.value);
+            setReminderId(nextEvent?.reminders[0]?.id ?? '');
+          }} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
             {events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}
           </select>
         </label>
-        <label className="text-sm font-medium text-slate-700">Email preview
-          <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
-            <option value="registration_confirmed">Confirmed + sample PDF ticket</option>
-            <option value="registration_pending">Pending payment</option>
+        <label className="text-sm font-medium text-slate-700">Email type
+          <select value={kind} onChange={(event) => setKind(event.target.value as PreviewKind)} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
+            <option value="registration_confirmed">Registration confirmation + sample PDF ticket</option>
+            <option value="reminder">Organizer reminder (send one test)</option>
+            <option value="certificate">E-certificate + sample PDF</option>
           </select>
         </label>
+        {kind === 'reminder' && <label className="text-sm font-medium text-slate-700">Organizer reminder
+          <select value={reminderId} onChange={(event) => setReminderId(event.target.value)} disabled={events.find((item) => item.id === eventId)?.reminders.length === 0} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 disabled:bg-slate-100">
+            {(events.find((item) => item.id === eventId)?.reminders ?? []).map((reminder) => <option key={reminder.id} value={reminder.id}>{reminder.label}</option>)}
+            {(events.find((item) => item.id === eventId)?.reminders.length ?? 0) === 0 && <option value="">No configured reminders</option>}
+          </select>
+          {(events.find((item) => item.id === eventId)?.reminders.length ?? 0) === 0 && <span className="mt-1 block text-xs text-slate-500">No organizer-configured reminders are available for this event.</span>}
+        </label>}
         <div className="text-sm font-medium text-slate-700">
           <label htmlFor="ses-test-confirmation">Type <code>SEND ONE TEST EMAIL</code> to confirm</label>
-          <input id="ses-test-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} aria-describedby="ses-test-confirmation-hint" className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 px-3" />
-          <p id="ses-test-confirmation-hint" className={`mt-1 text-xs ${confirmation && !confirmationMatches ? 'text-red-700' : 'text-slate-500'}`}>
-            {confirmation && !confirmationMatches ? 'Phrase incomplete. Include SEND at the beginning: SEND ONE TEST EMAIL.' : confirmationMatches ? 'Confirmation matches. This sends one test email to the configured recipient.' : 'Enter the exact phrase to enable the test send.'}
-          </p>
+          <input id="ses-test-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} aria-describedby={confirmation ? 'ses-test-confirmation-hint' : undefined} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 px-3" />
+          {confirmation && <p id="ses-test-confirmation-hint" className={`mt-1 text-xs ${confirmationMatches ? 'text-slate-500' : 'text-red-700'}`}>
+            {confirmationMatches ? 'Confirmation matches. This sends one test email to the configured recipient.' : 'Phrase incomplete. Include SEND at the beginning: SEND ONE TEST EMAIL.'}
+          </p>}
         </div>
-        <button type="button" disabled={busy || !eventId || !confirmationMatches} onClick={sendPreview} className="min-h-10 rounded-lg bg-[#f4510b] px-4 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" disabled={busy || !eventId || (kind === 'reminder' && !reminderId) || !confirmationMatches} onClick={sendPreview} className="min-h-10 rounded-lg bg-[#f4510b] px-4 font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">
           {busy ? 'Sending…' : 'Send one test'}
         </button>
       </div>}

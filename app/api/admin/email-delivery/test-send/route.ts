@@ -8,12 +8,14 @@ import { isAmazonSesConfigured, sendAmazonSesEmail } from '@/lib/email/amazon-se
 import { renderBody, renderPlainBody } from '@/lib/email/email.service';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
 import { loadSafeEventBannerDataUrl } from '@/lib/invoices/safe-event-banner';
+import { CertificateTemplate } from '@/lib/certificates/certificate-template';
+import { decodeReminderContent } from '@/lib/email/reminder-content';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export const runtime = 'nodejs';
 
 const PREVIEW_CONFIRMATION = 'SEND ONE TEST EMAIL';
-type PreviewKind = 'registration_pending' | 'registration_confirmed';
+type PreviewKind = 'registration_pending' | 'registration_confirmed' | 'reminder' | 'certificate';
 
 export async function POST(request: Request) {
   const access = await requireInternalApiRoles(['admin', 'super_admin']);
@@ -28,9 +30,10 @@ export async function POST(request: Request) {
   }
   if (!isAmazonSesConfigured()) return NextResponse.json({ error: 'Amazon SES is not configured.' }, { status: 503 });
 
-  const body = await request.json().catch(() => null) as { event_id?: unknown; kind?: unknown; confirmation?: unknown } | null;
+  const body = await request.json().catch(() => null) as { event_id?: unknown; kind?: unknown; reminder_id?: unknown; confirmation?: unknown } | null;
   if (!body || typeof body.confirmation !== 'string' || body.confirmation.trim() !== PREVIEW_CONFIRMATION || typeof body.event_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.event_id)
-    || !['registration_pending', 'registration_confirmed'].includes(String(body.kind))) {
+    || !['registration_pending', 'registration_confirmed', 'reminder', 'certificate'].includes(String(body.kind))
+    || (body.kind === 'reminder' && (typeof body.reminder_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.reminder_id)))) {
     return NextResponse.json({ error: 'Choose a valid event and email preview, then confirm the one-message test send.' }, { status: 400 });
   }
 
@@ -63,9 +66,22 @@ export async function POST(request: Request) {
       total: `PHP ${(amount + adminFee).toFixed(2)}`,
     };
 
+    let reminderContent: ReturnType<typeof decodeReminderContent> | null = null;
+    if (kind === 'reminder') {
+      stage = 'reminder_lookup';
+      const { data: reminder, error: reminderError } = await admin.from('event_reminder_settings')
+        .select('id,event_id,reminder_key,instructions')
+        .eq('id', body.reminder_id as string).eq('event_id', event.id).eq('reminder_key', 'organizer_event_reminder').maybeSingle();
+      if (reminderError || !reminder) return NextResponse.json({ error: 'The selected organizer reminder could not be loaded for this event.' }, { status: 404 });
+      reminderContent = decodeReminderContent(reminder.instructions, event.name);
+    }
     const subject = kind === 'registration_pending'
       ? `[TEST] Registration pending — ${event.name}`
-      : `[TEST] Registration Confirmed – ${event.name}`;
+      : kind === 'registration_confirmed'
+        ? `[TEST] Registration Confirmed – ${event.name}`
+        : kind === 'reminder'
+          ? `[TEST] ${reminderContent?.subject ?? `Reminder: ${event.name}`}`
+          : `[TEST] E-certificate preview – ${event.name}`;
     const snapshot = kind === 'registration_pending'
       ? {
           type: kind, body: 'This is an administrator-requested email preview. Do not make a payment from this sample.',
@@ -73,7 +89,7 @@ export async function POST(request: Request) {
           participant_name: participantName, registration_reference: reference, category_name: categoryName,
           payment_breakdown: paymentBreakdown, payment_scope: confirmationScope,
         }
-      : {
+      : kind === 'registration_confirmed' ? {
           type: kind, body: `Dear ${participantName}, your registration for ${event.name} is officially confirmed. Thank you for completing your payment through RaceDeck PH.`,
           event_name: event.name, event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
           participant_name: participantName, registration_reference: reference, category_name: categoryName,
@@ -81,7 +97,19 @@ export async function POST(request: Request) {
           registration_status: 'TEST PREVIEW - NOT VALID', bib_number: 'TEST', payment_breakdown: paymentBreakdown,
           payment_details: { provider: 'PayMongo', channel: 'GCash', reference: 'TEST-PAYMENT-NOT-REAL', amount: amount + adminFee, currency: 'PHP', paid_at: new Date().toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) },
           payment_scope: confirmationScope,
-        };
+        }
+        : kind === 'reminder' ? {
+          type: 'event_reminder', body: reminderContent?.body ?? `Reminder: ${event.name}`,
+          body_format: reminderContent?.body_format ?? 'text', event_name: event.name,
+          event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
+          payment_scope: 'TEST PREVIEW ONLY — this organizer-configured reminder was sent once to the dedicated test recipient only.',
+        }
+          : {
+            type: 'certificate_ready', body: `Congratulations! This is a RaceDeck e-certificate preview for ${event.name}. The attached sample certificate is for testing only.`,
+            event_name: event.name, event_date: eventDate, venue: event.venue ?? '', participant_name: participantName,
+            category_name: categoryName, registration_reference: reference, bib_number: 'TEST',
+            finish_time: '', rank: '', download_url: '',
+          };
     const message = {
       subject,
       template_snapshot: snapshot,
@@ -97,6 +125,19 @@ export async function POST(request: Request) {
         registration: reference, category: categoryName, bibNumber: 'TEST', qr: testQr, banner: bannerData ?? undefined,
         status: 'TEST PREVIEW - NOT VALID',
       } }) as unknown as React.ReactElement)).toString('base64') });
+    }
+    if (kind === 'certificate') {
+      stage = 'sample_certificate_generation';
+      const sampleCertificate = {
+        participant: participantName, event: event.name, category: categoryName, date: eventDate,
+        venue: event.venue ?? '', bib: 'TEST', finishTime: '', rank: '', reference,
+        verification: `TEST-${randomUUID()}`, organizer: 'RaceDeck test preview', signature: '',
+        title: 'Certificate of Participation', presentation: 'Proudly presented to',
+        recognition: `For participating in ${event.name}`,
+        message: 'TEST PREVIEW ONLY — this sample is not an issued certificate.',
+      };
+      const certificatePdf = await renderToBuffer(React.createElement(CertificateTemplate, { data: sampleCertificate }) as unknown as React.ReactElement);
+      attachments.push({ filename: `RaceDeck-TEST-certificate-${reference}.pdf`, content: Buffer.from(certificatePdf).toString('base64') });
     }
 
     stage = 'ses_send';
@@ -158,8 +199,10 @@ export async function POST(request: Request) {
     const stageMessage: Record<string, string> = {
       database_setup: 'The local Supabase admin connection is not configured.',
       event_lookup: 'Could not load the selected event from the connected Supabase database.',
+      reminder_lookup: 'Could not load the selected organizer reminder.',
       event_banner_load: 'Could not prepare the selected event banner for the test ticket.',
       sample_ticket_generation: 'Could not generate the sample PDF ticket. Check the local PDF renderer setup.',
+      sample_certificate_generation: 'Could not generate the sample e-certificate. Check the local PDF renderer setup.',
     };
     return NextResponse.json({ error: `${stageMessage[stage] ?? 'The test email could not be prepared.'} (${errorName}${httpStatus ? `, HTTP ${httpStatus}` : ''})` }, { status: 502 });
   }

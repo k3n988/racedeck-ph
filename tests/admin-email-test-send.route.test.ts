@@ -15,6 +15,7 @@ vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: mocks
 vi.mock('qrcode', () => ({ default: { toDataURL: mocks.qr } }));
 vi.mock('@react-pdf/renderer', () => ({ renderToBuffer: mocks.pdf }));
 vi.mock('@/lib/invoices/registration-ticket-template', () => ({ RegistrationTicketTemplate: () => null }));
+vi.mock('@/lib/certificates/certificate-template', () => ({ CertificateTemplate: () => null }));
 
 import { POST } from '@/app/api/admin/email-delivery/test-send/route';
 
@@ -44,6 +45,13 @@ describe('admin SES test-send route', () => {
       }
       if (table === 'race_categories') {
         const query = { select: vi.fn(() => query), eq: vi.fn(() => query), order: vi.fn(() => query), limit: vi.fn(() => query), maybeSingle: vi.fn().mockResolvedValue({ data: { name: '3K', registration_fee: 300 }, error: null }) };
+        return query;
+      }
+      if (table === 'event_reminder_settings') {
+        const query = { select: vi.fn(() => query), eq: vi.fn(() => query), maybeSingle: vi.fn().mockResolvedValue({ data: {
+          id: '223e4567-e89b-42d3-a456-426614174000', event_id: event.id,
+          reminder_key: 'organizer_event_reminder', instructions: 'Please review the organizer reminder details.',
+        }, error: null }) };
         return query;
       }
       if (table === 'audit_logs') return { insert: mocks.auditInsert };
@@ -80,5 +88,28 @@ describe('admin SES test-send route', () => {
     if (!response) throw new Error('Expected the route to return a response');
     expect(response.status).toBe(200);
     expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends exactly one preview of the selected organizer reminder to the dedicated test recipient', async () => {
+    const response = await POST(request({
+      event_id: event.id, kind: 'reminder', reminder_id: '223e4567-e89b-42d3-a456-426614174000',
+      confirmation: 'SEND ONE TEST EMAIL',
+    }));
+    if (!response) throw new Error('Expected the route to return a response');
+    expect(response.status).toBe(200);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0][0].to).toBe('preview@example.test');
+    expect(mocks.send.mock.calls[0][0].subject).toBe(`[TEST] Reminder: ${event.name}`);
+    expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('reminder');
+  });
+
+  it('sends an e-certificate preview with a synthetic PDF attachment only', async () => {
+    const response = await POST(request({ event_id: event.id, kind: 'certificate', confirmation: 'SEND ONE TEST EMAIL' }));
+    if (!response) throw new Error('Expected the route to return a response');
+    expect(response.status).toBe(200);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0][0].attachments).toHaveLength(1);
+    expect(mocks.send.mock.calls[0][0].attachments[0].filename).toContain('TEST-certificate');
+    expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('certificate');
   });
 });

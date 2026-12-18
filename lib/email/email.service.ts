@@ -145,9 +145,9 @@ function paymentBreakdownRows(value: unknown, totalLabel = 'Total payable'): str
   const breakdown = value as Record<string, unknown>;
   const labels: Array<[string, string]> = [['registration_fee', 'Registration fee'], ['administration_fee', 'RaceDeck administration fee'], ['processing_fee', 'Payment processing fee'], ['merchandise', 'Merchandise'], ['delivery', 'Delivery'], ['discount', 'Discount']];
   const rows = labels.filter(([key]) => typeof breakdown[key] === 'string' && breakdown[key])
-    .map(([key, label]) => `<tr><td style="padding:3px 12px 3px 0;color:#64748b">${label}</td><td style="padding:3px 0;text-align:right">${escapeHtml(String(breakdown[key]))}</td></tr>`).join('');
+    .map(([key, label]) => `<tr><td style="padding:3px 12px 3px 0;color:#64748b">${label}</td><td align="right" style="padding:3px 0;text-align:right;white-space:nowrap">${escapeHtml(String(breakdown[key]))}</td></tr>`).join('');
   const total = typeof breakdown.total === 'string' ? breakdown.total : null;
-  return `<table role="presentation" style="width:100%;max-width:420px;border-collapse:collapse;font-size:14px;line-height:1.5">${rows}${total ? `<tr><td style="padding:8px 12px 0 0;border-top:1px solid #e2e8f0;font-weight:700">${escapeHtml(totalLabel)}</td><td style="padding:8px 0 0;border-top:1px solid #e2e8f0;text-align:right;font-weight:700">${escapeHtml(total)}</td></tr>` : ''}</table>`;
+  return `<table role="presentation" width="100%" style="width:100%;max-width:420px;border-collapse:collapse;font-size:14px;line-height:1.5">${rows}${total ? `<tr><td style="padding:8px 12px 0 0;border-top:1px solid #e2e8f0;font-weight:700">${escapeHtml(totalLabel)}</td><td align="right" style="padding:8px 0 0;border-top:1px solid #e2e8f0;text-align:right;white-space:nowrap;font-weight:700">${escapeHtml(total)}</td></tr>` : ''}</table>`;
 }
 
 function contentResultDetails(content: Record<string, unknown>): string {
