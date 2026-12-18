@@ -83,7 +83,7 @@ describe('transactional email templates', () => {
     const html = renderBody(message);
     const text = renderPlainBody(message);
 
-    expect(html).toContain('RACE KIT CLAIMING AND ADDITIONAL NOTES');
+    expect(html).toContain('RACE KIT CLAIMING');
     expect(html).toContain('Pickup location');
     expect(html).toContain('Bacolod City Government Center');
     expect(html).toContain('PAYMENT DETAILS');
@@ -101,12 +101,13 @@ describe('transactional email templates', () => {
     expect(html).toContain('Paid');
     expect(html).toContain('ADDITIONAL NOTES');
     expect(html).toContain('Race kit claiming opens one day before race day.');
+    expect(html.indexOf('PAYMENT DETAILS')).toBeLessThan(html.indexOf('ADDITIONAL NOTES'));
     expect(html.match(/racedecksupport@gmail\.com/g)).toHaveLength(1);
     expect(html).not.toContain('NOT ALLOWED');
     expect(html).not.toContain('Category changes are not allowed.');
     expect(html).toContain('This is an automatically generated email. Please do not reply.');
     expect(html).not.toContain('PICKUP LOCATION</h2>');
-    expect(text).toContain('RACE KIT CLAIMING AND ADDITIONAL NOTES');
+    expect(text).toContain('RACE KIT CLAIMING');
     expect(text).toContain('Pickup location: Bacolod City Government Center');
     expect(text).toContain('PAYMENT DETAILS');
     expect(text).toContain('Payment provider: PayMongo');
@@ -118,6 +119,7 @@ describe('transactional email templates', () => {
     expect(html).toContain('Total paid');
     expect(text).toContain('Total paid: PHP 330.00');
     expect(text).toContain('ADDITIONAL NOTES');
+    expect(text.indexOf('PAYMENT DETAILS')).toBeLessThan(text.indexOf('ADDITIONAL NOTES'));
     expect(text.match(/racedecksupport@gmail\.com/g)).toHaveLength(1);
     expect(text).not.toContain('NOT ALLOWED');
     expect(text).not.toContain('Category changes are not allowed.');
@@ -128,12 +130,12 @@ describe('transactional email templates', () => {
     const message = email('registration_confirmed', { type: 'registration_confirmed', body: 'Confirmed.' });
     const html = renderBody(message);
     const text = renderPlainBody(message);
-    expect(html).not.toContain('RACE KIT CLAIMING AND ADDITIONAL NOTES');
+    expect(html).not.toContain('RACE KIT CLAIMING');
     expect(html).not.toContain('NOT ALLOWED');
     expect(html).not.toContain('Registration refunds');
     expect(html).toContain('racedecksupport@gmail.com');
     expect(html).toContain('This is an automatically generated email. Please do not reply.');
-    expect(text).not.toContain('RACE KIT CLAIMING AND ADDITIONAL NOTES');
+    expect(text).not.toContain('RACE KIT CLAIMING');
     expect(text).not.toContain('NOT ALLOWED');
     expect(text.match(/racedecksupport@gmail\.com/g)).toHaveLength(1);
     expect(html).not.toContain('Unavailable');

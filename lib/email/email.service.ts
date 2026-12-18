@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { sanitizeReminderHtml } from '@/lib/email/reminder-content';
+import { reminderHtmlToPlainText, sanitizeReminderHtml } from '@/lib/email/reminder-content';
 import { AUTOMATIC_EMAIL_RETRY_LIMIT } from '@/lib/email/delivery-policy';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database.types';
@@ -123,8 +123,6 @@ function renderConfirmationSections(content: Record<string, unknown>): string {
     ['Payment date', payment.paid_at],
     ['Payment status', 'Paid'],
   ]);
-  const paymentSection = paymentRows ? section('PAYMENT DETAILS', paymentRows) : '';
-
   const notes = typeof content.additional_notes === 'string' ? content.additional_notes.trim() : '';
   const notesHtml = notes ? sanitizeReminderHtml(notes) : '';
   const organizerContacts = [content.organizer_email, content.organizer_phone]
@@ -133,9 +131,13 @@ function renderConfirmationSections(content: Record<string, unknown>): string {
   const organizerContactNote = organizerContacts
     ? `<p style="margin:8px 0 0;font-size:14px;color:#475569">For event-specific questions, contact the organizer: ${organizerContacts}.</p>`
     : '';
-  const claimingAndNotes = `${claimingRows}${notesHtml}${organizerContactNote}`;
-
-  const claimingSection = claimingAndNotes ? section('RACE KIT CLAIMING AND ADDITIONAL NOTES', claimingAndNotes) : '';
+  const additionalNotesSection = notesHtml || organizerContactNote
+    ? `<div style="margin-top:14px"><h3 style="margin:0 0 8px;font-size:16px;line-height:1.4;color:#14233f">ADDITIONAL NOTES</h3>${notesHtml}${organizerContactNote}</div>`
+    : '';
+  const paymentSection = paymentRows || additionalNotesSection
+    ? section('PAYMENT DETAILS', `${paymentRows}${additionalNotesSection}`)
+    : '';
+  const claimingSection = claimingRows ? section('RACE KIT CLAIMING', claimingRows) : '';
 
   return `${paymentSection}${claimingSection}`;
 }
@@ -196,8 +198,16 @@ export function renderPlainBody(message: EmailRenderContext): string {
           ['Amount paid', amountPaid], ['Payment date', payment.paid_at], ['Payment status', 'Paid'],
         ];
         const availablePaymentRows = paymentRows.filter(([, value]) => typeof value === 'string' && value.trim());
-        const paymentSection = availablePaymentRows.length
-          ? `PAYMENT DETAILS\n${availablePaymentRows.map(([label, value]) => `${label}: ${value}`).join('\n')}`
+        const notes = typeof (content as { additional_notes?: unknown }).additional_notes === 'string'
+          ? reminderHtmlToPlainText((content as { additional_notes: string }).additional_notes)
+          : '';
+        const organizerContacts = [
+          typeof content.organizer_email === 'string' && content.organizer_email.trim() ? `Organizer contact: ${content.organizer_email.trim()}` : '',
+          typeof content.organizer_phone === 'string' && content.organizer_phone.trim() ? `Organizer phone: ${content.organizer_phone.trim()}` : '',
+        ].filter(Boolean);
+        const additionalNotes = [notes, ...organizerContacts].filter(Boolean).join('\n');
+        const paymentSection = availablePaymentRows.length || additionalNotes
+          ? `PAYMENT DETAILS${availablePaymentRows.length ? `\n${availablePaymentRows.map(([label, value]) => `${label}: ${value}`).join('\n')}` : ''}${additionalNotes ? `\n\nADDITIONAL NOTES\n${additionalNotes}` : ''}`
           : '';
         const pickup = typeof (content as { pickup_location?: unknown }).pickup_location === 'string' ? (content as { pickup_location: string }).pickup_location.trim() : '';
         const delivery = (content as { delivery_details?: Record<string, unknown> }).delivery_details ?? {};
@@ -209,11 +219,8 @@ export function renderPlainBody(message: EmailRenderContext): string {
             ['Mobile number', delivery.mobileNumber], ['Delivery instructions', delivery.instructions],
             ['Delivery rate', deliveryRate.name], ['Delivery fee', formatEmailAmount(deliveryRate.amount, content.currency)],
           ].filter(([, value]) => typeof value === 'string' && value.trim()).map(([label, value]) => `${label}: ${value}`),
-          typeof (content as { additional_notes?: unknown }).additional_notes === 'string' ? (content as { additional_notes: string }).additional_notes.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '',
-          typeof (content as { organizer_email?: unknown }).organizer_email === 'string' && (content as { organizer_email: string }).organizer_email.trim() ? `Organizer contact: ${(content as { organizer_email: string }).organizer_email.trim()}` : '',
-          typeof (content as { organizer_phone?: unknown }).organizer_phone === 'string' && (content as { organizer_phone: string }).organizer_phone.trim() ? `Organizer phone: ${(content as { organizer_phone: string }).organizer_phone.trim()}` : '',
         ].filter(Boolean);
-        const claimingSection = claimingDetails.length ? `RACE KIT CLAIMING AND ADDITIONAL NOTES\n${claimingDetails.join('\n')}` : '';
+        const claimingSection = claimingDetails.length ? `RACE KIT CLAIMING\n${claimingDetails.join('\n')}` : '';
         return [paymentSection, claimingSection].filter(Boolean).join('\n\n');
       })()
     : '';

@@ -6,8 +6,9 @@ const styles = StyleSheet.create({
   page: { padding: 18, fontSize: 9, color: '#14233f', fontFamily: 'Helvetica', backgroundColor: '#ffffff' },
   card: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, padding: 12 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 9, borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
-  banner: { width: 370, maxWidth: '72%', height: 66, objectFit: 'contain' },
-  bannerPlaceholder: { width: 370, maxWidth: '72%', height: 66, justifyContent: 'center' },
+  bannerColumn: { flexGrow: 1, flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', marginLeft: -12 },
+  banner: { width: 330, maxWidth: '72%', height: 66, objectFit: 'contain', objectPosition: 'left center' },
+  bannerPlaceholder: { width: 330, maxWidth: '72%', height: 66, justifyContent: 'center' },
   brandLockup: { width: 130, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   brandIcon: { position: 'relative', width: 34, height: 34, marginRight: 7 },
   brandR: { position: 'absolute', top: 4, left: 10, color: '#ffffff', fontSize: 20, fontWeight: 700 },
@@ -56,11 +57,13 @@ export function RegistrationTicketTemplate({ data }: { data: RegistrationTicketD
   return <Document><Page size="A5" orientation="landscape" style={styles.page}>
     <View style={styles.card} wrap={false}>
       <View style={styles.header}>
-        {data.banner ? <>
-          {/* eslint-disable jsx-a11y/alt-text */}
-          <Image src={data.banner} style={styles.banner} />
-          {/* eslint-enable jsx-a11y/alt-text */}
-        </> : <View style={styles.bannerPlaceholder}><Text style={styles.eyebrow}>RACEDECK EVENT TICKET</Text><Text>{data.event}</Text></View>}
+        <View style={styles.bannerColumn}>
+          {data.banner ? <>
+            {/* eslint-disable jsx-a11y/alt-text */}
+            <Image src={data.banner} style={styles.banner} />
+            {/* eslint-enable jsx-a11y/alt-text */}
+          </> : <View style={styles.bannerPlaceholder}><Text style={styles.eyebrow}>RACEDECK EVENT TICKET</Text><Text>{data.event}</Text></View>}
+        </View>
         <View style={styles.brandLockup}>
           <View style={styles.brandIcon}>
             <Svg width={34} height={34} viewBox="0 0 40 40">
