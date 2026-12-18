@@ -61,6 +61,10 @@ describe('registration ticket PDF', () => {
     expect(text).toContain('Not yet assigned');
     expect(text).toContain('Registration status Confirmed');
     expect(text).not.toContain('Assembly / start');
+    expect(text).toContain('Present this QR code during race kit claiming.');
+    expect(text).not.toContain('TEST PREVIEW');
+    const participantName = findTicketText(ticket, 'Alex Runner');
+    expect(participantName?.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ fontSize: 11, fontWeight: 700 })]));
   });
 
   it('marks synthetic test tickets in amber and labels their QR as invalid for claiming', () => {

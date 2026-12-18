@@ -3,8 +3,8 @@ import { Document, Image, Page, Path, StyleSheet, Svg, Text, View } from '@react
 import { pdfBranding } from '@/lib/pdf/branding';
 
 const styles = StyleSheet.create({
-  page: { padding: 24, fontSize: 9, color: '#14233f', fontFamily: 'Helvetica', backgroundColor: '#ffffff' },
-  card: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, padding: 14 },
+  page: { padding: 18, fontSize: 9, color: '#14233f', fontFamily: 'Helvetica', backgroundColor: '#ffffff' },
+  card: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, padding: 12 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 9, borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
   banner: { width: 370, maxWidth: '72%', height: 66, objectFit: 'contain' },
   bannerPlaceholder: { width: 370, maxWidth: '72%', height: 66, justifyContent: 'center' },
@@ -20,11 +20,13 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', marginBottom: 6 },
   label: { width: 108, color: '#667085' },
   value: { flex: 1, fontWeight: 600 },
-  testStatus: { marginTop: 5, paddingVertical: 6, paddingHorizontal: 8, backgroundColor: '#fff3d6', color: '#9a4b00', fontSize: 8, fontWeight: 700, alignSelf: 'flex-start' },
-  qrColumn: { width: 165, alignItems: 'center', justifyContent: 'center', padding: 10, borderLeftWidth: 1, borderLeftColor: '#e2e8f0' },
+  participantValue: { fontSize: 11, fontWeight: 700, color: '#102b5c' },
+  bibValue: { fontSize: 10, fontWeight: 700, color: '#102b5c' },
+  testStatus: { marginTop: 4, paddingVertical: 5, paddingHorizontal: 8, backgroundColor: '#fff3d6', color: '#9a4b00', fontSize: 8, fontWeight: 700, alignSelf: 'flex-start' },
+  qrColumn: { width: 165, alignItems: 'center', justifyContent: 'center', padding: 8 },
   qr: { width: 150, height: 150, objectFit: 'contain' },
-  qrLabel: { marginTop: 6, fontSize: 7.5, color: '#475569', textAlign: 'center', lineHeight: 1.35 },
-  note: { marginTop: 9, fontSize: 7, color: '#64748b', lineHeight: 1.4 },
+  qrLabel: { marginTop: 5, fontSize: 7.5, color: '#475569', textAlign: 'center', lineHeight: 1.35 },
+  note: { marginTop: 6, fontSize: 6.5, color: '#64748b', lineHeight: 1.3 },
 });
 
 export type RegistrationTicketData = {
@@ -74,14 +76,14 @@ export function RegistrationTicketTemplate({ data }: { data: RegistrationTicketD
         <View style={styles.details}>
           <Text style={styles.eyebrow}>REGISTRATION TICKET</Text>
           <Text style={styles.event}>{data.event}</Text>
-          {rows.map(([label, value]) => <View key={label} style={styles.row}><Text style={styles.label}>{label}</Text><Text style={styles.value}>{value}</Text></View>)}
+          {rows.map(([label, value]) => <View key={label} style={styles.row}><Text style={styles.label}>{label}</Text><Text style={[styles.value, label === 'Participant' ? styles.participantValue : undefined, label === 'Bib number' ? styles.bibValue : undefined]}>{value}</Text></View>)}
           {isTestPreview && <Text style={styles.testStatus}>TEST PREVIEW — NOT VALID FOR CLAIMING</Text>}
         </View>
         <View style={styles.qrColumn}>
           {/* PDF image primitive; the label identifies this QR for screen readers when referenced in the ticket email. */}
           {/* eslint-disable-next-line jsx-a11y/alt-text */}
           <Image src={data.qr} style={styles.qr} />
-          <Text style={styles.qrLabel}>Show this private QR code to authorized event staff to claim your race kit.</Text>
+          <Text style={styles.qrLabel}>Present this QR code during race kit claiming.</Text>
         </View>
       </View>
       <Text style={styles.note}>This ticket is for the named participant only. Event entry and race-kit claiming follow the organizer&apos;s event rules. Keep the QR code private.</Text>

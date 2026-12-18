@@ -47,6 +47,9 @@ describe('transactional email templates', () => {
     }, 'data:image/png;base64,AAAA');
     const html = renderBody(message);
     expect(html).toContain('RaceDeck administration fee');
+    expect(html).toContain('style="width:100%;max-width:420px;border-collapse:collapse"');
+    expect(html).toContain('padding:3px 12px 3px 0;color:#64748b">RaceDeck administration fee');
+    expect(html).not.toContain('border-collapse:collapse;border-top:1px solid #e2e8f0');
     expect(html).not.toContain('cid:registration-qr');
     expect(html).not.toContain('Your registration QR code');
     expect(html).toContain('Dear Alex Runner,');
