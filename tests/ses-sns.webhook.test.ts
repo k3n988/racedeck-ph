@@ -25,6 +25,24 @@ function makeEnvelope(message: Record<string, unknown>, overrides: Record<string
   return JSON.stringify(envelope);
 }
 
+function makeSubscriptionConfirmation(subscribeUrl: string) {
+  const envelope: Record<string, unknown> = {
+    Type: 'SubscriptionConfirmation',
+    Message: 'You have chosen to subscribe to the topic.',
+    MessageId: 'sns-confirmation-1',
+    SubscribeURL: subscribeUrl,
+    Timestamp: '2026-12-17T00:00:01.000Z',
+    Token: 'test-confirmation-token',
+    TopicArn: topicArn,
+    SignatureVersion: '2',
+    SigningCertURL: 'https://sns.ap-northeast-1.amazonaws.com/SimpleNotificationService-test.pem',
+  };
+  const canonical = ['Message', 'MessageId', 'SubscribeURL', 'Timestamp', 'Token', 'TopicArn', 'Type']
+    .map((field) => `${field}\n${envelope[field]}\n`).join('');
+  envelope.Signature = crypto.sign('RSA-SHA256', Buffer.from(canonical), keyPair.privateKey).toString('base64');
+  return JSON.stringify(envelope);
+}
+
 function mockAdmin() {
   const admin = {
     from(table: string) {
@@ -70,6 +88,18 @@ describe('Amazon SES SNS delivery feedback', () => {
       TopicArn: 'arn:aws:sns:ap-northeast-1:111122223333:unexpected-topic',
     });
     await expect(processSesSnsWebhook(payload)).rejects.toThrow('Invalid SNS notification envelope');
+  });
+
+  it('confirms a valid SNS subscription only through the configured regional SNS endpoint', async () => {
+    const subscribeUrl = 'https://sns.ap-northeast-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn%3Aaws%3Asns%3Aap-northeast-1%3A111122223333%3Aracedeck-ses-events&Token=test-confirmation-token';
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await processSesSnsWebhook(makeSubscriptionConfirmation(subscribeUrl));
+
+    expect(result).toMatchObject({ subscriptionConfirmed: true, updated: false });
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(subscribeUrl);
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: 'GET', redirect: 'error' });
   });
 
   it('records a permanent bounce and suppresses future messages to that address', async () => {
