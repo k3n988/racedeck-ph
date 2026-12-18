@@ -133,6 +133,7 @@ export async function sendAmazonSesEmail(input: SesEmailInput): Promise<{ messag
     // Keep this the bare verified address so an IAM ses:FromAddress condition
     // can match it. The MIME From header supplies the display name.
     FromEmailAddress: settings.SES_FROM_EMAIL,
+    ...(process.env.SES_CONFIGURATION_SET ? { ConfigurationSetName: process.env.SES_CONFIGURATION_SET } : {}),
     Destination: { ToAddresses: [destination.data] },
     Content: { Raw: { Data: buildRawMime(input, settings.SES_FROM_EMAIL) } },
   }));

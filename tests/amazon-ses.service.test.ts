@@ -21,6 +21,7 @@ describe('Amazon SESv2 email transport', () => {
     vi.stubEnv('AWS_ACCESS_KEY_ID', 'test-access-key');
     vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test-secret-key');
     vi.stubEnv('SES_FROM_EMAIL', 'notifications@example.test');
+    vi.stubEnv('SES_CONFIGURATION_SET', 'racedeck-transactional');
     mocks.send.mockResolvedValue({ MessageId: 'ses-message-test' });
   });
 
@@ -36,8 +37,9 @@ describe('Amazon SESv2 email transport', () => {
 
     expect(result).toEqual({ messageId: 'ses-message-test' });
     expect(mocks.clientOptions).toEqual([{ region: 'ap-northeast-1', maxAttempts: 1 }]);
-    const command = mocks.send.mock.calls[0]?.[0] as { input: { FromEmailAddress: string; Destination: { ToAddresses: string[] }; Content: { Raw: { Data: Uint8Array } } } };
+    const command = mocks.send.mock.calls[0]?.[0] as { input: { FromEmailAddress: string; ConfigurationSetName?: string; Destination: { ToAddresses: string[] }; Content: { Raw: { Data: Uint8Array } } } };
     expect(command.input.FromEmailAddress).toBe('notifications@example.test');
+    expect(command.input.ConfigurationSetName).toBe('racedeck-transactional');
     expect(command.input.Destination.ToAddresses).toEqual(['runner@example.test']);
     const mime = Buffer.from(command.input.Content.Raw.Data).toString('utf8');
     expect(mime).toContain('From: RaceDeck PH <notifications@example.test>');

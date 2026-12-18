@@ -9,6 +9,7 @@ import { DeliveryData, EmailReminderDeliveryPanel } from './delivery-panel';
 type ReminderSetting = {
   id: string;
   reminder_key: string;
+  reminder_purpose: 'race_day' | 'race_kit_claiming';
   lead_time_minutes: number;
   enabled: boolean;
   email_subject: string;
@@ -46,6 +47,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
   const [recipientCount, setRecipientCount] = useState(0);
   const [deliveryData, setDeliveryData] = useState<DeliveryData | null>(null);
   const [minutes, setMinutes] = useState<number>(10080);
+  const [reminderPurpose, setReminderPurpose] = useState<'race_day' | 'race_kit_claiming'>('race_day');
   const [enabled, setEnabled] = useState(false);
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -68,6 +70,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       setEventDate(eventDateValue);
       setRecipientCount(eligibleRecipients);
       setMinutes(saved?.lead_time_minutes ?? 10080);
+      setReminderPurpose(saved?.reminder_purpose ?? 'race_day');
       const savedSendAt = saved ? scheduleDate(eventDateValue, saved.lead_time_minutes) : null;
       setEnabled(Boolean(saved?.enabled && eligibleRecipients > 0 && savedSendAt && savedSendAt.getTime() > Date.now()));
       setSubject(saved?.email_subject ?? `Reminder: ${name}`);
@@ -109,7 +112,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       const response = await fetch(`/api/organizer/events/${params.eventId}/email-reminders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lead_time_minutes: minutes, enabled, email_subject: subject, email_body: body, email_body_format: bodyFormat }),
+        body: JSON.stringify({ lead_time_minutes: minutes, reminder_purpose: reminderPurpose, enabled, email_subject: subject, email_body: body, email_body_format: bodyFormat }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? 'Reminder could not be saved.');
@@ -165,6 +168,18 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
             <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} disabled={busy || (!enabled && (recipientCount === 0 || !activeChoices.length))} className="mt-1 h-4 w-4 accent-orange-600" />
             <span><span className="block font-semibold text-[#071b41]">Send one reminder email</span><span className="mt-1 block text-sm text-slate-600">When enabled, RaceDeck queues it once at the selected time for each confirmed participant with an email address.</span></span>
           </label>
+
+          <fieldset className="mt-5" disabled={busy || locked}>
+            <legend className="text-sm font-semibold text-slate-800">Reminder purpose</legend>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {([
+                ['race_day', 'Race day', 'Share event-day instructions and schedule details.'],
+                ['race_kit_claiming', 'Race kit claiming', 'Remind confirmed participants about collecting their race kit.'],
+              ] as const).map(([value, title, detail]) => <label key={value} className={`rounded-xl border p-4 transition ${reminderPurpose === value ? 'border-orange-300 bg-orange-50/60' : 'border-slate-200'} cursor-pointer`}>
+                <span className="flex items-start gap-3"><input type="radio" name="reminder-purpose" value={value} checked={reminderPurpose === value} onChange={() => setReminderPurpose(value)} disabled={busy} className="mt-1 h-4 w-4 accent-orange-600" /><span><span className="block font-bold text-[#071b41]">{title}</span><span className="mt-1 block text-xs leading-5 text-slate-600">{detail}</span></span></span>
+              </label>)}
+            </div>
+          </fieldset>
 
           <fieldset className="mt-5" disabled={busy || locked}>
             <legend className="text-sm font-semibold text-slate-800">When should it be sent?</legend>

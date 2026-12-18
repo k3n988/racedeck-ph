@@ -8,11 +8,14 @@ import { renderToBuffer } from '@react-pdf/renderer';
 import React from 'react';
 import { ReceiptTemplate } from '@/lib/invoices/receipt-template';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
+import { CertificateTemplate } from '@/lib/certificates/certificate-template';
+import { loadSafeEventBannerDataUrl } from '@/lib/invoices/safe-event-banner';
 import { registrationQrDataUrl } from '@/lib/qr/qr.service';
 import { isAmazonSesConfigured, sendAmazonSesEmail } from '@/lib/email/amazon-ses.service';
 import { areAutomatedEmailWorkersEnabled } from '@/lib/email/email-worker-toggle';
 
 type EmailRow = Database['public']['Tables']['email_messages']['Row'];
+export type EmailRenderContext = Pick<EmailRow, 'subject' | 'template_snapshot' | 'rendered_body_reference'>;
 
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character] ?? character)); }
 
@@ -32,17 +35,17 @@ function formatEmailAmount(value: unknown, currency: unknown): string | null {
   catch { return `${code} ${amount.toFixed(2)}`; }
 }
 
-function renderBody(message: EmailRow): string {
+export function renderBody(message: EmailRenderContext): string {
   const snapshot = message.template_snapshot;
   const content = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
-    ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; download_url?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; event_time?: unknown; venue?: unknown; banner_url?: unknown; organizer_email?: unknown; organizer_phone?: unknown }
+    ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; download_url?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; event_time?: unknown; venue?: unknown; banner_url?: unknown; organizer_email?: unknown; organizer_phone?: unknown; payment_breakdown?: Record<string, unknown>; payment_scope?: unknown; payment_link?: unknown; payment_deadline?: unknown }
     : {};
   if (content.type === 'certificate_ready' && typeof content.download_url === 'string') {
     try {
       const link = new URL(content.download_url);
       if (link.protocol === 'https:' || link.protocol === 'http:') {
         const eventName = typeof content.event_name === 'string' ? content.event_name : 'your event';
-        return `<div style="font-family:Arial,sans-serif;line-height:1.5"><h1>${escapeHtml(message.subject)}</h1><p>Your certificate for ${escapeHtml(eventName)} is ready.</p><p><a href="${escapeHtml(link.toString())}" style="display:inline-block;background:#f4510b;color:#fff;text-decoration:none;padding:12px 18px;border-radius:8px">Download certificate</a></p><p style="color:#666;font-size:12px">RaceDeck PH</p></div>`;
+        return emailLayout(message.subject, `<p>Congratulations! Your certificate for <strong>${escapeHtml(eventName)}</strong> is ready. Your personalized PDF certificate is attached, and you can also download it securely below.</p><p><a href="${escapeHtml(link.toString())}" style="display:inline-block;background:#f4510b;color:#fff;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:700">Download certificate</a></p>${contentResultDetails(content)}`);
       }
     } catch {
       // A malformed download address is omitted; the remainder of the email stays safe.
@@ -72,13 +75,47 @@ function renderBody(message: EmailRow): string {
   const registrationQr = content.type === 'registration_confirmed' && typeof message.rendered_body_reference === 'string' && message.rendered_body_reference.startsWith('data:image/png;base64,')
     ? '<p><strong>Your registration QR code</strong></p><p><img src="cid:registration-qr" alt="Registration QR code" width="220" height="220" style="display:block;width:220px;height:220px" /></p><p>Show this code to event staff when collecting your race kit.</p><p>Your digital registration ticket and payment acknowledgment are attached as PDF files when available.</p>'
     : '';
-  return `<div style="font-family:Arial,sans-serif;line-height:1.5;color:#14233f"><h1>${escapeHtml(message.subject)}</h1><div>${bodyMarkup}</div>${eventDetails}${confirmationDetails}${registrationQr}<p style="color:#666;font-size:12px">RaceDeck PH</p></div>`;
+  const pendingDetails = content.type === 'registration_pending' ? (() => {
+    const banner = safeHttpUrl(content.banner_url);
+    const details = [
+      ['Participant', content.participant_name], ['Registration reference', content.registration_reference],
+      ['Category', content.category_name], ['Event date', content.event_date], ['Assembly / start', content.event_time], ['Venue', content.venue],
+      ['Status', 'Pending'],
+    ].filter(([, value]) => typeof value === 'string' && value.trim())
+      .map(([label, value]) => `<tr><td style="padding:6px 12px 6px 0;color:#64748b"><strong>${label}</strong></td><td style="padding:6px 0">${escapeHtml(String(value))}</td></tr>`).join('');
+    const paymentRows = paymentBreakdownRows(content.payment_breakdown);
+    const paymentUrl = safeHttpUrl(content.payment_link);
+    const deadline = typeof content.payment_deadline === 'string' ? new Date(content.payment_deadline) : null;
+    const deadlineLabel = deadline && Number.isFinite(deadline.getTime()) ? deadline.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila' }) : null;
+    return `${banner ? `<p style="margin:0 0 20px"><img src="${escapeHtml(banner)}" alt="${escapeHtml(String(content.event_name ?? 'Event'))} banner" style="display:block;width:100%;max-width:600px;height:auto;border:0" /></p>` : ''}<h2 style="font-size:18px">Registration details</h2><table role="presentation" style="border-collapse:collapse;margin-bottom:18px">${details}</table><h2 style="font-size:18px">Payment summary</h2>${paymentRows}<p><strong>Payment status: Pending</strong></p>${deadlineLabel ? `<p>Complete payment by <strong>${escapeHtml(deadlineLabel)}</strong>.</p>` : ''}${paymentUrl ? `<p><a href="${escapeHtml(paymentUrl)}" style="display:inline-block;background:#f4510b;color:#fff;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:700">Continue to payment</a></p>` : '<p>Payment checkout is not available yet. Please return to your registration page to continue when it becomes available.</p>'}`;
+  })() : '';
+  return emailLayout(message.subject, `${content.type === 'registration_pending' ? '' : bodyMarkup}${content.type === 'registration_pending' ? pendingDetails : ''}${eventDetails}${confirmationDetails}${content.type === 'registration_confirmed' ? paymentBreakdownRows(content.payment_breakdown) : ''}${typeof content.payment_scope === 'string' ? `<p style="color:#64748b;font-size:13px">${escapeHtml(content.payment_scope)}</p>` : ''}${registrationQr}`);
 }
 
-function renderPlainBody(message: EmailRow): string {
+function paymentBreakdownRows(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+  const breakdown = value as Record<string, unknown>;
+  const labels: Array<[string, string]> = [['registration_fee', 'Registration fee'], ['administration_fee', 'RaceDeck administration fee'], ['processing_fee', 'Payment processing fee'], ['merchandise', 'Merchandise'], ['delivery', 'Delivery'], ['discount', 'Discount']];
+  const rows = labels.filter(([key]) => typeof breakdown[key] === 'string' && breakdown[key])
+    .map(([key, label]) => `<tr><td style="padding:6px 12px 6px 0;color:#64748b">${label}</td><td style="padding:6px 0;text-align:right">${escapeHtml(String(breakdown[key]))}</td></tr>`).join('');
+  const total = typeof breakdown.total === 'string' ? breakdown.total : null;
+  return `<table role="presentation" style="width:100%;max-width:420px;border-collapse:collapse;border-top:1px solid #e2e8f0">${rows}${total ? `<tr><td style="padding:10px 12px 0 0;border-top:1px solid #e2e8f0;font-weight:700">Total payable</td><td style="padding:10px 0 0;border-top:1px solid #e2e8f0;text-align:right;font-weight:700">${escapeHtml(total)}</td></tr>` : ''}</table>`;
+}
+
+function contentResultDetails(content: Record<string, unknown>): string {
+  const values = [['Participant', content.participant_name], ['Category', content.category_name], ['Registration reference', content.registration_reference], ['Bib number', content.bib_number], ['Finish time', content.finish_time], ['Rank', content.rank]]
+    .filter(([, value]) => typeof value === 'string' && value.trim());
+  return values.length ? `<table role="presentation" style="border-collapse:collapse;margin-top:18px">${values.map(([label, value]) => `<tr><td style="padding:5px 12px 5px 0;color:#64748b"><strong>${label}</strong></td><td style="padding:5px 0">${escapeHtml(String(value))}</td></tr>`).join('')}</table>` : '';
+}
+
+function emailLayout(subject: string, content: string): string {
+  return `<div style="margin:0;background:#f5f7fa;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;line-height:1.6;color:#14233f"><div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden"><div style="padding:22px 24px;border-bottom:1px solid #e2e8f0"><div style="font-size:18px;font-weight:700;color:#102b5c">RaceDeck <span style="font-size:11px;color:#f4510b">PH</span></div></div><div style="padding:24px"><h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#102b5c">${escapeHtml(subject)}</h1>${content}</div><div style="padding:16px 24px;background:#f8fafc;color:#64748b;font-size:12px">Need help? Contact <a href="mailto:racedecksupport@gmail.com" style="color:#b83b0a">racedecksupport@gmail.com</a>.<br>RaceDeck PH</div></div></div>`;
+}
+
+export function renderPlainBody(message: EmailRenderContext): string {
   const snapshot = message.template_snapshot;
   const content = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
-    ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; event_time?: unknown; venue?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; organizer_email?: unknown; organizer_phone?: unknown }
+    ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; event_time?: unknown; venue?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; organizer_email?: unknown; organizer_phone?: unknown; payment_breakdown?: Record<string, unknown>; payment_scope?: unknown; payment_link?: unknown; payment_deadline?: unknown; download_url?: unknown }
     : {};
   const body = typeof content.body === 'string' ? content.body : 'This message was sent by RaceDeck.';
   const plainBody = content.body_format === 'html'
@@ -95,8 +132,27 @@ function renderPlainBody(message: EmailRow): string {
         ['Venue', content.venue], ['Organizer email', content.organizer_email], ['Organizer phone', content.organizer_phone],
       ].filter(([, value]) => typeof value === 'string' && value.trim()).map(([label, value]) => `${label}: ${value}`).join('\n')
     : '';
-  return `${plainBody}${eventDetails}${confirmationLines ? `\n\n${confirmationLines}` : ''}\n\nRaceDeck PH`;
+  const breakdownLines = content.type === 'registration_confirmed' && content.payment_breakdown
+    ? Object.entries(content.payment_breakdown).filter(([, value]) => typeof value === 'string' && value).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${value}`).join('\n')
+    : '';
+  if (content.type === 'registration_pending') {
+    const breakdown = content.payment_breakdown && typeof content.payment_breakdown === 'object'
+      ? Object.entries(content.payment_breakdown).filter(([, value]) => typeof value === 'string' && value).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${value}`).join('\n')
+      : '';
+    const link = safeHttpUrl(content.payment_link);
+    const deadline = typeof content.payment_deadline === 'string' ? `\nPayment deadline: ${content.payment_deadline}` : '';
+    return `${plainBody}\n\nParticipant: ${String(content.participant_name ?? '')}\nRegistration reference: ${String(content.registration_reference ?? '')}\nCategory: ${String(content.category_name ?? '')}\nEvent: ${String(content.event_name ?? '')}\nDate: ${String(content.event_date ?? '')}\nStatus: Pending${breakdown ? `\n\nPayment summary\n${breakdown}` : ''}${typeof content.payment_scope === 'string' ? `\n${content.payment_scope}` : ''}${deadline}${link ? `\n\nContinue to payment: ${link}` : ''}\n\nNeed help? racedecksupport@gmail.com\nRaceDeck PH`;
+  }
+  if (content.type === 'certificate_ready') return `Congratulations! Your certificate for ${String(content.event_name ?? 'your event')} is ready.\n\nYour personalized PDF certificate is attached. Download: ${String(content.download_url ?? '')}${contentResultPlainText(content)}\n\nNeed help? racedecksupport@gmail.com\nRaceDeck PH`;
+  return `${plainBody}${eventDetails}${confirmationLines ? `\n\n${confirmationLines}` : ''}${breakdownLines ? `\n\nPayment summary\n${breakdownLines}` : ''}${typeof content.payment_scope === 'string' ? `\n${content.payment_scope}` : ''}\n\nNeed help? racedecksupport@gmail.com\nRaceDeck PH`;
 }
+
+function contentResultPlainText(content: Record<string, unknown>): string {
+  const fields: Array<[string, unknown]> = [['Participant', content.participant_name], ['Category', content.category_name], ['Registration reference', content.registration_reference], ['Bib number', content.bib_number], ['Finish time', content.finish_time], ['Rank', content.rank]];
+  const lines = fields.filter(([, value]) => typeof value === 'string' && value.trim()).map(([label, value]) => `${label}: ${value}`);
+  return lines.length ? `\n\n${lines.join('\n')}` : '';
+}
+
 async function claim(message: EmailRow): Promise<EmailRow | null> {
   const admin = createAdminClient();
   const { data } = await admin.from('email_messages').update({ status: 'sending', failure_reason: null })
@@ -110,20 +166,38 @@ async function registrationTicketAttachment(message: EmailRow): Promise<{ filena
   const { data: registration } = await admin.from('registrations').select('id,registration_number,status,first_name,last_name,event_id,category_id').eq('id', message.registration_id).maybeSingle();
   if (!registration || registration.status !== 'confirmed') return null;
   const [{ data: event }, { data: category }, { data: bib }] = await Promise.all([
-    admin.from('events').select('name,event_date,venue,assembly_time,start_time').eq('id', registration.event_id).maybeSingle(),
+    admin.from('events').select('name,event_date,venue,assembly_time,start_time,banner_url').eq('id', registration.event_id).maybeSingle(),
     admin.from('race_categories').select('name').eq('id', registration.category_id).maybeSingle(),
     admin.from('bibs').select('bib_number,bib_code').eq('registration_id', registration.id).eq('status', 'active').maybeSingle(),
   ]);
   if (!event || !category) return null;
   const qr = await registrationQrDataUrl(registration.id);
   const eventDate = event.event_date ? new Date(event.event_date).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : 'To be confirmed';
+  const banner = await loadSafeEventBannerDataUrl(event.banner_url);
   const pdf = await renderToBuffer(React.createElement(RegistrationTicketTemplate, { data: {
     event: event.name, eventDate, eventTime: event.assembly_time ?? event.start_time ?? undefined, venue: event.venue ?? '',
     participant: `${registration.first_name} ${registration.last_name}`,
     registration: registration.registration_number, category: category.name,
-    bibNumber: bib?.bib_code ?? (bib?.bib_number ? String(bib.bib_number) : undefined), qr: qr.dataUrl,
+    bibNumber: bib?.bib_code ?? (bib?.bib_number ? String(bib.bib_number) : undefined), qr: qr.dataUrl, banner, status: 'CONFIRMED',
   } }) as unknown as React.ReactElement);
   return { filename: `RaceDeck-ticket-${registration.registration_number.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`, content: Buffer.from(pdf).toString('base64') };
+}
+
+async function certificateAttachment(message: EmailRow): Promise<{ filename: string; content: string } | null> {
+  const snapshot = message.template_snapshot;
+  const content = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) ? snapshot as Record<string, unknown> : {};
+  const certificateId = typeof content.certificate_id === 'string' ? content.certificate_id : null;
+  if (!certificateId || !message.registration_id || !message.event_id) return null;
+  const admin = createAdminClient();
+  const { data: certificate } = await admin.from('certificates')
+    .select('certificate_reference,template_snapshot,status,revoked_at')
+    .eq('id', certificateId).eq('registration_id', message.registration_id).eq('event_id', message.event_id)
+    .eq('status', 'issued').is('revoked_at', null).maybeSingle();
+  if (!certificate || !certificate.template_snapshot || typeof certificate.template_snapshot !== 'object' || Array.isArray(certificate.template_snapshot)) return null;
+  const data = certificate.template_snapshot as unknown as Parameters<typeof CertificateTemplate>[0]['data'];
+  const pdf = await renderToBuffer(React.createElement(CertificateTemplate, { data }) as unknown as React.ReactElement);
+  const filename = `${String(certificate.certificate_reference || 'RaceDeck-certificate').replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`;
+  return { filename, content: Buffer.from(pdf).toString('base64') };
 }
 
 async function receiptAttachment(message: EmailRow): Promise<{ filename: string; content: string } | null> {
@@ -164,6 +238,19 @@ async function deliver(message: EmailRow): Promise<void> {
     const content = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
       ? snapshot as { type?: unknown }
       : {};
+    if (content.type === 'registration_pending' && message.payment_id) {
+      const { data: pendingPayment, error: paymentLookupError } = await admin.from('payments')
+        .select('status,expires_at').eq('id', message.payment_id).maybeSingle();
+      if (paymentLookupError) throw paymentLookupError;
+      const expired = pendingPayment?.expires_at ? Date.parse(pendingPayment.expires_at) <= Date.now() : false;
+      if (!pendingPayment || pendingPayment.status !== 'pending' || expired) {
+        const { error: ineligibleError } = await admin.from('email_messages').update({
+          status: 'suppressed', failure_reason: 'Registration is no longer awaiting an eligible payment', next_attempt_at: null,
+        }).eq('id', message.id).eq('status', 'sending');
+        if (ineligibleError) throw ineligibleError;
+        return;
+      }
+    }
     const qrData = content.type === 'registration_confirmed' && typeof message.rendered_body_reference === 'string'
       ? message.rendered_body_reference.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/)?.[1]
       : undefined;
@@ -171,8 +258,14 @@ async function deliver(message: EmailRow): Promise<void> {
     if (qrData) attachments.push({ filename: 'registration-qr.png', content: qrData, content_id: 'registration-qr' });
     if (content.type === 'registration_confirmed') {
       const [ticket, receipt] = await Promise.allSettled([registrationTicketAttachment(message), receiptAttachment(message)]);
-      if (ticket.status === 'fulfilled' && ticket.value) attachments.push(ticket.value);
+      if (ticket.status === 'rejected' || !ticket.value) throw new Error('Confirmed registration ticket could not be generated');
+      attachments.push(ticket.value);
       if (receipt.status === 'fulfilled' && receipt.value) attachments.push(receipt.value);
+    }
+    if (content.type === 'certificate_ready') {
+      const certificate = await certificateAttachment(message);
+      if (!certificate) throw new Error('Issued certificate PDF is not available for this registration');
+      attachments.push(certificate);
     }
     await waitForSesSlot(admin);
     sesSendStarted = true;

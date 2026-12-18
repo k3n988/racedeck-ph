@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { registrationQrDataUrl } from '@/lib/qr/qr.service';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
+import { loadSafeEventBannerDataUrl } from '@/lib/invoices/safe-event-banner';
 
 export async function GET(_request: Request, { params }: { params: { registrationId: string } }) {
   const auth = await loadAuthContext();
@@ -19,23 +20,29 @@ export async function GET(_request: Request, { params }: { params: { registratio
   if (!registration || registration.status !== 'confirmed') return NextResponse.json({ error: 'A ticket is available after this registration is confirmed.' }, { status: 404 });
 
   const admin = createAdminClient();
-  const [{ data: event }, { data: category }] = await Promise.all([
-    admin.from('events').select('name,event_date,venue').eq('id', registration.event_id).maybeSingle(),
+  const [{ data: event }, { data: category }, { data: bib }] = await Promise.all([
+    admin.from('events').select('name,event_date,venue,assembly_time,start_time,banner_url').eq('id', registration.event_id).maybeSingle(),
     admin.from('race_categories').select('name').eq('id', registration.category_id).maybeSingle(),
+    admin.from('bibs').select('bib_number,bib_code').eq('registration_id', registration.id).eq('status', 'active').maybeSingle(),
   ]);
   if (!event || !category) return NextResponse.json({ error: 'Event ticket details could not be loaded.' }, { status: 404 });
 
   try {
     const qr = await registrationQrDataUrl(registration.id);
     const eventDate = event.event_date ? new Date(event.event_date).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : 'To be confirmed';
+    const banner = await loadSafeEventBannerDataUrl(event.banner_url);
     const pdf = await renderToBuffer(React.createElement(RegistrationTicketTemplate, { data: {
       event: event.name,
       eventDate,
+      eventTime: event.assembly_time ?? event.start_time ?? undefined,
       venue: event.venue ?? '',
       participant: `${registration.first_name} ${registration.last_name}`,
       registration: registration.registration_number,
       category: category.name,
       qr: qr.dataUrl,
+      bibNumber: bib?.bib_code ?? (bib?.bib_number ? String(bib.bib_number) : undefined),
+      banner,
+      status: 'CONFIRMED',
     } }) as unknown as React.ReactElement);
     const safeName = registration.registration_number.replace(/[^A-Za-z0-9_-]/g, '_');
     return new NextResponse(new Uint8Array(pdf), {

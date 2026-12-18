@@ -36,6 +36,15 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   const processingFee = pricing.processingFee ?? 0;
   const platformFee = pricing.platformFee ?? 0;
   const discount = pricing.discountAmount ?? 0;
+  const paymentBreakdown = {
+    registration_fee: `${payment.currency} ${Number(metadata.category_amount ?? registrationAmount - Number(metadata.merchandise_amount ?? 0) - Number(metadata.delivery_amount ?? 0)).toFixed(2)}`,
+    administration_fee: `${payment.currency} ${platformFee.toFixed(2)}`,
+    ...(processingFee > 0 ? { processing_fee: `${payment.currency} ${processingFee.toFixed(2)}` } : {}),
+    ...(Number(metadata.merchandise_amount ?? 0) > 0 ? { merchandise: `${payment.currency} ${Number(metadata.merchandise_amount).toFixed(2)}` } : {}),
+    ...(Number(metadata.delivery_amount ?? 0) > 0 ? { delivery: `${payment.currency} ${Number(metadata.delivery_amount).toFixed(2)}` } : {}),
+    ...(discount > 0 ? { discount: `-${payment.currency} ${discount.toFixed(2)}` } : {}),
+    total: `${payment.currency} ${Number(payment.amount_paid ?? payment.amount_due).toFixed(2)}`,
+  };
   const participantName = participants.map((row) => `${row.first_name} ${row.last_name}`).join(', ');
   const categoryNames = Array.from(new Set(participants.map((row) => categories.get(row.category_id)?.name).filter((name): name is string => Boolean(name)))).join(', ');
   const { data: receipt } = await admin.from('payment_receipts').upsert({
@@ -93,6 +102,8 @@ export async function createPostPaymentArtifacts(paymentId: string) {
         payment_reference: transaction?.gateway_transaction_id ?? payment.gateway_payment_id,
         payment_amount: Number(payment.amount_paid ?? payment.amount_due),
         currency: payment.currency,
+        payment_breakdown: paymentBreakdown,
+        payment_scope: participants.length > 1 ? `Total paid covers the shared checkout for ${participants.length} participants.` : 'This amount is the total paid for this registration.',
         registration_status: 'Confirmed',
         bib_number: bib?.bib_code ?? (bib?.bib_number ? String(bib.bib_number) : null),
         organizer_name: organization.name,

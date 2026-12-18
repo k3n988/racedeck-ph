@@ -180,5 +180,77 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
     if (dispatchedError) throw dispatchedError;
   }
 
+  emailCount += await queuePendingPaymentExpiryReminders(admin, now);
+
   return { settings: dueSettings, registrations: registrationCount, notifications: notificationCount, emails: emailCount };
+}
+
+async function queuePendingPaymentExpiryReminders(admin: ReturnType<typeof createAdminClient>, now: Date): Promise<number> {
+  const configuredMinutes = Number(process.env.PENDING_PAYMENT_REMINDER_LEAD_TIME_MINUTES ?? '5');
+  const leadMinutes = Number.isFinite(configuredMinutes) ? Math.max(1, Math.min(1440, Math.floor(configuredMinutes))) : 5;
+  const until = new Date(now.getTime() + leadMinutes * 60_000).toISOString();
+  const { data: payments, error } = await admin.from('payments')
+    .select('id,event_id,organization_id,registration_id,amount_due,currency,expires_at,checkout_url,metadata')
+    .eq('status', 'pending').eq('gateway', 'paymongo').not('expires_at', 'is', null)
+    .not('checkout_url', 'is', null).gt('expires_at', now.toISOString()).lte('expires_at', until)
+    .order('expires_at').limit(200);
+  if (error) throw error;
+  let queuedCount = 0;
+  for (const payment of payments ?? []) {
+    const metadata = payment.metadata && typeof payment.metadata === 'object' && !Array.isArray(payment.metadata)
+      ? payment.metadata as Record<string, unknown> : {};
+    const ids = Array.isArray(metadata.registration_ids)
+      ? metadata.registration_ids.filter((id): id is string => typeof id === 'string')
+      : [payment.registration_id];
+    if (!ids.length) continue;
+    const [{ data: event, error: eventError }, { data: registrations, error: registrationError }] = await Promise.all([
+      admin.from('events').select('id,name,event_date,venue,banner_url,assembly_time,start_time,lifecycle_status').eq('id', payment.event_id).maybeSingle(),
+      admin.from('registrations').select('id,user_id,email,first_name,last_name,registration_number,category_id,status').in('id', ids).eq('event_id', payment.event_id).eq('status', 'pending_payment'),
+    ]);
+    if (eventError) throw eventError;
+    if (registrationError) throw registrationError;
+    if (!event || event.lifecycle_status === 'cancelled' || !registrations?.length) continue;
+    const { data: categories, error: categoryError } = await admin.from('race_categories').select('id,name').in('id', Array.from(new Set(registrations.map((row) => row.category_id))));
+    if (categoryError) throw categoryError;
+    const categoriesById = new Map((categories ?? []).map((category) => [category.id, category.name]));
+    const total = Number(payment.amount_due ?? metadata.total_amount ?? 0);
+    const currency = payment.currency || 'PHP';
+    const registrationFee = Number(metadata.category_amount ?? metadata.registration_amount ?? 0);
+    const amount = (value: unknown) => `${currency} ${Math.max(0, Number(value) || 0).toFixed(2)}`;
+    const expiry = new Date(payment.expires_at!).toISOString();
+    const emails = registrations.filter((registration) => registration.email?.trim()).map((registration) => ({
+      recipient_email: registration.email!.trim().toLowerCase(), recipient_user_id: registration.user_id,
+      organization_id: payment.organization_id, event_id: event.id, registration_id: registration.id, payment_id: payment.id,
+      email_type: 'registration_pending_payment' as const, template_version: 1,
+      template_snapshot: {
+        type: 'registration_pending',
+        body: `Your payment for ${event.name} is due soon. Complete payment before the checkout expires.`,
+        participant_name: `${registration.first_name} ${registration.last_name}`,
+        registration_reference: registration.registration_number,
+        category_name: categoriesById.get(registration.category_id) ?? 'Race category',
+        event_name: event.name,
+        event_date: event.event_date ? new Date(`${event.event_date}T12:00:00+08:00`).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : 'To be confirmed',
+        event_time: event.assembly_time ?? event.start_time, venue: event.venue, banner_url: event.banner_url,
+        registration_status: 'Pending',
+        payment_breakdown: {
+          registration_fee: amount(registrationFee),
+          administration_fee: amount(metadata.platform_fee),
+          ...(Number(metadata.processing_fee ?? 0) ? { processing_fee: amount(metadata.processing_fee) } : {}),
+          ...(Number(metadata.merchandise_amount ?? 0) ? { merchandise: amount(metadata.merchandise_amount) } : {}),
+          ...(Number(metadata.delivery_amount ?? 0) ? { delivery: amount(metadata.delivery_amount) } : {}),
+          ...(Number(metadata.discount_amount ?? 0) ? { discount: `-${amount(metadata.discount_amount)}` } : {}),
+          total: amount(total),
+        },
+        payment_link: payment.checkout_url, payment_deadline: expiry,
+      },
+      subject: `Payment due soon - ${event.name}`, status: 'queued' as const,
+      idempotency_key: `payment-expiring:${payment.id}:${registration.id}`,
+    }));
+    if (!emails.length) continue;
+    const { data: inserted, error: queueError } = await admin.from('email_messages')
+      .upsert(emails, { onConflict: 'idempotency_key', ignoreDuplicates: true }).select('id');
+    if (queueError) throw queueError;
+    queuedCount += inserted?.length ?? 0;
+  }
+  return queuedCount;
 }

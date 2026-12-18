@@ -8,12 +8,13 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
 const REMINDER_KEY = 'organizer_event_reminder';
-const REMINDER_TYPES_TO_DISABLE = ['race_reminder', 'race_tomorrow', 'custom'] as const;
+const REMINDER_TYPES_TO_DISABLE = ['race_reminder', 'race_tomorrow', 'race_kit_claiming_deadline', 'custom'] as const;
 const DELIVERY_PAGE_SIZE = 10;
 const DELIVERY_STATUSES = ['queued', 'sending', 'delivered', 'failed', 'bounced', 'suppressed'] as const;
 const leadTimeSchema = z.union([z.literal(10080), z.literal(4320), z.literal(1440)]);
 const bodySchema = z.object({
   lead_time_minutes: leadTimeSchema,
+  reminder_purpose: z.enum(['race_day', 'race_kit_claiming']).default('race_day'),
   enabled: z.boolean(),
   email_subject: z.string().trim().min(1).max(200),
   email_body: z.string().trim().min(1).max(12000),
@@ -115,6 +116,7 @@ export async function GET(request: Request, { params }: { params: { eventId: str
       id: saved.id,
       reminder_key: saved.reminder_key,
       lead_time_minutes: saved.lead_time_minutes,
+      reminder_purpose: saved.reminder_type === 'race_kit_claiming_deadline' ? 'race_kit_claiming' : 'race_day',
       enabled: saved.enabled,
       email_subject: content.subject,
       email_body: content.body,
@@ -183,14 +185,16 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   });
   const { data, error } = await admin.from('event_reminder_settings').upsert({
     reminder_key: REMINDER_KEY,
-    reminder_type: parsed.data.lead_time_minutes === 1440 ? 'race_tomorrow' : 'race_reminder',
+    reminder_type: parsed.data.reminder_purpose === 'race_kit_claiming'
+      ? 'race_kit_claiming_deadline'
+      : parsed.data.lead_time_minutes === 1440 ? 'race_tomorrow' : 'race_reminder',
     lead_time_minutes: parsed.data.lead_time_minutes,
     enabled: parsed.data.enabled,
     instructions,
     custom_schedule_at: null,
     organization_id: result.event.organization_id,
     event_id: params.eventId,
-  }, { onConflict: 'event_id,reminder_key' }).select('id,reminder_key,lead_time_minutes,enabled,instructions').single();
+  }, { onConflict: 'event_id,reminder_key' }).select('id,reminder_key,reminder_type,lead_time_minutes,enabled,instructions').single();
   if (error) {
     console.error('Unable to save reminder settings', error);
     return NextResponse.json({ error: 'Reminder settings could not be saved' }, { status: 500 });
@@ -200,6 +204,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     id: data.id,
     reminder_key: data.reminder_key,
     lead_time_minutes: data.lead_time_minutes,
+    reminder_purpose: data.reminder_type === 'race_kit_claiming_deadline' ? 'race_kit_claiming' : 'race_day',
     enabled: data.enabled,
     email_subject: parsed.data.email_subject,
     email_body: sanitizedBody,

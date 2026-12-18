@@ -18,6 +18,7 @@ import { findRegistrantMissingHealthConsent } from '@/lib/registrations/privacy-
 import { RACEDECK_TERMS_VERSION } from '@/lib/legal/document-versions';
 import { getActivePaymentFeeConfig, getEnabledCheckoutMethods } from '@/lib/payments/fee-configuration.repository';
 import { readRaceKitDeliveryRates } from '@/lib/events/race-kit-delivery';
+import { queuePendingRegistrationEmails } from '@/lib/email/pending-registration-email.service';
 
 const participantSchema = z.object({
   category_id: z.string().uuid(),
@@ -325,6 +326,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
 
   if (!process.env.PAYMONGO_SECRET_KEY) {
     await admin.from('registration_activity').insert(registrations.map((row) => ({ registration_id: row.id, action: 'payment_setup_pending', actor: userId, metadata: { checkout_group_id: groupId, payment_id: payment.id, reason: 'PayMongo is not configured' } })));
+    try { await queuePendingRegistrationEmails(payment.id); }
+    catch (emailError) { console.error('Pending registration email could not be queued', emailError); }
     return NextResponse.json({ payment_id: payment.id, registration_id: promoAnchor.id, registration_ids: registrations.map((row) => row.id), registration_numbers: registrations.map((row) => row.registration_number), status: 'pending', payment_setup_pending: true }, { status: 201 });
   }
 
@@ -339,6 +342,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
       if (holdError) throw holdError;
     }
     await admin.from('registration_activity').insert(registrations.map((row) => ({ registration_id: row.id, action: 'payment_initiated', actor: userId, metadata: { checkout_group_id: groupId, payment_id: payment.id } })));
+    try { await queuePendingRegistrationEmails(payment.id, checkout.checkoutUrl); }
+    catch (emailError) { console.error('Pending registration email could not be queued', emailError); }
     return NextResponse.json({ payment_id: payment.id, registration_id: promoAnchor.id, registration_ids: registrations.map((row) => row.id), registration_numbers: registrations.map((row) => row.registration_number), checkout_url: checkout.checkoutUrl, status: 'pending' }, { status: 201 });
   } catch (error) {
     console.error('Unable to create grouped checkout', error);
