@@ -21,7 +21,7 @@ export async function GET(_request: Request, { params }: { params: { registratio
 
   const admin = createAdminClient();
   const [{ data: event }, { data: category }, { data: bib }] = await Promise.all([
-    admin.from('events').select('name,event_date,venue,assembly_time,start_time,banner_url').eq('id', registration.event_id).maybeSingle(),
+    admin.from('events').select('name,event_date,venue,assembly_time,start_time,banner_url,banner_position_x,banner_position_y,banner_zoom').eq('id', registration.event_id).maybeSingle(),
     admin.from('race_categories').select('name').eq('id', registration.category_id).maybeSingle(),
     admin.from('bibs').select('bib_number,bib_code').eq('registration_id', registration.id).eq('status', 'active').maybeSingle(),
   ]);
@@ -42,6 +42,9 @@ export async function GET(_request: Request, { params }: { params: { registratio
       qr: qr.dataUrl,
       bibNumber: bib?.bib_code ?? (bib?.bib_number ? String(bib.bib_number) : undefined),
       banner,
+      bannerPositionX: event.banner_position_x,
+      bannerPositionY: event.banner_position_y,
+      bannerZoom: event.banner_zoom,
       status: 'CONFIRMED',
     } }) as unknown as React.ReactElement);
     const safeName = registration.registration_number.replace(/[^A-Za-z0-9_-]/g, '_');

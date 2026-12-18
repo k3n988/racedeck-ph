@@ -36,7 +36,7 @@ function renderEmailEventBanner(urlValue: unknown, frame: { x?: unknown; y?: unk
     y: typeof frame.y === 'number' ? frame.y : 50,
     zoom: typeof frame.zoom === 'number' ? frame.zoom : 1,
   });
-  return `<div style="position:relative;width:100%;max-width:640px;aspect-ratio:1510 / 288;overflow:hidden"><img src="${escapeHtml(url)}" alt="Event banner" width="640" style="position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:${resolved.objectPosition};transform-origin:${resolved.transformOrigin};transform:scale(${resolved.scale});border:0" /></div>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:640px;table-layout:fixed;border-collapse:collapse"><tr><td height="122" style="height:122px;padding:0;overflow:hidden;line-height:0;font-size:0"><img src="${escapeHtml(url)}" alt="Event banner" width="640" height="122" style="display:block;width:100%;max-width:640px;height:122px;object-fit:cover;object-position:${resolved.objectPosition};transform-origin:${resolved.transformOrigin};transform:scale(${resolved.scale});border:0" /></td></tr></table>`;
 }
 
 function formatEmailAmount(value: unknown, currency: unknown): string | null {

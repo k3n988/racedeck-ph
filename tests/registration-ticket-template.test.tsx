@@ -1,5 +1,5 @@
 import React from 'react';
-import { pdf } from '@react-pdf/renderer';
+import { Image as PdfImage, pdf } from '@react-pdf/renderer';
 import QRCode from 'qrcode';
 import { describe, expect, it } from 'vitest';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
@@ -23,6 +23,19 @@ function findTicketText(node: React.ReactNode, text: string): React.ReactElement
   const children = (node.props as { children?: React.ReactNode }).children;
   if (ticketText(children).trim() === text) return node;
   return findTicketText(children, text);
+}
+
+function findPdfImage(node: React.ReactNode, src: string): React.ReactElement | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findPdfImage(child, src);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!React.isValidElement(node)) return null;
+  if (node.type === PdfImage && (node.props as { src?: string }).src === src) return node;
+  return findPdfImage((node.props as { children?: React.ReactNode }).children, src);
 }
 
 describe('registration ticket PDF', () => {
@@ -65,6 +78,21 @@ describe('registration ticket PDF', () => {
     expect(text).not.toContain('TEST PREVIEW');
     const participantName = findTicketText(ticket, 'Alex Runner');
     expect(participantName?.props.style).toEqual(expect.arrayContaining([expect.objectContaining({ fontSize: 11, fontWeight: 700 })]));
+  });
+
+  it('uses the saved event crop frame for the full-width PDF banner', () => {
+    const banner = 'data:image/png;base64,AAAA';
+    const ticket = <RegistrationTicketTemplate data={{
+      event: 'City Run', eventDate: 'March 15, 2027', venue: 'City Park', participant: 'Alex Runner',
+      registration: 'REG-2026-123456', category: '5K', qr: 'data:image/png;base64,BBBB', banner,
+      bannerPositionX: 82, bannerPositionY: 34, bannerZoom: 1.2,
+    }} />;
+    const image = findPdfImage(ticket, banner);
+    const imageStyles = image?.props.style as Array<Record<string, unknown>>;
+    expect(imageStyles).toEqual(expect.arrayContaining([
+      expect.objectContaining({ width: '100%', height: '100%', objectFit: 'cover' }),
+      expect.objectContaining({ objectPosition: '82% 34%', transformOrigin: '82% 34%', transform: 'scale(1.2768)' }),
+    ]));
   });
 
   it('marks synthetic test tickets in amber and labels their QR as invalid for claiming', () => {

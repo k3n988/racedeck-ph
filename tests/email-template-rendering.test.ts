@@ -67,7 +67,8 @@ describe('transactional email templates', () => {
     expect(html).not.toContain('Review your RaceDeck registration for details.');
     expect(renderPlainBody(message)).not.toContain('Event: City Run');
     expect(html.indexOf('https://assets.example.test/city-run-banner.jpg')).toBeLessThan(html.indexOf('<h1'));
-    expect(html).toContain('aspect-ratio:1510 / 288;overflow:hidden');
+    expect(html).toContain('<td height="122" style="height:122px;padding:0;overflow:hidden');
+    expect(html).toContain('width="640" height="122" style="display:block;width:100%;max-width:640px;height:122px;object-fit:cover;object-position:82% 34%');
     expect(html).toContain('object-fit:cover;object-position:82% 34%;transform-origin:82% 34%;transform:scale(1.2768)');
     expect(renderPlainBody(message)).toContain('Alex Runner');
     expect(renderPlainBody(message)).toContain('Your QR registration ticket is attached to this email.');

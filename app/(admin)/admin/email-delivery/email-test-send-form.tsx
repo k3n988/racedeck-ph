@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 type PreviewReminder = { id: string; label: string };
 type PreviewEvent = { id: string; name: string; event_date: string; reminders: PreviewReminder[] };
@@ -25,6 +25,12 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
   const [feedback, setFeedback] = useState<{ error: boolean; text: string; diagnostic?: SesDiagnostic | null } | null>(null);
   const confirmationMatches = confirmation.trim() === 'SEND ONE TEST EMAIL';
 
+  useEffect(() => {
+    if (!feedback || feedback.error) return;
+    const timeout = window.setTimeout(() => setFeedback(null), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [feedback]);
+
   async function sendPreview() {
     setBusy(true);
     setFeedback(null);
@@ -40,7 +46,7 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
         failure.diagnostic = result.diagnostic;
         throw failure;
       }
-      setFeedback({ error: false, text: `One test email was sent to ${result.recipient}. SES message ID: ${result.message_id}` });
+      setFeedback({ error: false, text: 'Test email sent.' });
       setConfirmation('');
     } catch (error) {
       const failure = error instanceof Error ? error as Error & { diagnostic?: SesDiagnostic | null } : null;
@@ -89,18 +95,22 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
           {busy ? 'Sending…' : 'Send one test'}
         </button>
       </div>}
-    {feedback && <div role={feedback.error ? 'alert' : 'status'} className={`mt-4 rounded-lg p-3 text-sm ${feedback.error ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-900'}`}>
+    {feedback && <div role={feedback.error ? 'alert' : 'status'} className={`fixed right-4 top-4 z-50 w-[min(28rem,calc(100vw-2rem))] rounded-lg border p-3 pr-10 text-sm shadow-lg ${feedback.error ? 'border-red-200 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+      <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss notification" className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded text-lg leading-none opacity-70 hover:bg-black/5 hover:opacity-100">×</button>
       <p>{feedback.text}</p>
-      {feedback.diagnostic && <dl className="mt-2 grid gap-x-3 gap-y-1 break-all font-mono text-xs sm:grid-cols-[auto_1fr]">
-        {feedback.diagnostic.principal && <><dt>Principal</dt><dd>{feedback.diagnostic.principal}</dd></>}
-        {feedback.diagnostic.action && <><dt>Denied action</dt><dd>{feedback.diagnostic.action}</dd></>}
-        {feedback.diagnostic.resource && <><dt>Denied resource</dt><dd>{feedback.diagnostic.resource}</dd></>}
-        {feedback.diagnostic.awsRequestId && <><dt>AWS request ID</dt><dd>{feedback.diagnostic.awsRequestId}</dd></>}
-        {feedback.diagnostic.runtimeRegion && <><dt>Runtime region</dt><dd>{feedback.diagnostic.runtimeRegion}</dd></>}
-        {feedback.diagnostic.runtimeSender && <><dt>Runtime sender</dt><dd>{feedback.diagnostic.runtimeSender}</dd></>}
-        {feedback.diagnostic.runtimeConfigurationSet && <><dt>Runtime configuration set</dt><dd>{feedback.diagnostic.runtimeConfigurationSet}</dd></>}
-        <dt>Credential source</dt><dd>{feedback.diagnostic.runtimeCredentialSource}</dd>
-      </dl>}
+      {feedback.diagnostic && <details className="mt-2 text-xs">
+        <summary className="cursor-pointer font-semibold">Technical details</summary>
+        <dl className="mt-2 grid gap-x-3 gap-y-1 break-all font-mono sm:grid-cols-[auto_1fr]">
+          {feedback.diagnostic.principal && <><dt>Principal</dt><dd>{feedback.diagnostic.principal}</dd></>}
+          {feedback.diagnostic.action && <><dt>Denied action</dt><dd>{feedback.diagnostic.action}</dd></>}
+          {feedback.diagnostic.resource && <><dt>Denied resource</dt><dd>{feedback.diagnostic.resource}</dd></>}
+          {feedback.diagnostic.awsRequestId && <><dt>AWS request ID</dt><dd>{feedback.diagnostic.awsRequestId}</dd></>}
+          {feedback.diagnostic.runtimeRegion && <><dt>Runtime region</dt><dd>{feedback.diagnostic.runtimeRegion}</dd></>}
+          {feedback.diagnostic.runtimeSender && <><dt>Runtime sender</dt><dd>{feedback.diagnostic.runtimeSender}</dd></>}
+          {feedback.diagnostic.runtimeConfigurationSet && <><dt>Runtime configuration set</dt><dd>{feedback.diagnostic.runtimeConfigurationSet}</dd></>}
+          <dt>Credential source</dt><dd>{feedback.diagnostic.runtimeCredentialSource}</dd>
+        </dl>
+      </details>}
     </div>}
   </section>;
 }
