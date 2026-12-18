@@ -1,14 +1,16 @@
 import React from 'react';
 import { Document, Image, Page, Path, StyleSheet, Svg, Text, View } from '@react-pdf/renderer';
 import { pdfBranding } from '@/lib/pdf/branding';
+import { resolveBannerFrame } from '@/lib/events/banner-frame';
 
 const styles = StyleSheet.create({
   page: { padding: 18, fontSize: 9, color: '#14233f', fontFamily: 'Helvetica', backgroundColor: '#ffffff' },
   card: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 8, padding: 12 },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 9, borderBottomWidth: 1, borderBottomColor: '#e2e8f0' },
   bannerColumn: { flexGrow: 1, flexDirection: 'row', justifyContent: 'flex-start', alignItems: 'center', marginLeft: -12 },
-  banner: { width: 330, maxWidth: '72%', height: 66, objectFit: 'contain', objectPosition: 'left center' },
-  bannerPlaceholder: { width: 330, maxWidth: '72%', height: 66, justifyContent: 'center' },
+  bannerViewport: { width: 330, maxWidth: '72%', height: 63, overflow: 'hidden' },
+  banner: { width: 330, height: 63, objectFit: 'cover' },
+  bannerPlaceholder: { width: 330, maxWidth: '72%', height: 63, justifyContent: 'center' },
   brandLockup: { width: 130, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   brandIcon: { position: 'relative', width: 34, height: 34, marginRight: 7 },
   brandR: { position: 'absolute', top: 4, left: 10, color: '#ffffff', fontSize: 20, fontWeight: 700 },
@@ -41,11 +43,15 @@ export type RegistrationTicketData = {
   bibNumber?: string;
   qr: string;
   banner?: string;
+  bannerPositionX?: number | null;
+  bannerPositionY?: number | null;
+  bannerZoom?: number | null;
   status?: string;
 };
 
 export function RegistrationTicketTemplate({ data }: { data: RegistrationTicketData }) {
   const isTestPreview = (data.status ?? '').toLocaleUpperCase().includes('TEST');
+  const bannerFrame = resolveBannerFrame({ x: data.bannerPositionX, y: data.bannerPositionY, zoom: data.bannerZoom });
   const rows = [
     ['Participant', data.participant], ['Registration reference', data.registration],
     ['Category', data.category], ['Bib number', data.bibNumber || 'Not yet assigned'],
@@ -60,7 +66,13 @@ export function RegistrationTicketTemplate({ data }: { data: RegistrationTicketD
         <View style={styles.bannerColumn}>
           {data.banner ? <>
             {/* eslint-disable jsx-a11y/alt-text */}
-            <Image src={data.banner} style={styles.banner} />
+            <View style={styles.bannerViewport}>
+              <Image src={data.banner} style={[styles.banner, {
+                objectPosition: bannerFrame.objectPosition,
+                transformOrigin: bannerFrame.transformOrigin,
+                transform: `scale(${bannerFrame.scale})`,
+              }]} />
+            </View>
             {/* eslint-enable jsx-a11y/alt-text */}
           </> : <View style={styles.bannerPlaceholder}><Text style={styles.eyebrow}>RACEDECK EVENT TICKET</Text><Text>{data.event}</Text></View>}
         </View>

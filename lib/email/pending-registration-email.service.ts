@@ -23,7 +23,7 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
     : [payment.registration_id];
   if (!ids.length) return 0;
   const [{ data: event, error: eventError }, { data: registrations, error: registrationError }] = await Promise.all([
-    admin.from('events').select('id,name,event_date,venue,banner_url,assembly_time,start_time').eq('id', payment.event_id).maybeSingle(),
+    admin.from('events').select('id,name,event_date,venue,banner_url,banner_position_x,banner_position_y,banner_zoom,assembly_time,start_time').eq('id', payment.event_id).maybeSingle(),
     admin.from('registrations').select('id,user_id,email,first_name,last_name,registration_number,category_id').in('id', ids).eq('event_id', payment.event_id),
   ]);
   if (eventError) throw eventError;
@@ -70,6 +70,9 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
       event_time: event.assembly_time ?? event.start_time,
       venue: event.venue,
       banner_url: event.banner_url,
+      banner_position_x: event.banner_position_x,
+      banner_position_y: event.banner_position_y,
+      banner_zoom: event.banner_zoom,
       category_name: categoryById.get(registration.category_id) ?? 'Race category',
       registration_status: 'Pending',
       payment_breakdown: paymentBreakdown,

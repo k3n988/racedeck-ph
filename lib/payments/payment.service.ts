@@ -7,7 +7,7 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   if (!payment || payment.status !== 'succeeded') return;
 
   const { data: primary } = await admin.from('registrations').select('id,registration_number,event_id,category_id,user_id,first_name,last_name,email,checkout_group_id').eq('id', payment.registration_id).maybeSingle();
-  const { data: event } = await admin.from('events').select('id,organization_id,name,event_date,venue,assembly_time,start_time,banner_url').eq('id', payment.event_id).maybeSingle();
+  const { data: event } = await admin.from('events').select('id,organization_id,name,event_date,venue,assembly_time,start_time,banner_url,banner_position_x,banner_position_y,banner_zoom').eq('id', payment.event_id).maybeSingle();
   const { data: organization } = await admin.from('organizations').select('name,address,invoice_mode,contact_email,contact_phone').eq('id', payment.organization_id).maybeSingle();
   if (!primary || !event || !organization) return;
 
@@ -25,12 +25,18 @@ export async function createPostPaymentArtifacts(paymentId: string) {
     admin.from('payment_transactions').select('gateway_transaction_id,gateway,amount,currency,processed_at').eq('payment_id', payment.id).eq('status', 'succeeded').order('processed_at', { ascending: false }).limit(1).maybeSingle(),
     admin.from('bibs').select('registration_id,bib_number,bib_code').in('registration_id', participants.map((row) => row.id)).eq('status', 'active'),
     admin.from('registration_activity').select('registration_id,metadata,created_at').in('registration_id', participants.map((row) => row.id)).eq('action', 'created').order('created_at', { ascending: false }),
-    admin.from('event_content_pages').select('page_key,title,content,is_visible').eq('event_id', event.id).eq('is_visible', true),
+    // Confirmation email notes are operational instructions, not public page
+    // visibility content. Include them even when the organizer hides the tab
+    // from the public event page.
+    admin.from('event_content_pages').select('page_key,title,content,is_visible').eq('event_id', event.id),
   ]);
   const bibs = new Map((bibRows ?? []).map((row) => [row.registration_id, row]));
   const activityByRegistration = new Map((activityRows ?? []).map((row) => [row.registration_id, row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata) ? row.metadata as Record<string, unknown> : {}]));
-  const pageContent = (keywords: string[]) => (contentPages ?? []).find((page) => keywords.some((keyword) => `${page.page_key} ${page.title}`.toLocaleLowerCase().includes(keyword)))?.content?.trim() ?? '';
-  const additionalNotes = pageContent(['additional notes', 'additional-notes', 'additional_notes']);
+  const normalizePageKey = (value: string) => value.toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
+  const additionalNotesPage = (contentPages ?? []).find((page) =>
+    [page.page_key, page.title].some((value) => normalizePageKey(value).includes('additionalnotes')),
+  );
+  const additionalNotes = additionalNotesPage?.content?.trim() ?? '';
   const primaryCategory = categories.get(primary.category_id);
   if (!primaryCategory) return;
 
@@ -128,6 +134,9 @@ export async function createPostPaymentArtifacts(paymentId: string) {
         event_time: event.assembly_time ?? event.start_time,
         venue: event.venue,
         banner_url: event.banner_url,
+        banner_position_x: event.banner_position_x,
+        banner_position_y: event.banner_position_y,
+        banner_zoom: event.banner_zoom,
         category_name: category?.name ?? 'Race category',
         registration_reference: participant.registration_number,
         payment_reference: transaction?.gateway_transaction_id ?? payment.gateway_payment_id,

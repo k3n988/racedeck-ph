@@ -204,7 +204,7 @@ async function queuePendingPaymentExpiryReminders(admin: ReturnType<typeof creat
       : [payment.registration_id];
     if (!ids.length) continue;
     const [{ data: event, error: eventError }, { data: registrations, error: registrationError }] = await Promise.all([
-      admin.from('events').select('id,name,event_date,venue,banner_url,assembly_time,start_time,lifecycle_status').eq('id', payment.event_id).maybeSingle(),
+      admin.from('events').select('id,name,event_date,venue,banner_url,banner_position_x,banner_position_y,banner_zoom,assembly_time,start_time,lifecycle_status').eq('id', payment.event_id).maybeSingle(),
       admin.from('registrations').select('id,user_id,email,first_name,last_name,registration_number,category_id,status').in('id', ids).eq('event_id', payment.event_id).eq('status', 'pending_payment'),
     ]);
     if (eventError) throw eventError;
@@ -231,6 +231,7 @@ async function queuePendingPaymentExpiryReminders(admin: ReturnType<typeof creat
         event_name: event.name,
         event_date: event.event_date ? new Date(`${event.event_date}T12:00:00+08:00`).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : 'To be confirmed',
         event_time: event.assembly_time ?? event.start_time, venue: event.venue, banner_url: event.banner_url,
+        banner_position_x: event.banner_position_x, banner_position_y: event.banner_position_y, banner_zoom: event.banner_zoom,
         registration_status: 'Pending',
         payment_breakdown: {
           registration_fee: amount(registrationFee),

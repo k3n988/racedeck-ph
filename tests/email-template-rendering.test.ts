@@ -45,12 +45,16 @@ describe('transactional email templates', () => {
       type: 'registration_confirmed', body: 'Your registration is confirmed.', participant_name: 'Alex Runner',
       registration_reference: 'REG-2026-654321', category_name: '10K', registration_status: 'Confirmed',
       event_name: 'City Run', banner_url: 'https://assets.example.test/city-run-banner.jpg',
+      banner_position_x: 82, banner_position_y: 34, banner_zoom: 1.2,
       payment_breakdown: { registration_fee: 'PHP 900.00', administration_fee: 'PHP 30.00', total: 'PHP 930.00' },
     }, 'data:image/png;base64,AAAA');
     const html = renderBody(message);
     expect(html).toContain('RaceDeck administration fee');
     expect(html).toContain('Total paid');
-    expect(html).toContain('style="width:100%;max-width:420px;border-collapse:collapse"');
+    expect(html).toContain('table-layout:fixed;border-collapse:collapse');
+    expect(html).toContain('<colgroup><col width="72%" /><col width="28%" /></colgroup>');
+    expect(html).toContain('width="28%" align="right" style="width:28%;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">PHP 900.00');
+    expect(html).toContain('width="28%" align="right" style="width:28%;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">PHP 30.00');
     expect(html).toContain('padding:3px 12px 3px 0;color:#64748b">RaceDeck administration fee');
     expect(html).not.toContain('border-collapse:collapse;border-top:1px solid #e2e8f0');
     expect(html).not.toContain('cid:registration-qr');
@@ -63,7 +67,8 @@ describe('transactional email templates', () => {
     expect(html).not.toContain('Review your RaceDeck registration for details.');
     expect(renderPlainBody(message)).not.toContain('Event: City Run');
     expect(html.indexOf('https://assets.example.test/city-run-banner.jpg')).toBeLessThan(html.indexOf('<h1'));
-    expect(html).toContain('width="640" style="display:block;width:100%;max-width:640px;height:auto;border:0"');
+    expect(html).toContain('aspect-ratio:1510 / 288;overflow:hidden');
+    expect(html).toContain('object-fit:cover;object-position:82% 34%;transform-origin:82% 34%;transform:scale(1.2768)');
     expect(renderPlainBody(message)).toContain('Alex Runner');
     expect(renderPlainBody(message)).toContain('Your QR registration ticket is attached to this email.');
     expect(renderPlainBody(message)).toContain('PHP 930.00');
@@ -142,21 +147,20 @@ describe('transactional email templates', () => {
     expect(text).not.toContain('Unavailable');
   });
 
-  it('places the event banner before the branding and subject in a confirmed registration email', () => {
+  it('places the event banner at the top without a duplicate RaceDeck logo row', () => {
     const message = email('registration_confirmed', {
       type: 'registration_confirmed', body: 'Your registration is confirmed.', event_name: 'City Run',
       banner_url: 'https://assets.example.test/city-run-banner.jpg',
     });
     const html = renderBody(message);
     const bannerPosition = html.indexOf('https://assets.example.test/city-run-banner.jpg');
-    const brandPosition = html.indexOf('RaceDeck');
     const subjectPosition = html.indexOf('<h1');
 
     expect(bannerPosition).toBeGreaterThan(-1);
-    expect(bannerPosition).toBeLessThan(brandPosition);
     expect(bannerPosition).toBeLessThan(subjectPosition);
+    expect(html).not.toContain('RACEDECK <span style="font-size:11px;color:#f4510b">PH</span>');
     expect(html).toContain('width="640"');
-    expect(html).toContain('height:auto');
+    expect(html).toContain('object-fit:cover');
   });
 
   it('escapes participant-controlled markup in email content', () => {

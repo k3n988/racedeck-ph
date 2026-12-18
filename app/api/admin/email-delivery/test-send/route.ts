@@ -42,7 +42,7 @@ export async function POST(request: Request) {
     const admin = createAdminClient();
     stage = 'event_lookup';
     const [{ data: event, error: eventError }, { data: category }] = await Promise.all([
-      admin.from('events').select('id,name,event_date,assembly_time,start_time,venue,banner_url,slug').eq('id', body.event_id).maybeSingle(),
+      admin.from('events').select('id,name,event_date,assembly_time,start_time,venue,banner_url,banner_position_x,banner_position_y,banner_zoom,slug').eq('id', body.event_id).maybeSingle(),
       admin.from('race_categories').select('name,registration_fee').eq('event_id', body.event_id).order('registration_fee').limit(1).maybeSingle(),
     ]);
     if (eventError || !event) return NextResponse.json({ error: 'The selected event could not be loaded.' }, { status: 404 });
@@ -86,12 +86,14 @@ export async function POST(request: Request) {
       ? {
           type: kind, body: 'This is an administrator-requested email preview. Do not make a payment from this sample.',
           event_name: event.name, event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
+          banner_position_x: event.banner_position_x, banner_position_y: event.banner_position_y, banner_zoom: event.banner_zoom,
           participant_name: participantName, registration_reference: reference, category_name: categoryName,
           payment_breakdown: paymentBreakdown, payment_scope: confirmationScope,
         }
       : kind === 'registration_confirmed' ? {
           type: kind, body: `Dear ${participantName}, your registration for ${event.name} is officially confirmed. Thank you for completing your payment through RaceDeck PH.`,
           event_name: event.name, event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
+          banner_position_x: event.banner_position_x, banner_position_y: event.banner_position_y, banner_zoom: event.banner_zoom,
           participant_name: participantName, registration_reference: reference, category_name: categoryName,
           payment_reference: 'TEST-PAYMENT-NOT-REAL', payment_amount: amount + adminFee, currency: 'PHP',
           registration_status: 'TEST PREVIEW - NOT VALID', bib_number: 'TEST', payment_breakdown: paymentBreakdown,
@@ -102,6 +104,7 @@ export async function POST(request: Request) {
           type: 'event_reminder', body: reminderContent?.body ?? `Reminder: ${event.name}`,
           body_format: reminderContent?.body_format ?? 'text', event_name: event.name,
           event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
+          banner_position_x: event.banner_position_x, banner_position_y: event.banner_position_y, banner_zoom: event.banner_zoom,
           payment_scope: 'TEST PREVIEW ONLY — this organizer-configured reminder was sent once to the dedicated test recipient only.',
         }
           : {
@@ -123,6 +126,7 @@ export async function POST(request: Request) {
       attachments.push({ filename: `RaceDeck-TEST-ticket-${reference}.pdf`, content: Buffer.from(await renderToBuffer(React.createElement(RegistrationTicketTemplate, { data: {
         event: event.name, eventDate, eventTime, venue: event.venue ?? '', participant: participantName,
         registration: reference, category: categoryName, bibNumber: 'TEST', qr: testQr, banner: bannerData ?? undefined,
+        bannerPositionX: event.banner_position_x, bannerPositionY: event.banner_position_y, bannerZoom: event.banner_zoom,
         status: 'TEST PREVIEW - NOT VALID',
       } }) as unknown as React.ReactElement)).toString('base64') });
     }
