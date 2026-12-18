@@ -63,7 +63,9 @@ export async function POST(request: Request) {
       total: `PHP ${(amount + adminFee).toFixed(2)}`,
     };
 
-    const subject = `[TEST] ${kind === 'registration_pending' ? 'Registration pending' : 'Registration confirmed'} — ${event.name}`;
+    const subject = kind === 'registration_pending'
+      ? `[TEST] Registration pending — ${event.name}`
+      : `[TEST] Order Confirmation Email for ${event.name}`;
     const snapshot = kind === 'registration_pending'
       ? {
           type: kind, body: 'This is an administrator-requested email preview. Do not make a payment from this sample.',
@@ -72,7 +74,7 @@ export async function POST(request: Request) {
           payment_breakdown: paymentBreakdown, payment_scope: confirmationScope,
         }
       : {
-          type: kind, body: `Hello ${participantName}, this is a test of the RaceDeck registration confirmation email and ticket attachment.`,
+          type: kind, body: `Dear ${participantName}, your registration for ${event.name} is officially confirmed. Thank you for completing your payment through RaceDeck PH.`,
           event_name: event.name, event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
           participant_name: participantName, registration_reference: reference, category_name: categoryName,
           payment_reference: 'TEST-PAYMENT-NOT-REAL', payment_amount: amount + adminFee, currency: 'PHP',
@@ -89,13 +91,11 @@ export async function POST(request: Request) {
     if (kind === 'registration_confirmed') {
       stage = 'sample_ticket_generation';
       const testQr = await QRCode.toDataURL(`RACEDECK-TEST-TICKET:${randomUUID()}`);
-      message.rendered_body_reference = testQr;
       attachments.push({ filename: `RaceDeck-TEST-ticket-${reference}.pdf`, content: Buffer.from(await renderToBuffer(React.createElement(RegistrationTicketTemplate, { data: {
         event: event.name, eventDate, eventTime, venue: event.venue ?? '', participant: participantName,
         registration: reference, category: categoryName, bibNumber: 'TEST', qr: testQr, banner: bannerData ?? undefined,
         status: 'TEST PREVIEW - NOT VALID',
       } }) as unknown as React.ReactElement)).toString('base64') });
-      attachments.push({ filename: 'registration-qr.png', content: testQr.split(',')[1] ?? '', content_id: 'registration-qr' });
     }
 
     stage = 'ses_send';

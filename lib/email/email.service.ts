@@ -17,6 +17,24 @@ import { areAutomatedEmailWorkersEnabled } from '@/lib/email/email-worker-toggle
 type EmailRow = Database['public']['Tables']['email_messages']['Row'];
 export type EmailRenderContext = Pick<EmailRow, 'subject' | 'template_snapshot' | 'rendered_body_reference'>;
 
+const DEFAULT_NOT_ALLOWED_ITEMS = [
+  'Changes in singlet/shirt size',
+  'Category changes (upgrade/downgrade)',
+  'Registration refunds',
+  'Lost bib/bib replacement (You need to buy the whole ticket)',
+  'Fulfilment type changes (delivery to pick-up, vice versa)',
+] as const;
+const DEFAULT_NOT_ALLOWED_HTML = `<ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6;color:#475569">${DEFAULT_NOT_ALLOWED_ITEMS.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+const DEFAULT_NOT_ALLOWED_TEXT = DEFAULT_NOT_ALLOWED_ITEMS.map(item => `• ${item}`).join('\n');
+const DEFAULT_PICKUP_LOCATION_HTML = '<p style="margin:0;font-size:13px;line-height:1.6;color:#475569">Please check the event page for the organizer’s pickup location and race kit claiming schedule.</p>';
+const DEFAULT_PICKUP_LOCATION_TEXT = 'Please check the event page for the organizer’s pickup location and race kit claiming schedule.';
+const DEFAULT_ADDITIONAL_NOTES_HTML = '<ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6;color:#475569"><li>Follow the event page for race kit claiming dates, time, and location.</li><li>For registration support, contact RaceDeck at <a href="mailto:racedecksupport@gmail.com" style="color:#b83b0a">racedecksupport@gmail.com</a>.</li><li>For event-specific questions, contact the organizer using the details on the event page.</li></ul>';
+const DEFAULT_ADDITIONAL_NOTES_TEXT = [
+  '• Follow the event page for race kit claiming dates, time, and location.',
+  '• For registration support, contact RaceDeck at racedecksupport@gmail.com.',
+  '• For event-specific questions, contact the organizer using the details on the event page.',
+].join('\n');
+
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character] ?? character)); }
 
 function safeHttpUrl(value: unknown): string | null {
@@ -35,10 +53,17 @@ function formatEmailAmount(value: unknown, currency: unknown): string | null {
   catch { return `${code} ${amount.toFixed(2)}`; }
 }
 
+function formatEmailAmountWithCode(value: unknown, currency: unknown): string | null {
+  const amount = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const code = typeof currency === 'string' && /^[A-Z]{3}$/.test(currency.toUpperCase()) ? currency.toUpperCase() : 'PHP';
+  return `${code} ${amount.toFixed(2)}`;
+}
+
 export function renderBody(message: EmailRenderContext): string {
   const snapshot = message.template_snapshot;
   const content = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
-    ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; download_url?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; event_time?: unknown; venue?: unknown; banner_url?: unknown; organizer_email?: unknown; organizer_phone?: unknown; payment_breakdown?: Record<string, unknown>; payment_scope?: unknown; payment_link?: unknown; payment_deadline?: unknown }
+    ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; download_url?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; event_time?: unknown; venue?: unknown; banner_url?: unknown; organizer_email?: unknown; organizer_phone?: unknown; payment_breakdown?: Record<string, unknown>; payment_scope?: unknown; payment_link?: unknown; payment_deadline?: unknown; pickup_location?: unknown; delivery_details?: Record<string, unknown>; delivery_rate?: Record<string, unknown>; payment_details?: Record<string, unknown>; additional_notes?: unknown; not_allowed?: unknown }
     : {};
   if (content.type === 'certificate_ready' && typeof content.download_url === 'string') {
     try {
@@ -52,29 +77,20 @@ export function renderBody(message: EmailRenderContext): string {
     }
   }
   const body = typeof content.body === 'string' ? content.body : 'This message was sent by RaceDeck.';
-  const eventDetails = typeof content.event_name === 'string' && typeof content.event_date === 'string'
+  const eventDetails = content.type !== 'registration_confirmed' && typeof content.event_name === 'string' && typeof content.event_date === 'string'
     ? `<p><strong>Event:</strong> ${escapeHtml(content.event_name)}<br><strong>Date:</strong> ${escapeHtml(content.event_date)}<br>Review your RaceDeck registration for details.</p>`
     : '';
-  const confirmationDetails = content.type === 'registration_confirmed' ? (() => {
-    const details: Array<[string, unknown]> = [
-      ['Participant', content.participant_name], ['Category', content.category_name],
-      ['Registration reference', content.registration_reference], ['Payment reference', content.payment_reference],
-      ['Amount paid', formatEmailAmount(content.payment_amount, content.currency)],
-      ['Registration status', content.registration_status], ['Bib number', content.bib_number],
-      ['Assembly time', content.event_time], ['Venue', content.venue],
-    ];
-    const rows = details.filter(([, value]) => typeof value === 'string' && value.trim())
-      .map(([label, value]) => `<tr><td style="padding:5px 12px 5px 0;color:#475569"><strong>${label}</strong></td><td style="padding:5px 0">${escapeHtml(String(value))}</td></tr>`).join('');
-    const banner = safeHttpUrl(content.banner_url);
-    const organizer = [content.organizer_email, content.organizer_phone].filter((value) => typeof value === 'string' && value.trim());
-    return `<h2>Registration details</h2><table role="presentation" style="border-collapse:collapse">${rows}</table>${organizer.length ? `<p>Organizer contact: ${organizer.map((value) => escapeHtml(String(value))).join(' · ')}</p>` : ''}${banner ? `<p><img src="${escapeHtml(banner)}" alt="${escapeHtml(String(content.event_name ?? 'Event'))} banner" style="display:block;width:100%;max-width:600px;height:auto;border:0" /></p>` : ''}`;
-  })() : '';
+  const confirmationBannerUrl = content.type === 'registration_confirmed' ? safeHttpUrl(content.banner_url) : null;
+  const confirmationBanner = confirmationBannerUrl
+    ? `<img src="${escapeHtml(confirmationBannerUrl)}" alt="${escapeHtml(String(content.event_name ?? 'Event'))} banner" width="640" style="display:block;width:100%;max-width:640px;height:auto;border:0" />`
+    : '';
+  const confirmationSections = content.type === 'registration_confirmed' ? renderConfirmationSections(content) : '';
+  const confirmationIntro = content.type === 'registration_confirmed'
+    ? `<p>Dear ${escapeHtml(typeof content.participant_name === 'string' ? content.participant_name : 'Participant')},</p><p>Your registration for <strong>${escapeHtml(typeof content.event_name === 'string' ? content.event_name : 'this event')}</strong> is officially confirmed! Thank you for completing your payment through RaceDeck PH.</p><p>Your registration reference is <strong>${escapeHtml(typeof content.registration_reference === 'string' ? content.registration_reference : 'Unavailable')}</strong>. Please find your payment summary below.</p><p>Your QR registration ticket is attached to this email. Kindly present it to authorized event staff during race kit claiming.</p>`
+    : '';
   const bodyMarkup = content.body_format === 'html'
     ? sanitizeReminderHtml(body)
     : `<p>${escapeHtml(body).replace(/\n/g, '<br>')}</p>`;
-  const registrationQr = content.type === 'registration_confirmed' && typeof message.rendered_body_reference === 'string' && message.rendered_body_reference.startsWith('data:image/png;base64,')
-    ? '<p><strong>Your registration QR code</strong></p><p><img src="cid:registration-qr" alt="Registration QR code" width="220" height="220" style="display:block;width:220px;height:220px" /></p><p>Show this code to event staff when collecting your race kit.</p><p>Your digital registration ticket and payment acknowledgment are attached as PDF files when available.</p>'
-    : '';
   const pendingDetails = content.type === 'registration_pending' ? (() => {
     const banner = safeHttpUrl(content.banner_url);
     const details = [
@@ -87,9 +103,60 @@ export function renderBody(message: EmailRenderContext): string {
     const paymentUrl = safeHttpUrl(content.payment_link);
     const deadline = typeof content.payment_deadline === 'string' ? new Date(content.payment_deadline) : null;
     const deadlineLabel = deadline && Number.isFinite(deadline.getTime()) ? deadline.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila' }) : null;
-    return `${banner ? `<p style="margin:0 0 20px"><img src="${escapeHtml(banner)}" alt="${escapeHtml(String(content.event_name ?? 'Event'))} banner" style="display:block;width:100%;max-width:600px;height:auto;border:0" /></p>` : ''}<h2 style="font-size:18px">Registration details</h2><table role="presentation" style="border-collapse:collapse;margin-bottom:18px">${details}</table><h2 style="font-size:18px">Payment summary</h2>${paymentRows}<p><strong>Payment status: Pending</strong></p>${deadlineLabel ? `<p>Complete payment by <strong>${escapeHtml(deadlineLabel)}</strong>.</p>` : ''}${paymentUrl ? `<p><a href="${escapeHtml(paymentUrl)}" style="display:inline-block;background:#f4510b;color:#fff;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:700">Continue to payment</a></p>` : '<p>Payment checkout is not available yet. Please return to your registration page to continue when it becomes available.</p>'}`;
+    const participantName = typeof content.participant_name === 'string' ? content.participant_name : 'Participant';
+    const eventName = typeof content.event_name === 'string' ? content.event_name : 'your event';
+    return `${banner ? `<p style="margin:0 0 20px"><img src="${escapeHtml(banner)}" alt="${escapeHtml(String(content.event_name ?? 'Event'))} banner" style="display:block;width:100%;max-width:600px;height:auto;border:0" /></p>` : ''}<p>Dear ${escapeHtml(participantName)},</p><p>Thank you for registering for <strong>${escapeHtml(eventName)}</strong> through RaceDeck PH!</p><p>We have received your registration. To secure your slot, please complete your payment on or before <strong>${deadlineLabel ? escapeHtml(deadlineLabel) : 'the payment deadline shown at checkout'}</strong>. Unpaid registrations may be automatically cancelled after the specified deadline.</p><p>Your registration reference is <strong>${escapeHtml(String(content.registration_reference ?? 'Unavailable'))}</strong>. Please review your order summary and payment details below.</p><h2 style="font-size:18px">Registration details</h2><table role="presentation" style="border-collapse:collapse;margin-bottom:18px">${details}</table><h2 style="font-size:18px">Payment summary</h2>${paymentRows}<p><strong>Payment status: Pending</strong></p>${deadlineLabel ? `<p>Complete payment by <strong>${escapeHtml(deadlineLabel)}</strong>.</p>` : ''}${paymentUrl ? `<p><a href="${escapeHtml(paymentUrl)}" style="display:inline-block;background:#f4510b;color:#fff;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:700">Continue to payment</a></p>` : '<p>Payment checkout is not available yet. Please return to your registration page to continue when it becomes available.</p>'}`;
   })() : '';
-  return emailLayout(message.subject, `${content.type === 'registration_pending' ? '' : bodyMarkup}${content.type === 'registration_pending' ? pendingDetails : ''}${eventDetails}${confirmationDetails}${content.type === 'registration_confirmed' ? paymentBreakdownRows(content.payment_breakdown) : ''}${typeof content.payment_scope === 'string' ? `<p style="color:#64748b;font-size:13px">${escapeHtml(content.payment_scope)}</p>` : ''}${registrationQr}`);
+  const renderedBody = content.type === 'registration_pending' ? pendingDetails : content.type === 'registration_confirmed' ? confirmationIntro : bodyMarkup;
+  return emailLayout(message.subject, `${renderedBody}${eventDetails}${content.type === 'registration_confirmed' ? paymentBreakdownRows(content.payment_breakdown) : ''}${confirmationSections}${typeof content.payment_scope === 'string' ? `<p style="color:#64748b;font-size:13px">${escapeHtml(content.payment_scope)}</p>` : ''}`, confirmationBanner);
+}
+
+function renderConfirmationSections(content: Record<string, unknown>): string {
+  const section = (title: string, body: string) => `<section style="margin-top:20px;padding-top:16px;border-top:1px solid #e2e8f0"><h2 style="margin:0 0 10px;font-size:14px;line-height:1.4;color:#14233f">${title}</h2>${body}</section>`;
+  const rows = (items: Array<[string, unknown]>) => {
+    const html = items.filter(([, value]) => typeof value === 'string' && value.trim())
+      .map(([label, value]) => `<tr><td style="padding:2px 14px 2px 0;vertical-align:top;color:#475569;white-space:nowrap">${escapeHtml(label)}</td><td style="padding:2px 0;vertical-align:top">${escapeHtml(String(value))}</td></tr>`).join('');
+    return html ? `<table role="presentation" style="border-collapse:collapse;font-size:13px;line-height:1.5">${html}</table>` : '';
+  };
+  const pickup = typeof content.pickup_location === 'string' ? content.pickup_location.trim() : '';
+  const delivery = content.delivery_details && typeof content.delivery_details === 'object' ? content.delivery_details as Record<string, unknown> : {};
+  const deliveryRate = content.delivery_rate && typeof content.delivery_rate === 'object' ? content.delivery_rate as Record<string, unknown> : {};
+  const deliveryRows: Array<[string, unknown]> = [
+    [pickup.toLocaleLowerCase().includes('delivery') ? 'Selected option' : 'Pickup location', pickup],
+    ['Delivery area', delivery.locality], ['Delivery address', delivery.address], ['Contact person', delivery.contactPerson],
+    ['Mobile number', delivery.mobileNumber], ['Delivery instructions', delivery.instructions],
+    ['Delivery rate', deliveryRate.name], ['Delivery fee', formatEmailAmount(deliveryRate.amount, content.currency)],
+  ];
+  const pickupSection = section('PICKUP LOCATION', pickup ? rows(deliveryRows) : DEFAULT_PICKUP_LOCATION_HTML);
+
+  const payment = content.payment_details && typeof content.payment_details === 'object' ? content.payment_details as Record<string, unknown> : {};
+  const paymentRows = rows([
+    ['Payment provider', typeof payment.provider === 'string' && payment.provider.trim() ? payment.provider : 'Payment provider'],
+    ['Payment method', typeof payment.channel === 'string' && payment.channel.trim() ? payment.channel : 'Unavailable'],
+    ['Payment reference', typeof payment.reference === 'string' && payment.reference.trim() ? payment.reference : 'Unavailable'],
+    ['Amount paid', formatEmailAmountWithCode(payment.amount ?? content.payment_amount, payment.currency ?? content.currency) ?? 'Unavailable'],
+    ['Payment date', typeof payment.paid_at === 'string' && payment.paid_at.trim() ? payment.paid_at : 'Unavailable'],
+    ['Payment status', 'Paid'],
+  ]);
+  const paymentSection = section('PAYMENT DETAILS', paymentRows);
+
+  const notes = typeof content.additional_notes === 'string' ? content.additional_notes.trim() : '';
+  const notesHtml = notes ? sanitizeReminderHtml(notes) : '';
+  const organizerContacts = [content.organizer_email, content.organizer_phone]
+    .filter((value) => typeof value === 'string' && value.trim())
+    .map((value) => escapeHtml(String(value))).join(' · ');
+  const additionalNotes = notesHtml
+    ? `${notesHtml}<p style="margin:12px 0 0;font-size:13px;color:#475569">For RaceDeck registration support, email <a href="mailto:racedecksupport@gmail.com" style="color:#b83b0a">racedecksupport@gmail.com</a>.</p>`
+    : organizerContacts
+      ? `<ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6;color:#475569"><li>Follow the event page for race kit claiming dates, time, and location.</li><li>For registration support, contact RaceDeck at <a href="mailto:racedecksupport@gmail.com" style="color:#b83b0a">racedecksupport@gmail.com</a>.</li><li>For event-specific questions, contact the organizer: ${organizerContacts}.</li></ul>`
+      : DEFAULT_ADDITIONAL_NOTES_HTML;
+
+  const restrictions = typeof content.not_allowed === 'string' ? content.not_allowed.trim() : '';
+  const notAllowed = restrictions
+    ? sanitizeReminderHtml(restrictions)
+    : DEFAULT_NOT_ALLOWED_HTML;
+
+  return `${pickupSection}${paymentSection}${section('ADDITIONAL NOTES', additionalNotes)}${section('NOT ALLOWED', notAllowed)}`;
 }
 
 function paymentBreakdownRows(value: unknown): string {
@@ -108,8 +175,8 @@ function contentResultDetails(content: Record<string, unknown>): string {
   return values.length ? `<table role="presentation" style="border-collapse:collapse;margin-top:18px">${values.map(([label, value]) => `<tr><td style="padding:5px 12px 5px 0;color:#64748b"><strong>${label}</strong></td><td style="padding:5px 0">${escapeHtml(String(value))}</td></tr>`).join('')}</table>` : '';
 }
 
-function emailLayout(subject: string, content: string): string {
-  return `<div style="margin:0;background:#f5f7fa;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;line-height:1.6;color:#14233f"><div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden"><div style="padding:22px 24px;border-bottom:1px solid #e2e8f0"><div style="font-size:18px;font-weight:700;color:#102b5c">RaceDeck <span style="font-size:11px;color:#f4510b">PH</span></div></div><div style="padding:24px"><h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#102b5c">${escapeHtml(subject)}</h1>${content}</div><div style="padding:16px 24px;background:#f8fafc;color:#64748b;font-size:12px">Need help? Contact <a href="mailto:racedecksupport@gmail.com" style="color:#b83b0a">racedecksupport@gmail.com</a>.<br>RaceDeck PH</div></div></div>`;
+function emailLayout(subject: string, content: string, topBanner = ''): string {
+  return `<div style="margin:0;background:#f5f7fa;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;line-height:1.6;color:#14233f"><div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden">${topBanner}<div style="padding:18px 24px;border-bottom:1px solid #e2e8f0"><table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td width="34" height="34" align="center" valign="middle" style="width:34px;height:34px;border-bottom:4px solid #f4510b;border-radius:8px;background:#102b5c;color:#fff;font-size:20px;font-weight:700">R</td><td style="padding-left:9px;font-size:18px;font-weight:800;letter-spacing:-.3px;color:#111827">RACEDECK <span style="font-size:11px;color:#f4510b">PH</span></td></tr></table></div><div style="padding:24px"><h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#102b5c">${escapeHtml(subject)}</h1>${content}</div><div style="padding:16px 24px;background:#f8fafc;color:#64748b;font-size:12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td width="48" valign="top" style="width:48px;padding-right:14px"><span style="display:inline-block;width:34px;height:34px;line-height:34px;text-align:center;border-bottom:4px solid #f4510b;border-radius:8px;background:#102b5c;color:#fff;font-size:20px;font-weight:700">R</span></td><td valign="top">Need help? Contact <a href="mailto:racedecksupport@gmail.com" style="color:#b83b0a">racedecksupport@gmail.com</a>.<br><br>This is a post only mailing. Please do not respond to this message.</td></tr></table></div></div></div>`;
 }
 
 export function renderPlainBody(message: EmailRenderContext): string {
@@ -118,19 +185,11 @@ export function renderPlainBody(message: EmailRenderContext): string {
     ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; event_time?: unknown; venue?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; organizer_email?: unknown; organizer_phone?: unknown; payment_breakdown?: Record<string, unknown>; payment_scope?: unknown; payment_link?: unknown; payment_deadline?: unknown; download_url?: unknown }
     : {};
   const body = typeof content.body === 'string' ? content.body : 'This message was sent by RaceDeck.';
-  const plainBody = content.body_format === 'html'
+  const plainBody = content.type === 'registration_confirmed' ? '' : content.body_format === 'html'
     ? body.replace(/<\/(p|div|h[1-6]|li)>/gi, '\n').replace(/<br\s*\/?\s*>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     : body;
-  const eventDetails = typeof content.event_name === 'string' && typeof content.event_date === 'string'
+  const eventDetails = content.type !== 'registration_confirmed' && typeof content.event_name === 'string' && typeof content.event_date === 'string'
     ? `\n\nEvent: ${content.event_name}\nDate: ${content.event_date}\nReview your RaceDeck registration for details.`
-    : '';
-  const confirmationLines = content.type === 'registration_confirmed'
-    ? [
-        ['Participant', content.participant_name], ['Category', content.category_name], ['Registration reference', content.registration_reference],
-        ['Payment reference', content.payment_reference], ['Amount paid', formatEmailAmount(content.payment_amount, content.currency)],
-        ['Registration status', content.registration_status], ['Bib number', content.bib_number], ['Assembly time', content.event_time],
-        ['Venue', content.venue], ['Organizer email', content.organizer_email], ['Organizer phone', content.organizer_phone],
-      ].filter(([, value]) => typeof value === 'string' && value.trim()).map(([label, value]) => `${label}: ${value}`).join('\n')
     : '';
   const breakdownLines = content.type === 'registration_confirmed' && content.payment_breakdown
     ? Object.entries(content.payment_breakdown).filter(([, value]) => typeof value === 'string' && value).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${value}`).join('\n')
@@ -140,11 +199,32 @@ export function renderPlainBody(message: EmailRenderContext): string {
       ? Object.entries(content.payment_breakdown).filter(([, value]) => typeof value === 'string' && value).map(([key, value]) => `${key.replace(/_/g, ' ')}: ${value}`).join('\n')
       : '';
     const link = safeHttpUrl(content.payment_link);
-    const deadline = typeof content.payment_deadline === 'string' ? `\nPayment deadline: ${content.payment_deadline}` : '';
-    return `${plainBody}\n\nParticipant: ${String(content.participant_name ?? '')}\nRegistration reference: ${String(content.registration_reference ?? '')}\nCategory: ${String(content.category_name ?? '')}\nEvent: ${String(content.event_name ?? '')}\nDate: ${String(content.event_date ?? '')}\nStatus: Pending${breakdown ? `\n\nPayment summary\n${breakdown}` : ''}${typeof content.payment_scope === 'string' ? `\n${content.payment_scope}` : ''}${deadline}${link ? `\n\nContinue to payment: ${link}` : ''}\n\nNeed help? racedecksupport@gmail.com\nRaceDeck PH`;
+    const deadlineDate = typeof content.payment_deadline === 'string' ? new Date(content.payment_deadline) : null;
+    const deadlineLabel = deadlineDate && Number.isFinite(deadlineDate.getTime()) ? deadlineDate.toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila' }) : null;
+    const participantName = String(content.participant_name ?? 'Participant');
+    const eventName = String(content.event_name ?? 'your event');
+    return `Dear ${participantName},\n\nThank you for registering for ${eventName} through RaceDeck PH!\n\nWe have received your registration. To secure your slot, please complete your payment on or before ${deadlineLabel ?? 'the payment deadline shown at checkout'}. Unpaid registrations may be automatically cancelled after the specified deadline.\n\nYour registration reference is ${String(content.registration_reference ?? 'Unavailable')}. Please review your order summary and payment details below.\n\nCategory: ${String(content.category_name ?? '')}\nEvent date: ${String(content.event_date ?? '')}\nVenue: ${String(content.venue ?? '')}\nPayment status: Pending${breakdown ? `\n\nPayment summary\n${breakdown}` : ''}${typeof content.payment_scope === 'string' ? `\n${content.payment_scope}` : ''}${deadlineLabel ? `\nPayment deadline: ${deadlineLabel}` : ''}${link ? `\n\nContinue to payment: ${link}` : ''}\n\nNeed help? racedecksupport@gmail.com\n\nThis is a post only mailing. Please do not respond to this message.`;
   }
-  if (content.type === 'certificate_ready') return `Congratulations! Your certificate for ${String(content.event_name ?? 'your event')} is ready.\n\nYour personalized PDF certificate is attached. Download: ${String(content.download_url ?? '')}${contentResultPlainText(content)}\n\nNeed help? racedecksupport@gmail.com\nRaceDeck PH`;
-  return `${plainBody}${eventDetails}${confirmationLines ? `\n\n${confirmationLines}` : ''}${breakdownLines ? `\n\nPayment summary\n${breakdownLines}` : ''}${typeof content.payment_scope === 'string' ? `\n${content.payment_scope}` : ''}\n\nNeed help? racedecksupport@gmail.com\nRaceDeck PH`;
+  if (content.type === 'certificate_ready') return `Congratulations! Your certificate for ${String(content.event_name ?? 'your event')} is ready.\n\nYour personalized PDF certificate is attached. Download: ${String(content.download_url ?? '')}${contentResultPlainText(content)}\n\nNeed help? racedecksupport@gmail.com\n\nThis is a post only mailing. Please do not respond to this message.`;
+  const confirmationSections = content.type === 'registration_confirmed'
+    ? [
+        `PICKUP LOCATION\n${typeof (content as { pickup_location?: unknown }).pickup_location === 'string' && (content as { pickup_location: string }).pickup_location.trim() ? (content as { pickup_location: string }).pickup_location.trim() : DEFAULT_PICKUP_LOCATION_TEXT}`,
+        `PAYMENT DETAILS\n${[
+          ['Payment provider', (content as { payment_details?: { provider?: unknown } }).payment_details?.provider ?? 'Payment provider'],
+          ['Payment method', (content as { payment_details?: { channel?: unknown } }).payment_details?.channel ?? 'Unavailable'],
+          ['Payment reference', (content as { payment_details?: { reference?: unknown } }).payment_details?.reference ?? 'Unavailable'],
+          ['Amount paid', formatEmailAmountWithCode((content as { payment_details?: { amount?: unknown } }).payment_details?.amount ?? content.payment_amount, (content as { payment_details?: { currency?: unknown } }).payment_details?.currency ?? content.currency) ?? 'Unavailable'],
+          ['Payment date', (content as { payment_details?: { paid_at?: unknown } }).payment_details?.paid_at ?? 'Unavailable'],
+          ['Payment status', 'Paid'],
+        ].map(([label, value]) => `${label}: ${value}`).join('\n')}`,
+        `ADDITIONAL NOTES\n${typeof (content as { additional_notes?: unknown }).additional_notes === 'string' && (content as { additional_notes: string }).additional_notes.trim() ? `${(content as { additional_notes: string }).additional_notes.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()}\nFor RaceDeck registration support, email racedecksupport@gmail.com.` : typeof (content as { organizer_email?: unknown }).organizer_email === 'string' || typeof (content as { organizer_phone?: unknown }).organizer_phone === 'string' ? `For event-specific questions, contact the organizer: ${[(content as { organizer_email?: unknown }).organizer_email, (content as { organizer_phone?: unknown }).organizer_phone].filter((value) => typeof value === 'string' && value.trim()).join(' · ')}.\nFor RaceDeck registration support, email racedecksupport@gmail.com.` : DEFAULT_ADDITIONAL_NOTES_TEXT}`,
+        `NOT ALLOWED\n${typeof (content as { not_allowed?: unknown }).not_allowed === 'string' && (content as { not_allowed: string }).not_allowed.trim() ? (content as { not_allowed: string }).not_allowed.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : DEFAULT_NOT_ALLOWED_TEXT}`,
+      ].join('\n\n')
+    : '';
+  const confirmationIntro = content.type === 'registration_confirmed'
+    ? `Dear ${String(content.participant_name ?? 'Participant')},\n\nYour registration for ${String(content.event_name ?? 'this event')} is officially confirmed! Thank you for completing your payment through RaceDeck PH.\n\nYour registration reference is ${String(content.registration_reference ?? 'Unavailable')}. Please find your payment summary below.\n\nYour QR registration ticket is attached to this email. Kindly present it to authorized event staff during race kit claiming.`
+    : plainBody;
+  return `${confirmationIntro}${eventDetails}${breakdownLines ? `\n\nPayment summary\n${breakdownLines}` : ''}${confirmationSections ? `\n\n${confirmationSections}` : ''}${typeof content.payment_scope === 'string' ? `\n${content.payment_scope}` : ''}\n\nNeed help? racedecksupport@gmail.com\n\nThis is a post only mailing. Please do not respond to this message.`;
 }
 
 function contentResultPlainText(content: Record<string, unknown>): string {
@@ -238,7 +318,14 @@ async function deliver(message: EmailRow): Promise<void> {
     const content = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
       ? snapshot as { type?: unknown }
       : {};
-    if (content.type === 'registration_pending' && message.payment_id) {
+    if (content.type === 'registration_pending') {
+      if (!message.payment_id) {
+        const { error } = await admin.from('email_messages').update({
+          status: 'suppressed', failure_reason: 'Pending registration email has no linked payment', next_attempt_at: null,
+        }).eq('id', message.id).eq('status', 'sending');
+        if (error) throw error;
+        return;
+      }
       const { data: pendingPayment, error: paymentLookupError } = await admin.from('payments')
         .select('status,expires_at').eq('id', message.payment_id).maybeSingle();
       if (paymentLookupError) throw paymentLookupError;
@@ -251,11 +338,29 @@ async function deliver(message: EmailRow): Promise<void> {
         return;
       }
     }
-    const qrData = content.type === 'registration_confirmed' && typeof message.rendered_body_reference === 'string'
-      ? message.rendered_body_reference.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/)?.[1]
-      : undefined;
+    if (content.type === 'registration_confirmed') {
+      if (!message.payment_id || !message.registration_id) {
+        const { error } = await admin.from('email_messages').update({
+          status: 'suppressed', failure_reason: 'Confirmed registration email requires linked payment and registration records', next_attempt_at: null,
+        }).eq('id', message.id).eq('status', 'sending');
+        if (error) throw error;
+        return;
+      }
+      const [{ data: paidPayment, error: paymentLookupError }, { data: confirmedRegistration, error: registrationLookupError }] = await Promise.all([
+        admin.from('payments').select('status').eq('id', message.payment_id).maybeSingle(),
+        admin.from('registrations').select('status').eq('id', message.registration_id).maybeSingle(),
+      ]);
+      if (paymentLookupError) throw paymentLookupError;
+      if (registrationLookupError) throw registrationLookupError;
+      if (paidPayment?.status !== 'succeeded' || confirmedRegistration?.status !== 'confirmed') {
+        const { error } = await admin.from('email_messages').update({
+          status: 'suppressed', failure_reason: 'Confirmation email requires verified successful payment and confirmed registration', next_attempt_at: null,
+        }).eq('id', message.id).eq('status', 'sending');
+        if (error) throw error;
+        return;
+      }
+    }
     const attachments: Array<{ filename: string; content: string; content_id?: string }> = [];
-    if (qrData) attachments.push({ filename: 'registration-qr.png', content: qrData, content_id: 'registration-qr' });
     if (content.type === 'registration_confirmed') {
       const [ticket, receipt] = await Promise.allSettled([registrationTicketAttachment(message), receiptAttachment(message)]);
       if (ticket.status === 'rejected' || !ticket.value) throw new Error('Confirmed registration ticket could not be generated');

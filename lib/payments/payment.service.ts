@@ -1,5 +1,4 @@
 import { createAdminClient } from '@/lib/supabase/admin';
-import { registrationQrDataUrl } from '@/lib/qr/qr.service';
 import { calculatePaymentTotal } from '@/lib/payments/pricing.service';
 
 export async function createPostPaymentArtifacts(paymentId: string) {
@@ -22,11 +21,17 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   const categoryIds = Array.from(new Set(participants.map((row) => row.category_id)));
   const { data: categoryRows } = await admin.from('race_categories').select('id,name,registration_fee').in('id', categoryIds);
   const categories = new Map((categoryRows ?? []).map((row) => [row.id, row]));
-  const [{ data: transaction }, { data: bibRows }] = await Promise.all([
-    admin.from('payment_transactions').select('gateway_transaction_id').eq('payment_id', payment.id).eq('status', 'succeeded').order('processed_at', { ascending: false }).limit(1).maybeSingle(),
+  const [{ data: transaction }, { data: bibRows }, { data: activityRows }, { data: contentPages }] = await Promise.all([
+    admin.from('payment_transactions').select('gateway_transaction_id,gateway,amount,currency,processed_at').eq('payment_id', payment.id).eq('status', 'succeeded').order('processed_at', { ascending: false }).limit(1).maybeSingle(),
     admin.from('bibs').select('registration_id,bib_number,bib_code').in('registration_id', participants.map((row) => row.id)).eq('status', 'active'),
+    admin.from('registration_activity').select('registration_id,metadata,created_at').in('registration_id', participants.map((row) => row.id)).eq('action', 'created').order('created_at', { ascending: false }),
+    admin.from('event_content_pages').select('page_key,title,content,is_visible').eq('event_id', event.id).eq('is_visible', true),
   ]);
   const bibs = new Map((bibRows ?? []).map((row) => [row.registration_id, row]));
+  const activityByRegistration = new Map((activityRows ?? []).map((row) => [row.registration_id, row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata) ? row.metadata as Record<string, unknown> : {}]));
+  const pageContent = (keywords: string[]) => (contentPages ?? []).find((page) => keywords.some((keyword) => `${page.page_key} ${page.title}`.toLocaleLowerCase().includes(keyword)))?.content?.trim() ?? '';
+  const additionalNotes = pageContent(['additional notes', 'additional-notes', 'additional_notes']);
+  const notAllowed = pageContent(['not allowed', 'not-allowed', 'not_allowed']);
   const primaryCategory = categories.get(primary.category_id);
   if (!primaryCategory) return;
 
@@ -81,9 +86,36 @@ export async function createPostPaymentArtifacts(paymentId: string) {
 
   await Promise.all(participants.map(async (participant) => {
     if (!participant.email) return;
-    const qr = await registrationQrDataUrl(participant.id);
     const category = categories.get(participant.category_id);
     const bib = bibs.get(participant.id);
+    const activity = activityByRegistration.get(participant.id) ?? {};
+    const kitSelections = Array.isArray(activity.race_kit_selections) ? activity.race_kit_selections.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object') : [];
+    const claimingSelection = kitSelections.find((item) => String(item.item_name ?? '').trim().toLocaleLowerCase() === 'race kit claiming');
+    const pickupLocation = typeof claimingSelection?.variant === 'string' ? claimingSelection.variant : '';
+    const rawDelivery = activity.delivery_details && typeof activity.delivery_details === 'object' && !Array.isArray(activity.delivery_details) ? activity.delivery_details as Record<string, unknown> : null;
+    const deliveryDetails = rawDelivery ? {
+      ...(typeof rawDelivery.contactPerson === 'string' ? { contactPerson: rawDelivery.contactPerson } : {}),
+      ...(typeof rawDelivery.mobileNumber === 'string' ? { mobileNumber: rawDelivery.mobileNumber } : {}),
+      ...(typeof rawDelivery.locality === 'string' ? { locality: rawDelivery.locality } : {}),
+      ...(typeof rawDelivery.address === 'string' ? { address: rawDelivery.address } : {}),
+      ...(typeof rawDelivery.instructions === 'string' ? { instructions: rawDelivery.instructions } : {}),
+    } : null;
+    const rawRate = activity.delivery_rate && typeof activity.delivery_rate === 'object' && !Array.isArray(activity.delivery_rate) ? activity.delivery_rate as Record<string, unknown> : null;
+    const deliveryRate = rawRate ? {
+      ...(typeof rawRate.id === 'string' ? { id: rawRate.id } : {}),
+      ...(typeof rawRate.name === 'string' ? { name: rawRate.name } : {}),
+      ...(typeof rawRate.description === 'string' ? { description: rawRate.description } : {}),
+      ...(typeof rawRate.amount === 'number' ? { amount: rawRate.amount } : {}),
+    } : null;
+    const paymentMethod = typeof metadata.payment_method === 'string' ? metadata.payment_method : '';
+    const paymentProvider = String(transaction?.gateway ?? payment.gateway ?? '').toLocaleLowerCase();
+    const providerLabel = paymentProvider.includes('dragon') ? 'Dragon Pay' : paymentProvider.includes('paymongo') ? 'PayMongo' : paymentProvider ? paymentProvider.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Payment provider';
+    const paymentMethodKey = paymentMethod.toLocaleLowerCase();
+    const paymentChannel = paymentMethodKey.includes('gcash') ? 'GCash'
+      : paymentMethodKey.includes('qrph') ? 'QR Ph'
+        : paymentMethodKey.includes('maya') || paymentMethodKey.includes('paymaya') ? 'Maya'
+          : paymentMethodKey.includes('card') ? 'Debit/Credit Card'
+            : paymentMethod ? paymentMethod.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) : undefined;
     await admin.from('email_messages').upsert({
       recipient_email: participant.email, recipient_user_id: participant.user_id,
       organization_id: payment.organization_id, event_id: event.id, registration_id: participant.id,
@@ -109,8 +141,23 @@ export async function createPostPaymentArtifacts(paymentId: string) {
         organizer_name: organization.name,
         organizer_email: organization.contact_email,
         organizer_phone: organization.contact_phone,
+        ...(pickupLocation ? { pickup_location: pickupLocation } : {}),
+        ...(deliveryDetails ? { delivery_details: deliveryDetails } : {}),
+        ...(deliveryRate ? { delivery_rate: deliveryRate } : {}),
+        payment_details: {
+          provider: providerLabel,
+          ...(paymentChannel ? { channel: paymentChannel } : {}),
+          reference: transaction?.gateway_transaction_id ?? payment.gateway_payment_id ?? null,
+          amount: Number(payment.amount_paid ?? payment.amount_due),
+          currency: payment.currency,
+          description: `${event.name} registration`,
+          ...(typeof metadata.payment_instructions === 'string' && metadata.payment_instructions.trim() ? { instructions: metadata.payment_instructions.trim() } : {}),
+          paid_at: transaction?.processed_at ? new Date(transaction.processed_at).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : payment.paid_at ? new Date(payment.paid_at).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : null,
+        },
+        ...(additionalNotes ? { additional_notes: additionalNotes } : {}),
+        ...(notAllowed ? { not_allowed: notAllowed } : {}),
       },
-      subject: `Registration Confirmed — ${event.name}`, rendered_body_reference: qr.dataUrl,
+      subject: `Order Confirmation Email for ${event.name}`,
       status: 'queued', idempotency_key: `registration-confirmed:${participant.id}`,
     }, { onConflict: 'idempotency_key' });
   }));

@@ -25,11 +25,16 @@ describe('transactional email templates', () => {
     });
     const html = renderBody(message);
     const text = renderPlainBody(message);
+    expect(html).toContain('Dear Alex Runner,');
+    expect(html).toContain('Thank you for registering for');
+    expect(html).toContain('Unpaid registrations may be automatically cancelled after the specified deadline.');
     expect(html).toContain('Payment status: Pending');
     expect(html).toContain('RaceDeck administration fee');
     expect(html).toContain('Continue to payment');
     expect(html).not.toContain('cid:registration-qr');
     expect(text).toContain('REG-2026-123456');
+    expect(text).toContain('Dear Alex Runner,');
+    expect(text).toContain('Unpaid registrations may be automatically cancelled after the specified deadline.');
     expect(text).toContain('https://checkout.example.test/session');
   });
 
@@ -37,12 +42,124 @@ describe('transactional email templates', () => {
     const message = email('registration_confirmed', {
       type: 'registration_confirmed', body: 'Your registration is confirmed.', participant_name: 'Alex Runner',
       registration_reference: 'REG-2026-654321', category_name: '10K', registration_status: 'Confirmed',
+      event_name: 'City Run', banner_url: 'https://assets.example.test/city-run-banner.jpg',
       payment_breakdown: { registration_fee: 'PHP 900.00', administration_fee: 'PHP 30.00', total: 'PHP 930.00' },
     }, 'data:image/png;base64,AAAA');
-    expect(renderBody(message)).toContain('RaceDeck administration fee');
-    expect(renderBody(message)).toContain('cid:registration-qr');
+    const html = renderBody(message);
+    expect(html).toContain('RaceDeck administration fee');
+    expect(html).not.toContain('cid:registration-qr');
+    expect(html).not.toContain('Your registration QR code');
+    expect(html).toContain('Dear Alex Runner,');
+    expect(html).toContain('Your registration for <strong>City Run</strong> is officially confirmed!');
+    expect(html).toContain('Your QR registration ticket is attached to this email.');
+    expect(html).not.toContain('Hello RaceDeck Email Preview');
+    expect(html).not.toContain('<h2>Registration details</h2>');
+    expect(html).not.toContain('Review your RaceDeck registration for details.');
+    expect(renderPlainBody(message)).not.toContain('Event: City Run');
+    expect(html.indexOf('https://assets.example.test/city-run-banner.jpg')).toBeLessThan(html.indexOf('<h1'));
+    expect(html).toContain('width="640" style="display:block;width:100%;max-width:640px;height:auto;border:0"');
     expect(renderPlainBody(message)).toContain('Alex Runner');
+    expect(renderPlainBody(message)).toContain('Your QR registration ticket is attached to this email.');
     expect(renderPlainBody(message)).toContain('PHP 930.00');
+  });
+
+  it('renders the organizer pickup, payment, notes, and restrictions sections in confirmation email', () => {
+    const message = email('registration_confirmed', {
+      type: 'registration_confirmed', body: 'Your registration is confirmed.', participant_name: 'Alex Runner',
+      pickup_location: 'Bacolod City Government Center',
+      payment_details: {
+        provider: 'PayMongo', channel: 'GCash', reference: 'PAY-XXXXXXXX', amount: 330, currency: 'PHP',
+        paid_at: 'December 18, 2026',
+      },
+      additional_notes: '<ul><li>Race kit claiming opens one day before race day.</li></ul>',
+      not_allowed: '<ul><li>Category changes are not allowed.</li></ul>',
+    });
+    const html = renderBody(message);
+    const text = renderPlainBody(message);
+
+    expect(html).toContain('PICKUP LOCATION');
+    expect(html).toContain('Bacolod City Government Center');
+    expect(html).toContain('PAYMENT DETAILS');
+    expect(html).toContain('Payment provider');
+    expect(html).toContain('PayMongo');
+    expect(html).toContain('Payment method');
+    expect(html).toContain('GCash');
+    expect(html).toContain('Payment reference');
+    expect(html).toContain('PAY-XXXXXXXX');
+    expect(html).toContain('Amount paid');
+    expect(html).toContain('PHP 330.00');
+    expect(html).toContain('Payment date');
+    expect(html).toContain('December 18, 2026');
+    expect(html).toContain('Payment status');
+    expect(html).toContain('Paid');
+    expect(html).toContain('ADDITIONAL NOTES');
+    expect(html).toContain('Race kit claiming opens one day before race day.');
+    expect(html).toContain('racedecksupport@gmail.com');
+    expect(html).toContain('NOT ALLOWED');
+    expect(html).toContain('Category changes are not allowed.');
+    expect(html).toContain('This is a post only mailing. Please do not respond to this message.');
+    expect(text).toContain('PICKUP LOCATION');
+    expect(text).toContain('PAYMENT DETAILS');
+    expect(text).toContain('Payment provider: PayMongo');
+    expect(text).toContain('Payment method: GCash');
+    expect(text).toContain('Payment reference: PAY-XXXXXXXX');
+    expect(text).toContain('Amount paid: PHP 330.00');
+    expect(text).toContain('Payment date: December 18, 2026');
+    expect(text).toContain('Payment status: Paid');
+    expect(text).toContain('ADDITIONAL NOTES');
+    expect(text).toContain('racedecksupport@gmail.com');
+    expect(text).toContain('NOT ALLOWED');
+    expect(text).toContain('This is a post only mailing. Please do not respond to this message.');
+  });
+
+  it('uses the requested default NOT ALLOWED list when the organizer has no custom content', () => {
+    const message = email('registration_confirmed', { type: 'registration_confirmed', body: 'Confirmed.' });
+    const html = renderBody(message);
+    const text = renderPlainBody(message);
+    const defaultRestrictions = [
+      'Changes in singlet/shirt size',
+      'Category changes (upgrade/downgrade)',
+      'Registration refunds',
+      'Lost bib/bib replacement (You need to buy the whole ticket)',
+      'Fulfilment type changes (delivery to pick-up, vice versa)',
+    ];
+
+    expect(html.match(/<li>/g)).toHaveLength(defaultRestrictions.length);
+    for (const restriction of defaultRestrictions) {
+      expect(html).toContain(restriction);
+      expect(text).toContain(restriction);
+    }
+    expect(html).not.toContain('Check the organizer');
+  });
+
+  it('shows safe default pickup and additional notes when the organizer has not configured them', () => {
+    const message = email('registration_confirmed', { type: 'registration_confirmed', body: 'Confirmed.' });
+    const html = renderBody(message);
+    const text = renderPlainBody(message);
+
+    expect(html).toContain('PICKUP LOCATION');
+    expect(html).toContain('organizer’s pickup location and race kit claiming schedule');
+    expect(html).toContain('ADDITIONAL NOTES');
+    expect(html).toContain('racedecksupport@gmail.com');
+    expect(text).toContain('PICKUP LOCATION');
+    expect(text).toContain('racedecksupport@gmail.com');
+  });
+
+  it('places the event banner before the branding and subject in a confirmed registration email', () => {
+    const message = email('registration_confirmed', {
+      type: 'registration_confirmed', body: 'Your registration is confirmed.', event_name: 'City Run',
+      banner_url: 'https://assets.example.test/city-run-banner.jpg',
+    });
+    const html = renderBody(message);
+    const bannerPosition = html.indexOf('https://assets.example.test/city-run-banner.jpg');
+    const brandPosition = html.indexOf('RaceDeck');
+    const subjectPosition = html.indexOf('<h1');
+
+    expect(bannerPosition).toBeGreaterThan(-1);
+    expect(bannerPosition).toBeLessThan(brandPosition);
+    expect(bannerPosition).toBeLessThan(subjectPosition);
+    expect(html).toContain('width="640"');
+    expect(html).toContain('height:auto');
   });
 
   it('escapes participant-controlled markup in email content', () => {
