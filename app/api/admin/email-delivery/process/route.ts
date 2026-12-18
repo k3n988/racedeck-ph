@@ -2,10 +2,12 @@ import { NextResponse } from 'next/server';
 import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { processEmailQueue } from '@/lib/email/email.service';
+import { areAutomatedEmailWorkersEnabled } from '@/lib/email/email-worker-toggle';
 
 export async function POST() {
   const access = await requireInternalApiRoles(['admin', 'super_admin']);
   if ('response' in access) return access.response;
+  if (!areAutomatedEmailWorkersEnabled()) return NextResponse.json({ error: 'Email delivery is disabled until production readiness checks are complete.' }, { status: 503 });
   const context = access.context;
   try {
     const result = await processEmailQueue();

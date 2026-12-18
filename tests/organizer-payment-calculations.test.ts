@@ -22,4 +22,18 @@ describe('organizer payment summaries', () => {
   it('does not produce a negative organizer allocation when fee snapshots exceed paid value', () => {
     expect(organizerAllocation({ status: 'succeeded', amount_paid: '0.01', metadata: { platform_fee: '0.02', processing_fee: '0.03' } })).toBe(0);
   });
+
+  it('uses legacy metadata when the new migration defaulted an unversioned fee snapshot to zero', () => {
+    expect(organizerAllocation({
+      status: 'succeeded', amount_paid: '10.00', racedeck_service_fee: '0',
+      fee_configuration_version: null, metadata: { platform_fee: '1.00' },
+    })).toBe(9);
+  });
+
+  it('preserves an intentional zero fee in a versioned snapshot', () => {
+    expect(organizerAllocation({
+      status: 'succeeded', amount_paid: '10.00', racedeck_service_fee: '0',
+      fee_configuration_version: 1, metadata: { platform_fee: '1.00' },
+    })).toBe(10);
+  });
 });

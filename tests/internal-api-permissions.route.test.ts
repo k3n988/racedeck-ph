@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('server-only', () => ({}));
 
@@ -34,6 +34,8 @@ describe('internal API role permissions', () => {
     vi.clearAllMocks();
     setRoles(['support']);
   });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   it('blocks support from issuing refunds before calling the gateway or database', async () => {
     const response = await postRefund(new Request('http://localhost/api/admin/refunds', { method: 'POST', body: '{}' }));
@@ -80,6 +82,15 @@ describe('internal API role permissions', () => {
     const response = await processEmail();
     expect(response!.status).toBe(401);
     expect(mocks.processEmailQueue).not.toHaveBeenCalled();
+  });
+
+  it('keeps even manual admin queue processing closed until email workers are enabled', async () => {
+    vi.stubEnv('RACEDECK_EMAIL_WORKERS_ENABLED', 'false');
+    setRoles(['super_admin']);
+    const response = await processEmail();
+    expect(response!.status).toBe(503);
+    expect(mocks.processEmailQueue).not.toHaveBeenCalled();
+    expect(mocks.createAdminClient).not.toHaveBeenCalled();
   });
 
   it('blocks finance and support from reading organizer applications before database access', async () => {

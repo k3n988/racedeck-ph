@@ -60,7 +60,9 @@ export default async function globalSetup() {
   for (const name of [
     'PAYMONGO_SECRET_KEY', 'PAYMONGO_WEBHOOK_SECRET', 'PAYMENT_PROFILE_ENCRYPTION_KEY', 'PAYMONGO_PUBLIC_KEY',
     'RESEND_API_KEY', 'RESEND_WEBHOOK_SECRET', 'EMAIL_FROM', 'ISSUE_ADMIN_EMAIL',
-    'CRON_SECRET', 'REGISTRATION_QR_SECRET',
+    'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_REGION', 'AWS_PROFILE',
+    'SES_FROM_EMAIL', 'SES_SNS_TOPIC_ARN', 'SES_CONFIGURATION_SET',
+    'CRON_SECRET', 'REGISTRATION_QR_SECRET', 'RACEDECK_EMAIL_WORKERS_ENABLED',
   ]) testEnv[name] = '';
 
   const nextCli = path.join(projectRoot, 'node_modules', 'next', 'dist', 'bin', 'next');

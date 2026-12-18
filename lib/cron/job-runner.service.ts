@@ -3,10 +3,11 @@ import 'server-only';
 import { expireRegistrationHolds } from '@/lib/cron/hold-expiry.service';
 import { processEmailQueue } from '@/lib/email/email.service';
 import { dispatchDueReminders } from '@/lib/email/reminder.service';
+import { areAutomatedEmailWorkersEnabled } from '@/lib/email/email-worker-toggle';
 import { recoverPayMongoWebhooks } from '@/lib/payments/webhook-recovery.service';
 
 export type CronJobName = 'hold_expiry' | 'payment_webhook_recovery' | 'email_delivery' | 'race_reminders';
-export type CronJobResult = { status: 'succeeded' | 'failed'; result?: unknown; error?: string };
+export type CronJobResult = { status: 'succeeded' | 'failed' | 'disabled'; result?: unknown; error?: string };
 
 async function runJob(name: CronJobName): Promise<CronJobResult> {
   try {
@@ -28,6 +29,15 @@ export async function runScheduledJobs(): Promise<Record<CronJobName, CronJobRes
     runJob('hold_expiry'),
     runJob('payment_webhook_recovery'),
   ]);
+  if (!areAutomatedEmailWorkersEnabled()) {
+    const disabled: CronJobResult = { status: 'disabled', error: 'Automated email workers are disabled' };
+    return {
+      hold_expiry: holdExpiry,
+      payment_webhook_recovery: paymentRecovery,
+      race_reminders: disabled,
+      email_delivery: disabled,
+    };
+  }
   // Queue reminders before draining email delivery so newly due reminder emails
   // can be accepted by the provider during the same cron invocation.
   const raceReminders = await runJob('race_reminders');

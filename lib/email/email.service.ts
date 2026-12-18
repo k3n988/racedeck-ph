@@ -10,6 +10,7 @@ import { ReceiptTemplate } from '@/lib/invoices/receipt-template';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
 import { registrationQrDataUrl } from '@/lib/qr/qr.service';
 import { isAmazonSesConfigured, sendAmazonSesEmail } from '@/lib/email/amazon-ses.service';
+import { areAutomatedEmailWorkersEnabled } from '@/lib/email/email-worker-toggle';
 
 type EmailRow = Database['public']['Tables']['email_messages']['Row'];
 
@@ -237,6 +238,7 @@ async function waitForSesSlot(admin: ReturnType<typeof createAdminClient>): Prom
 }
 
 export async function processEmailQueue(limit = 3): Promise<{ claimed: number; accepted: number; failed: number }> {
+  if (!areAutomatedEmailWorkersEnabled()) throw new Error('Automated email workers are disabled');
   if (!isAmazonSesConfigured()) throw new Error('Amazon SES configuration is not available');
   const admin = createAdminClient();
   const now = new Date().toISOString();

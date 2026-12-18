@@ -70,7 +70,11 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
     const grossCents = Math.round((webhook.grossAmount ?? webhook.amount ?? Number(payment.amount_due)) * 100);
     const orderCents = Math.round((webhook.amount ?? Number(payment.amount_due)) * 100);
     const paymentSnapshot = payment as unknown as Record<string, unknown>;
-    const serviceFeeCents = Math.round(Number(paymentSnapshot.racedeck_service_fee ?? 0) * 100);
+    const legacyPlatformFee = currentMetadata.platform_fee;
+    const storedServiceFee = paymentSnapshot.fee_configuration_version == null && legacyPlatformFee !== undefined
+      ? legacyPlatformFee
+      : paymentSnapshot.racedeck_service_fee;
+    const serviceFeeCents = Math.round(Number(storedServiceFee ?? 0) * 100);
     const actualFeeCents = webhook.actualFee === undefined ? null : Math.round(webhook.actualFee * 100);
     const organizerAbsorbs = currentMetadata.fee_allocation === 'organizer_absorbs';
     const revenueBasisCents = passOnFeesRequested ? orderCents : grossCents;

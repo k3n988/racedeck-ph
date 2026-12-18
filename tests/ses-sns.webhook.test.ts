@@ -111,4 +111,15 @@ describe('Amazon SES SNS delivery feedback', () => {
     expect(mocks.operations.find(({ table, kind }) => table === 'email_messages' && kind === 'update')?.value).toMatchObject({ status: 'bounced' });
     expect(mocks.operations.find(({ table, kind }) => table === 'suppress_email_address' && kind === 'rpc')?.value).toMatchObject({ p_reason: 'permanent_bounce', p_email: 'runner@example.test' });
   });
+
+  it('records a complaint and suppresses future messages to that address', async () => {
+    const payload = makeEnvelope({
+      eventType: 'Complaint', mail: { messageId: 'ses-message-1', destination: ['runner@example.test'] },
+      complaint: { timestamp: '2026-12-17T00:00:03.000Z', complainedRecipients: [{ emailAddress: 'runner@example.test' }] },
+    });
+    await processSesSnsWebhook(payload);
+    expect(mocks.operations.find(({ table, kind }) => table === 'email_messages' && kind === 'update')?.value).toMatchObject({ status: 'complained' });
+    expect(mocks.operations.find(({ table, kind }) => table === 'email_delivery_logs' && kind === 'insert')?.value).toMatchObject({ event_type: 'complained' });
+    expect(mocks.operations.find(({ table, kind }) => table === 'suppress_email_address' && kind === 'rpc')?.value).toMatchObject({ p_reason: 'complaint', p_email: 'runner@example.test' });
+  });
 });

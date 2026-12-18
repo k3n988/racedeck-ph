@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ createAdminClient: vi.fn(), isConfigured: vi.fn(), send: vi.fn() }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: mocks.createAdminClient }));
@@ -6,7 +6,7 @@ vi.mock('@/lib/email/amazon-ses.service', () => ({ isAmazonSesConfigured: mocks.
 
 import { processEmailQueue } from '@/lib/email/email.service';
 
-function fakeAdmin() {
+function fakeAdmin(suppressed = false) {
   let row: Record<string, unknown> = {
     id: 'queued-email-1', status: 'queued', provider_message_id: null, recipient_email: 'runner@example.test',
     subject: 'Hello', template_snapshot: { type: 'notice', body: 'RaceDeck update' }, rendered_body_reference: null,
@@ -45,7 +45,7 @@ function fakeAdmin() {
       return chain;
     },
     rpc(name: string) {
-      if (name === 'is_email_suppressed') return Promise.resolve({ data: false, error: null });
+      if (name === 'is_email_suppressed') return Promise.resolve({ data: suppressed, error: null });
       if (name === 'reserve_email_delivery_slot') return Promise.resolve({ data: new Date(Date.now() - 2000).toISOString(), error: null });
       return Promise.resolve({ data: null, error: null });
     },
@@ -57,8 +57,19 @@ function fakeAdmin() {
 describe('persistent transactional email queue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('RACEDECK_EMAIL_WORKERS_ENABLED', 'true');
     mocks.isConfigured.mockReturnValue(true);
     mocks.send.mockResolvedValue({ messageId: 'ses-message-1' });
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('never drains queued participant mail while the worker gate is disabled', async () => {
+    vi.stubEnv('RACEDECK_EMAIL_WORKERS_ENABLED', 'false');
+
+    await expect(processEmailQueue()).rejects.toThrow('Automated email workers are disabled');
+    expect(mocks.createAdminClient).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 
   it('records SES acceptance separately from inbox delivery', async () => {
@@ -93,5 +104,14 @@ describe('persistent transactional email queue', () => {
     const results = await Promise.all([processEmailQueue(), processEmailQueue()]);
     expect(results.reduce((sum, result) => sum + result.claimed, 0)).toBe(1);
     expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a suppressed recipient without sending through SES', async () => {
+    const admin = fakeAdmin(true);
+    mocks.createAdminClient.mockReturnValue(admin);
+    const result = await processEmailQueue();
+    expect(result).toEqual({ claimed: 1, accepted: 0, failed: 0 });
+    expect(admin.row).toMatchObject({ status: 'suppressed', next_attempt_at: null });
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 });

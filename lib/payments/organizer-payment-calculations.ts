@@ -3,6 +3,7 @@ type PaymentRow = {
   amount_paid: number | string | null;
   amount_refunded?: number | string | null;
   organizer_payable_amount?: number | string | null;
+  fee_configuration_version?: number | null;
   actual_processing_fee?: number | string | null;
   racedeck_service_fee?: number | string | null;
   fee_allocation?: string | null;
@@ -31,7 +32,12 @@ function organizerAllocationCents(payment: PaymentRow) {
   if (payment.organizer_payable_amount !== null && payment.organizer_payable_amount !== undefined) {
     return Math.max(0, toCents(payment.organizer_payable_amount) - refundedCents);
   }
-  const platformFee = payment.racedeck_service_fee ?? metadata.platform_fee;
+  // The reconciliation migration adds a NOT NULL zero default to old rows.
+  // For legacy rows (no fee configuration version), that zero is not a real
+  // snapshot and must not hide the fee retained in the original metadata.
+  const platformFee = payment.fee_configuration_version == null
+    ? metadata.platform_fee ?? payment.racedeck_service_fee
+    : payment.racedeck_service_fee;
   const allocation = payment.fee_allocation ?? metadata.fee_allocation;
   const organizerProcessing = allocation === 'organizer_absorbs'
     ? payment.actual_processing_fee ?? metadata.processing_fee
