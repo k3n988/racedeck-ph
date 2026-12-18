@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { calculatePaymentTotal } from '@/lib/payments/pricing.service';
+import { buildConfirmationAdditionalNotes } from '@/lib/email/confirmation-notes';
 
 export async function createPostPaymentArtifacts(paymentId: string) {
   const admin = createAdminClient();
@@ -21,7 +22,7 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   const categoryIds = Array.from(new Set(participants.map((row) => row.category_id)));
   const { data: categoryRows } = await admin.from('race_categories').select('id,name,registration_fee').in('id', categoryIds);
   const categories = new Map((categoryRows ?? []).map((row) => [row.id, row]));
-  const [{ data: transaction }, { data: bibRows }, { data: activityRows }, { data: contentPages }] = await Promise.all([
+  const [{ data: transaction }, { data: bibRows }, { data: activityRows }, { data: contentPages }, { data: kitConfigs }, { data: claimingReminders }, { data: eventSchedules }] = await Promise.all([
     admin.from('payment_transactions').select('gateway_transaction_id,gateway,amount,currency,processed_at').eq('payment_id', payment.id).eq('status', 'succeeded').order('processed_at', { ascending: false }).limit(1).maybeSingle(),
     admin.from('bibs').select('registration_id,bib_number,bib_code').in('registration_id', participants.map((row) => row.id)).eq('status', 'active'),
     admin.from('registration_activity').select('registration_id,metadata,created_at').in('registration_id', participants.map((row) => row.id)).eq('action', 'created').order('created_at', { ascending: false }),
@@ -29,14 +30,15 @@ export async function createPostPaymentArtifacts(paymentId: string) {
     // visibility content. Include them even when the organizer hides the tab
     // from the public event page.
     admin.from('event_content_pages').select('page_key,title,content,is_visible').eq('event_id', event.id),
+    admin.from('race_kit_configs').select('race_kit_items(item_name,is_active,details)').eq('event_id', event.id).eq('status', 'active'),
+    admin.from('event_reminder_settings').select('reminder_type,custom_schedule_at,instructions').eq('event_id', event.id).eq('enabled', true),
+    admin.from('event_schedules').select('label,scheduled_at,notes').eq('event_id', event.id),
   ]);
   const bibs = new Map((bibRows ?? []).map((row) => [row.registration_id, row]));
   const activityByRegistration = new Map((activityRows ?? []).map((row) => [row.registration_id, row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata) ? row.metadata as Record<string, unknown> : {}]));
-  const normalizePageKey = (value: string) => value.toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
-  const additionalNotesPage = (contentPages ?? []).find((page) =>
-    [page.page_key, page.title].some((value) => normalizePageKey(value).includes('additionalnotes')),
-  );
-  const additionalNotes = additionalNotesPage?.content?.trim() ?? '';
+  const additionalNotes = buildConfirmationAdditionalNotes({
+    pages: contentPages ?? [], kits: kitConfigs ?? [], reminders: claimingReminders ?? [], schedules: eventSchedules ?? [],
+  });
   const primaryCategory = categories.get(primary.category_id);
   if (!primaryCategory) return;
 

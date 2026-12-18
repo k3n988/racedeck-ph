@@ -12,6 +12,7 @@ import { CertificateTemplate } from '@/lib/certificates/certificate-template';
 import { isSafeCertificateAssetUrl } from '@/lib/certificates/asset-url';
 import { readCertificateLayout } from '@/lib/certificates/layout';
 import { decodeReminderContent } from '@/lib/email/reminder-content';
+import { buildConfirmationAdditionalNotes } from '@/lib/email/confirmation-notes';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export const runtime = 'nodejs';
@@ -69,6 +70,7 @@ export async function POST(request: Request) {
     };
 
     let reminderContent: ReturnType<typeof decodeReminderContent> | null = null;
+    let organizerAdditionalNotes = '';
     if (kind === 'reminder') {
       stage = 'reminder_lookup';
       const { data: reminder, error: reminderError } = await admin.from('event_reminder_settings')
@@ -76,6 +78,20 @@ export async function POST(request: Request) {
         .eq('id', body.reminder_id as string).eq('event_id', event.id).eq('reminder_key', 'organizer_event_reminder').maybeSingle();
       if (reminderError || !reminder) return NextResponse.json({ error: 'The selected organizer reminder could not be loaded for this event.' }, { status: 404 });
       reminderContent = decodeReminderContent(reminder.instructions, event.name);
+    }
+    if (kind === 'registration_confirmed') {
+      const [pagesResult, kitsResult, remindersResult, schedulesResult] = await Promise.all([
+        admin.from('event_content_pages').select('page_key,title,content').eq('event_id', event.id),
+        admin.from('race_kit_configs').select('race_kit_items(item_name,is_active,details)').eq('event_id', event.id).eq('status', 'active'),
+        admin.from('event_reminder_settings').select('reminder_type,custom_schedule_at,instructions').eq('event_id', event.id).eq('enabled', true),
+        admin.from('event_schedules').select('label,scheduled_at,notes').eq('event_id', event.id),
+      ]);
+      const failures = [pagesResult.error, kitsResult.error, remindersResult.error, schedulesResult.error].filter(Boolean);
+      if (failures.length) console.warn('Some organizer confirmation note sources could not be loaded for the email test', { codes: failures.map((error) => error?.code) });
+      organizerAdditionalNotes = buildConfirmationAdditionalNotes({
+        pages: pagesResult.data ?? [], kits: kitsResult.data ?? [],
+        reminders: remindersResult.data ?? [], schedules: schedulesResult.data ?? [],
+      });
     }
     let certificateRenderData: React.ComponentProps<typeof CertificateTemplate>['data'] | null = null;
     if (kind === 'certificate_default' || kind === 'certificate_custom') {
@@ -134,13 +150,14 @@ export async function POST(request: Request) {
       };
     }
 
+    const testSubjectId = randomUUID().slice(0, 8).toUpperCase();
     const subject = kind === 'registration_pending'
-      ? `[TEST] Order Confirmation Email for ${event.name}`
+      ? `[TEST ${testSubjectId}] Order Confirmation Email for ${event.name}`
       : kind === 'registration_confirmed'
-        ? `[TEST] Registration Confirmed – ${event.name}`
+        ? `[TEST ${testSubjectId}] Registration Confirmed – ${event.name}`
         : kind === 'reminder'
-          ? `[TEST] ${reminderContent?.subject ?? `Reminder: ${event.name}`}`
-          : `[TEST] E-certificate preview – ${event.name}`;
+          ? `[TEST ${testSubjectId}] ${reminderContent?.subject ?? `Reminder: ${event.name}`}`
+          : `[TEST ${testSubjectId}] E-certificate preview – ${event.name}`;
     const snapshot = kind === 'registration_pending'
       ? {
           type: kind, body: 'This is an administrator-requested email preview. Do not make a payment from this sample.',
@@ -157,6 +174,7 @@ export async function POST(request: Request) {
           payment_reference: 'TEST-PAYMENT-NOT-REAL', payment_amount: amount + adminFee, currency: 'PHP',
           registration_status: 'TEST PREVIEW - NOT VALID', bib_number: 'TEST', payment_breakdown: paymentBreakdown,
           payment_details: { provider: 'PayMongo', channel: 'GCash', reference: 'TEST-PAYMENT-NOT-REAL', amount: amount + adminFee, currency: 'PHP', paid_at: new Date().toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) },
+          ...(organizerAdditionalNotes ? { additional_notes: organizerAdditionalNotes } : {}),
           payment_scope: confirmationScope,
         }
         : kind === 'reminder' ? {

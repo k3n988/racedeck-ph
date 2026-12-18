@@ -143,22 +143,16 @@ function renderConfirmationSections(content: Record<string, unknown>): string {
     ['Payment status', 'Paid'],
   ], '6px');
   const notes = typeof content.additional_notes === 'string' ? content.additional_notes.trim() : '';
-  const notesHtml = notes ? sanitizeReminderHtml(notes) : '';
-  const organizerContacts = [content.organizer_email, content.organizer_phone]
-    .filter((value) => typeof value === 'string' && value.trim())
-    .map((value) => escapeHtml(String(value))).join(' · ');
-  const organizerContactNote = organizerContacts
-    ? `<p style="margin:8px 0 0;font-size:14px;color:#475569">For event-specific questions, contact the organizer: ${organizerContacts}.</p>`
-    : '';
-  const additionalNotesSection = notesHtml || organizerContactNote
-    ? `<div style="margin-top:14px"><h3 style="margin:0 0 8px;font-size:16px;line-height:1.4;color:#14233f">ADDITIONAL NOTES</h3>${notesHtml}${organizerContactNote}</div>`
-    : '';
-  const paymentSection = paymentRows || additionalNotesSection
-    ? section('PAYMENT DETAILS', `${paymentRows}${additionalNotesSection}`)
-    : '';
-  const claimingSection = claimingRows ? section('RACE KIT CLAIMING', claimingRows) : '';
+  const notesHtml = notes ? sanitizeReminderHtml(cleanConfirmationNotes(notes)) : '';
+  const organizerEmail = typeof content.organizer_email === 'string' && content.organizer_email.trim()
+    ? escapeHtml(content.organizer_email.trim()) : '[Organizer email]';
+  const placeholderNotes = `<ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.6;color:#14233f"><li>Race kit claiming will be on:<ul style="margin:2px 0 8px;padding-left:20px"><li>Pre-Race Day: [Date], [Time] (Event Venue)</li><li>Race Day: [Date], [Time]</li></ul></li><li>For registration inquiries, please email <span style="color:#475569">${organizerEmail}</span>.</li></ul>`;
+  const claimingContent = claimingRows ? `<div style="margin-top:10px"><strong style="font-size:14px;color:#14233f">Selected race kit option</strong>${claimingRows}</div>` : '';
+  const additionalNotesContent = [placeholderNotes, claimingContent, notesHtml ? `<div style="margin-top:10px">${notesHtml}</div>` : ''].filter(Boolean).join('');
+  const paymentSection = paymentRows ? section('PAYMENT DETAILS', paymentRows) : '';
+  const additionalNotesSection = additionalNotesContent ? section('ADDITIONAL NOTES', additionalNotesContent) : '';
 
-  return `${paymentSection}${claimingSection}`;
+  return `${paymentSection}${additionalNotesSection}`;
 }
 
 function paymentBreakdownRows(value: unknown, totalLabel = 'Total payable'): string {
@@ -179,6 +173,17 @@ function contentResultDetails(content: Record<string, unknown>): string {
 
 function emailLayout(subject: string, content: string, topBanner = ''): string {
   return `<div style="margin:0;background:#f5f7fa;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#14233f"><div style="max-width:640px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden">${topBanner}<div style="padding:24px"><h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#102b5c">${escapeHtml(subject)}</h1>${content}</div><div style="padding:16px 24px;background:#f8fafc;color:#64748b;font-size:12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td width="48" valign="top" style="width:48px;padding-right:14px"><span style="display:inline-block;width:34px;height:34px;line-height:34px;text-align:center;border-bottom:4px solid #f4510b;border-radius:8px;background:#102b5c;color:#fff;font-size:20px;font-weight:700">R</span></td><td valign="top">Need help? Contact <a href="mailto:racedecksupport@gmail.com" style="color:#b83b0a">racedecksupport@gmail.com</a>.<br><br>This is an automatically generated email. Please do not reply.</td></tr></table></div></div></div>`;
+}
+
+function cleanConfirmationNotes(value: string): string {
+  return value
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<blockquote\b[^>]*>[\s\S]*?<\/blockquote\s*>/gi, '')
+    .replace(/<(div|section|table|p|span)\b(?=[^>]*(?:\bhidden\b|aria-hidden\s*=\s*["']?true|display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|gmail_quote|gmail_attr|gmail_extra|yahoo_quoted|moz-cite-prefix|quoted-message))[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<div\b[^>]*class\s*=\s*["'][^"']*(?:gmail_quote|gmail_attr|gmail_extra|yahoo_quoted|quoted-message)[^"']*["'][^>]*>[\s\S]*?<\/div\s*>/gi, '')
+    .replace(/<([a-z][\w:-]*)\b(?=[^>]*(?:\bhidden\b|aria-hidden\s*=\s*["']?true|display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all))[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/(?:^|<br\s*\/?>|<p[^>]*>)(?:On\s+.{1,180}?\s+wrote:|[- ]{2,}\s*Original Message\s*[- ]{2,})[\s\S]*$/i, '')
+    .trim();
 }
 
 export function renderPlainBody(message: EmailRenderContext): string {
@@ -218,16 +223,13 @@ export function renderPlainBody(message: EmailRenderContext): string {
         ];
         const availablePaymentRows = paymentRows.filter(([, value]) => typeof value === 'string' && value.trim());
         const notes = typeof (content as { additional_notes?: unknown }).additional_notes === 'string'
-          ? reminderHtmlToPlainText((content as { additional_notes: string }).additional_notes)
+          ? reminderHtmlToPlainText(cleanConfirmationNotes((content as { additional_notes: string }).additional_notes))
           : '';
-        const organizerContacts = [
-          typeof content.organizer_email === 'string' && content.organizer_email.trim() ? `Organizer contact: ${content.organizer_email.trim()}` : '',
-          typeof content.organizer_phone === 'string' && content.organizer_phone.trim() ? `Organizer phone: ${content.organizer_phone.trim()}` : '',
-        ].filter(Boolean);
-        const additionalNotes = [notes, ...organizerContacts].filter(Boolean).join('\n');
-        const paymentSection = availablePaymentRows.length || additionalNotes
-          ? `PAYMENT DETAILS${availablePaymentRows.length ? `\n${availablePaymentRows.map(([label, value]) => `${label}: ${value}`).join('\n')}` : ''}${additionalNotes ? `\n\nADDITIONAL NOTES\n${additionalNotes}` : ''}`
-          : '';
+        const organizerEmail = typeof content.organizer_email === 'string' && content.organizer_email.trim()
+          ? content.organizer_email.trim() : '[Organizer email]';
+        const placeholderNotes = `• Race kit claiming will be on:\n  - Pre-Race Day: [Date], [Time] (Event Venue)\n  - Race Day: [Date], [Time]\n• For registration inquiries, please email ${organizerEmail}.`;
+        const organizerPhone = typeof content.organizer_phone === 'string' && content.organizer_phone.trim()
+          ? `Organizer phone: ${content.organizer_phone.trim()}` : '';
         const pickup = typeof (content as { pickup_location?: unknown }).pickup_location === 'string' ? (content as { pickup_location: string }).pickup_location.trim() : '';
         const delivery = (content as { delivery_details?: Record<string, unknown> }).delivery_details ?? {};
         const deliveryRate = (content as { delivery_rate?: Record<string, unknown> }).delivery_rate ?? {};
@@ -239,8 +241,12 @@ export function renderPlainBody(message: EmailRenderContext): string {
             ['Delivery rate', deliveryRate.name], ['Delivery fee', formatEmailAmount(deliveryRate.amount, content.currency)],
           ].filter(([, value]) => typeof value === 'string' && value.trim()).map(([label, value]) => `${label}: ${value}`),
         ].filter(Boolean);
-        const claimingSection = claimingDetails.length ? `RACE KIT CLAIMING\n${claimingDetails.join('\n')}` : '';
-        return [paymentSection, claimingSection].filter(Boolean).join('\n\n');
+        const paymentSection = availablePaymentRows.length
+          ? `PAYMENT DETAILS\n${availablePaymentRows.map(([label, value]) => `${label}: ${value}`).join('\n')}`
+          : '';
+        const notesContent = [placeholderNotes, claimingDetails.length ? `Selected race kit option\n${claimingDetails.join('\n')}` : '', notes, organizerPhone].filter(Boolean).join('\n\n');
+        const additionalNotesSection = `ADDITIONAL NOTES\n${notesContent}`;
+        return [paymentSection, additionalNotesSection].filter(Boolean).join('\n\n');
       })()
     : '';
   const registrationReference = typeof content.registration_reference === 'string' && content.registration_reference.trim()
