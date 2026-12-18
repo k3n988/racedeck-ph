@@ -20,6 +20,10 @@ export type EmailRenderContext = Pick<EmailRow, 'subject' | 'template_snapshot' 
 
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character] ?? character)); }
 
+function isCurrencyAmount(value: unknown): value is string {
+  return typeof value === 'string' && /^-?\s*(?:PHP|₱)\s*[\d,]/i.test(value.trim());
+}
+
 function safeHttpUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   try {
@@ -112,8 +116,11 @@ function renderConfirmationSections(content: Record<string, unknown>): string {
   const section = (title: string, body: string) => `<section style="margin-top:20px;padding-top:16px;border-top:1px solid #e2e8f0"><h2 style="margin:0 0 10px;font-size:16px;line-height:1.4;color:#14233f">${title}</h2>${body}</section>`;
   const rows = (items: Array<[string, unknown]>, labelGap = '14px') => {
     const html = items.filter(([, value]) => typeof value === 'string' && value.trim())
-      .map(([label, value]) => `<tr><td style="padding:2px ${labelGap} 2px 0;vertical-align:top;color:#475569;white-space:nowrap">${escapeHtml(label)}</td><td style="padding:2px 0;vertical-align:top">${escapeHtml(String(value))}</td></tr>`).join('');
-    return html ? `<table role="presentation" style="border-collapse:collapse;font-size:14px;line-height:1.5">${html}</table>` : '';
+      .map(([label, value]) => {
+        const amount = isCurrencyAmount(value);
+        return `<tr><td align="left" style="padding:2px ${labelGap} 2px 0;vertical-align:top;color:#475569;white-space:nowrap">${escapeHtml(label)}</td><td${amount ? ' width="150" align="right"' : ' align="left"'} style="${amount ? 'width:150px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;' : 'text-align:left;'}padding:2px 0;vertical-align:top">${escapeHtml(String(value))}</td></tr>`;
+      }).join('');
+    return html ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:420px;table-layout:fixed;border-collapse:collapse;font-size:14px;line-height:1.5">${html}</table>` : '';
   };
   const pickup = typeof content.pickup_location === 'string' ? content.pickup_location.trim() : '';
   const delivery = content.delivery_details && typeof content.delivery_details === 'object' ? content.delivery_details as Record<string, unknown> : {};
@@ -159,9 +166,9 @@ function paymentBreakdownRows(value: unknown, totalLabel = 'Total payable'): str
   const breakdown = value as Record<string, unknown>;
   const labels: Array<[string, string]> = [['registration_fee', 'Registration fee'], ['administration_fee', 'RaceDeck administration fee'], ['processing_fee', 'Payment processing fee'], ['merchandise', 'Merchandise'], ['delivery', 'Delivery'], ['discount', 'Discount']];
   const rows = labels.filter(([key]) => typeof breakdown[key] === 'string' && breakdown[key])
-    .map(([key, label]) => `<tr><td width="72%" style="width:72%;padding:3px 12px 3px 0;color:#64748b">${label}</td><td width="28%" align="right" style="width:28%;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">${escapeHtml(String(breakdown[key]))}</td></tr>`).join('');
+    .map(([key, label]) => `<tr><td align="left" style="padding:3px 12px 3px 0;color:#64748b;text-align:left">${label}</td><td width="150" align="right" style="width:150px;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">${escapeHtml(String(breakdown[key]))}</td></tr>`).join('');
   const total = typeof breakdown.total === 'string' ? breakdown.total : null;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:420px;table-layout:fixed;border-collapse:collapse;font-size:14px;line-height:1.5"><colgroup><col width="72%" /><col width="28%" /></colgroup><tbody>${rows}${total ? `<tr><td width="72%" style="width:72%;padding:8px 12px 0 0;border-top:1px solid #e2e8f0;font-weight:700">${escapeHtml(totalLabel)}</td><td width="28%" align="right" style="width:28%;padding:8px 0 0;border-top:1px solid #e2e8f0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700">${escapeHtml(total)}</td></tr>` : ''}</tbody></table>`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:420px;table-layout:fixed;border-collapse:collapse;font-size:14px;line-height:1.5"><colgroup><col /><col width="150" /></colgroup><tbody>${rows}${total ? `<tr><td align="left" style="padding:8px 12px 0 0;border-top:1px solid #e2e8f0;font-weight:700;text-align:left">${escapeHtml(totalLabel)}</td><td width="150" align="right" style="width:150px;padding:8px 0 0;border-top:1px solid #e2e8f0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:700">${escapeHtml(total)}</td></tr>` : ''}</tbody></table>`;
 }
 
 function contentResultDetails(content: Record<string, unknown>): string {

@@ -52,10 +52,10 @@ describe('transactional email templates', () => {
     expect(html).toContain('RaceDeck administration fee');
     expect(html).toContain('Total paid');
     expect(html).toContain('table-layout:fixed;border-collapse:collapse');
-    expect(html).toContain('<colgroup><col width="72%" /><col width="28%" /></colgroup>');
-    expect(html).toContain('width="28%" align="right" style="width:28%;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">PHP 900.00');
-    expect(html).toContain('width="28%" align="right" style="width:28%;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">PHP 30.00');
-    expect(html).toContain('padding:3px 12px 3px 0;color:#64748b">RaceDeck administration fee');
+    expect(html).toContain('<colgroup><col /><col width="150" /></colgroup>');
+    expect(html).toContain('width="150" align="right" style="width:150px;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">PHP 900.00');
+    expect(html).toContain('width="150" align="right" style="width:150px;padding:3px 0;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums">PHP 30.00');
+    expect(html).toContain('align="left" style="padding:3px 12px 3px 0;color:#64748b;text-align:left">RaceDeck administration fee');
     expect(html).not.toContain('border-collapse:collapse;border-top:1px solid #e2e8f0');
     expect(html).not.toContain('cid:registration-qr');
     expect(html).not.toContain('Your registration QR code');

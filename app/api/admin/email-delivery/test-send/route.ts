@@ -9,13 +9,15 @@ import { renderBody, renderPlainBody } from '@/lib/email/email.service';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
 import { loadSafeEventBannerDataUrl } from '@/lib/invoices/safe-event-banner';
 import { CertificateTemplate } from '@/lib/certificates/certificate-template';
+import { isSafeCertificateAssetUrl } from '@/lib/certificates/asset-url';
+import { readCertificateLayout } from '@/lib/certificates/layout';
 import { decodeReminderContent } from '@/lib/email/reminder-content';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 export const runtime = 'nodejs';
 
 const PREVIEW_CONFIRMATION = 'SEND ONE TEST EMAIL';
-type PreviewKind = 'registration_pending' | 'registration_confirmed' | 'reminder' | 'certificate';
+type PreviewKind = 'registration_pending' | 'registration_confirmed' | 'reminder' | 'certificate_default' | 'certificate_custom';
 
 export async function POST(request: Request) {
   const access = await requireInternalApiRoles(['admin', 'super_admin']);
@@ -32,7 +34,7 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => null) as { event_id?: unknown; kind?: unknown; reminder_id?: unknown; confirmation?: unknown } | null;
   if (!body || typeof body.confirmation !== 'string' || body.confirmation.trim() !== PREVIEW_CONFIRMATION || typeof body.event_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.event_id)
-    || !['registration_pending', 'registration_confirmed', 'reminder', 'certificate'].includes(String(body.kind))
+    || !['registration_pending', 'registration_confirmed', 'reminder', 'certificate_default', 'certificate_custom'].includes(String(body.kind))
     || (body.kind === 'reminder' && (typeof body.reminder_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.reminder_id)))) {
     return NextResponse.json({ error: 'Choose a valid event and email preview, then confirm the one-message test send.' }, { status: 400 });
   }
@@ -42,7 +44,7 @@ export async function POST(request: Request) {
     const admin = createAdminClient();
     stage = 'event_lookup';
     const [{ data: event, error: eventError }, { data: category }] = await Promise.all([
-      admin.from('events').select('id,name,event_date,assembly_time,start_time,venue,banner_url,banner_position_x,banner_position_y,banner_zoom,slug').eq('id', body.event_id).maybeSingle(),
+      admin.from('events').select('id,organization_id,name,event_date,assembly_time,start_time,venue,logo_url,banner_url,banner_position_x,banner_position_y,banner_zoom,slug').eq('id', body.event_id).maybeSingle(),
       admin.from('race_categories').select('name,registration_fee').eq('event_id', body.event_id).order('registration_fee').limit(1).maybeSingle(),
     ]);
     if (eventError || !event) return NextResponse.json({ error: 'The selected event could not be loaded.' }, { status: 404 });
@@ -75,8 +77,65 @@ export async function POST(request: Request) {
       if (reminderError || !reminder) return NextResponse.json({ error: 'The selected organizer reminder could not be loaded for this event.' }, { status: 404 });
       reminderContent = decodeReminderContent(reminder.instructions, event.name);
     }
+    let certificateRenderData: React.ComponentProps<typeof CertificateTemplate>['data'] | null = null;
+    if (kind === 'certificate_default' || kind === 'certificate_custom') {
+      stage = 'certificate_settings_lookup';
+      const { data: settings, error: settingsError } = await admin.from('event_certificate_settings')
+        .select('template_id,certificate_title,event_logo_reference,organizer_logo_reference,signature_image_reference,signatory_name,signatory_position,certificate_message,sponsor_logo_config,certificate_type')
+        .eq('event_id', event.id).eq('organization_id', event.organization_id).maybeSingle();
+      if (settingsError) {
+        console.error('Test certificate settings lookup failed', settingsError);
+        return NextResponse.json({ error: 'Certificate settings could not be loaded. Check the certificate migrations and event setup.' }, { status: 503 });
+      }
+      if (!settings?.template_id) return NextResponse.json({ error: 'Choose and save a certificate template for this event before testing e-certificates.' }, { status: 409 });
+
+      const { data: template, error: templateError } = await admin.from('certificate_templates')
+        .select('name,certificate_title,version,background_asset_reference,event_logo_reference,organizer_logo_reference,signature_image_reference,signatory_name,signatory_position,certificate_message')
+        .eq('id', settings.template_id).eq('status', 'active')
+        .or(`is_system_template.eq.true,organization_id.eq.${event.organization_id}`).maybeSingle();
+      if (templateError || !template) {
+        console.error('Test certificate template lookup failed', templateError);
+        return NextResponse.json({ error: 'The saved certificate template is unavailable for this event.' }, { status: 409 });
+      }
+
+      const layout = readCertificateLayout(settings.sponsor_logo_config);
+      const customMode = kind === 'certificate_custom';
+      if (customMode && !layout.custom_template_reference) {
+        return NextResponse.json({ error: 'Upload and save a custom certificate design in this event’s certificate settings before testing it.' }, { status: 409 });
+      }
+      const backgroundReference = customMode ? layout.custom_template_reference : layout.background_reference ?? template.background_asset_reference;
+      const eventLogoReference = customMode ? null : settings.event_logo_reference ?? event.logo_url ?? template.event_logo_reference;
+      const organizerLogoReference = customMode ? null : settings.organizer_logo_reference ?? template.organizer_logo_reference;
+      const signatories = layout.signatories.length ? layout.signatories : (settings.signatory_name || settings.signatory_position || settings.signature_image_reference || template.signatory_name || template.signatory_position || template.signature_image_reference ? [{
+        id: 'primary-signatory',
+        name: settings.signatory_name ?? template.signatory_name ?? '',
+        position: settings.signatory_position ?? template.signatory_position ?? '',
+        signature_image_reference: settings.signature_image_reference ?? template.signature_image_reference,
+      }] : []);
+      if ([backgroundReference, eventLogoReference, organizerLogoReference, ...signatories.map((item) => item.signature_image_reference)].some((reference) => !isSafeCertificateAssetUrl(reference))) {
+        return NextResponse.json({ error: 'The saved certificate contains an image from an unapproved storage location.' }, { status: 409 });
+      }
+      certificateRenderData = {
+        participant: participantName, event: event.name, category: categoryName, date: eventDate,
+        venue: event.venue ?? '', bib: 'TEST', finishTime: '', rank: '', reference,
+        verification: `TEST-${randomUUID()}`, organizer: 'RaceDeck test preview', signature: settings.signatory_name ?? template.signatory_name ?? '',
+        signaturePosition: settings.signatory_position ?? template.signatory_position ?? '',
+        title: settings.certificate_title || template.certificate_title || (settings.certificate_type === 'completion' ? 'Certificate of Completion' : 'Certificate of Participation'),
+        templateName: template.name, presentation: 'Proudly presented to',
+        recognition: settings.certificate_type === 'completion' ? `For successfully completing ${event.name}` : `For participating in ${event.name}`,
+        message: settings.certificate_message ?? template.certificate_message ?? '',
+        eventLogo: eventLogoReference, organizerLogo: organizerLogoReference,
+        signatureImage: signatories[0]?.signature_image_reference ?? null,
+        signatories, signatoryPositions: layout.signatory_positions,
+        templateMode: customMode ? 'custom' : 'default', backgroundReference,
+        participantNamePosition: layout.participant_name_position, elementPositions: layout.element_positions,
+        hiddenComponents: layout.hidden_components, contentOverrides: layout.content_overrides,
+        elementProperties: layout.element_properties,
+      };
+    }
+
     const subject = kind === 'registration_pending'
-      ? `[TEST] Registration pending — ${event.name}`
+      ? `[TEST] Order Confirmation Email for ${event.name}`
       : kind === 'registration_confirmed'
         ? `[TEST] Registration Confirmed – ${event.name}`
         : kind === 'reminder'
@@ -130,17 +189,10 @@ export async function POST(request: Request) {
         status: 'TEST PREVIEW - NOT VALID',
       } }) as unknown as React.ReactElement)).toString('base64') });
     }
-    if (kind === 'certificate') {
+    if (kind === 'certificate_default' || kind === 'certificate_custom') {
       stage = 'sample_certificate_generation';
-      const sampleCertificate = {
-        participant: participantName, event: event.name, category: categoryName, date: eventDate,
-        venue: event.venue ?? '', bib: 'TEST', finishTime: '', rank: '', reference,
-        verification: `TEST-${randomUUID()}`, organizer: 'RaceDeck test preview', signature: '',
-        title: 'Certificate of Participation', presentation: 'Proudly presented to',
-        recognition: `For participating in ${event.name}`,
-        message: 'TEST PREVIEW ONLY — this sample is not an issued certificate.',
-      };
-      const certificatePdf = await renderToBuffer(React.createElement(CertificateTemplate, { data: sampleCertificate }) as unknown as React.ReactElement);
+      if (!certificateRenderData) throw new Error('Test certificate data was not prepared.');
+      const certificatePdf = await renderToBuffer(React.createElement(CertificateTemplate, { data: certificateRenderData }) as unknown as React.ReactElement);
       attachments.push({ filename: `RaceDeck-TEST-certificate-${reference}.pdf`, content: Buffer.from(certificatePdf).toString('base64') });
     }
 
@@ -207,6 +259,7 @@ export async function POST(request: Request) {
       event_banner_load: 'Could not prepare the selected event banner for the test ticket.',
       sample_ticket_generation: 'Could not generate the sample PDF ticket. Check the local PDF renderer setup.',
       sample_certificate_generation: 'Could not generate the sample e-certificate. Check the local PDF renderer setup.',
+      certificate_settings_lookup: 'Could not load the event’s saved certificate settings.',
     };
     return NextResponse.json({ error: `${stageMessage[stage] ?? 'The test email could not be prepared.'} (${errorName}${httpStatus ? `, HTTP ${httpStatus}` : ''})` }, { status: 502 });
   }
