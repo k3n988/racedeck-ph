@@ -61,7 +61,7 @@ describe('admin SES test-send route', () => {
     expect(mocks.send).toHaveBeenCalledTimes(1);
     const sent = mocks.send.mock.calls[0][0];
     expect(sent.to).toBe('preview@example.test');
-    expect(sent.subject).toBe(`[TEST] Order Confirmation Email for ${event.name}`);
+    expect(sent.subject).toBe(`[TEST] Registration Confirmed – ${event.name}`);
     expect(sent.attachments.some((attachment: { filename: string }) => attachment.filename.includes('TEST-ticket'))).toBe(true);
     expect(sent.attachments.some((attachment: { filename: string }) => attachment.filename === 'registration-qr.png')).toBe(false);
     expect(mocks.auditInsert).toHaveBeenCalledTimes(1);

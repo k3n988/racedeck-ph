@@ -65,7 +65,7 @@ export async function POST(request: Request) {
 
     const subject = kind === 'registration_pending'
       ? `[TEST] Registration pending — ${event.name}`
-      : `[TEST] Order Confirmation Email for ${event.name}`;
+      : `[TEST] Registration Confirmed – ${event.name}`;
     const snapshot = kind === 'registration_pending'
       ? {
           type: kind, body: 'This is an administrator-requested email preview. Do not make a payment from this sample.',
@@ -79,6 +79,7 @@ export async function POST(request: Request) {
           participant_name: participantName, registration_reference: reference, category_name: categoryName,
           payment_reference: 'TEST-PAYMENT-NOT-REAL', payment_amount: amount + adminFee, currency: 'PHP',
           registration_status: 'TEST PREVIEW - NOT VALID', bib_number: 'TEST', payment_breakdown: paymentBreakdown,
+          payment_details: { provider: 'PayMongo', channel: 'GCash', reference: 'TEST-PAYMENT-NOT-REAL', amount: amount + adminFee, currency: 'PHP', paid_at: new Date().toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) },
           payment_scope: confirmationScope,
         };
     const message = {

@@ -31,7 +31,6 @@ export async function createPostPaymentArtifacts(paymentId: string) {
   const activityByRegistration = new Map((activityRows ?? []).map((row) => [row.registration_id, row.metadata && typeof row.metadata === 'object' && !Array.isArray(row.metadata) ? row.metadata as Record<string, unknown> : {}]));
   const pageContent = (keywords: string[]) => (contentPages ?? []).find((page) => keywords.some((keyword) => `${page.page_key} ${page.title}`.toLocaleLowerCase().includes(keyword)))?.content?.trim() ?? '';
   const additionalNotes = pageContent(['additional notes', 'additional-notes', 'additional_notes']);
-  const notAllowed = pageContent(['not allowed', 'not-allowed', 'not_allowed']);
   const primaryCategory = categories.get(primary.category_id);
   if (!primaryCategory) return;
 
@@ -155,9 +154,8 @@ export async function createPostPaymentArtifacts(paymentId: string) {
           paid_at: transaction?.processed_at ? new Date(transaction.processed_at).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : payment.paid_at ? new Date(payment.paid_at).toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) : null,
         },
         ...(additionalNotes ? { additional_notes: additionalNotes } : {}),
-        ...(notAllowed ? { not_allowed: notAllowed } : {}),
       },
-      subject: `Order Confirmation Email for ${event.name}`,
+      subject: `Registration Confirmed – ${event.name}`,
       status: 'queued', idempotency_key: `registration-confirmed:${participant.id}`,
     }, { onConflict: 'idempotency_key' });
   }));
