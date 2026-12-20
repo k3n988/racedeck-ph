@@ -38,7 +38,7 @@ const sections: Section[] = [
     'Where payment-provider linked accounts and automatic allocation are used, the provider may have routed the event fee, administration fee, and processing fee to different recipients. RaceDeck and the organizer will coordinate the refund or correction through the provider as applicable. Allocation and internal settlement do not change the participant’s request route or require the participant to pursue each recipient separately.',
   ] },
   { title: '8. How to request review', paragraphs: [
-    <>For a RaceDeck transaction or platform issue, use the public <a href="/support/report" className="font-semibold text-orange-700 underline underline-offset-2 hover:text-orange-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Contact Us form</a>, select Refund or Payment, and include your registration number and transaction reference, or email <a href="mailto:racedecksupport@gmail.com" className="font-semibold text-orange-700 underline underline-offset-2">racedecksupport@gmail.com</a>. For event decisions, contact the organizer using the contact details on the event page. A request should explain what happened and identify the requested correction. Submit only information needed to review the request; never send payment credentials or account passwords.</>,
+    <>For a RaceDeck transaction or platform issue, use the public <a href="/contact" className="font-semibold text-orange-700 underline underline-offset-2 hover:text-orange-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Contact Us form</a>, select Refund or Payment, and include your registration number and transaction reference, or email <a href="mailto:racedecksupport@gmail.com" className="font-semibold text-orange-700 underline underline-offset-2">racedecksupport@gmail.com</a>. For event decisions, contact the organizer using the contact details on the event page. A request should explain what happened and identify the requested correction. Submit only information needed to review the request; never send payment credentials or account passwords.</>,
     'Submitting a request starts a review but does not by itself approve a refund. RaceDeck may ask for reasonable additional information, verify the transaction with PayMongo, or refer event eligibility questions to the organizer. Keep the support case reference and payment-provider confirmation for follow-up.',
   ] },
   { title: '9. Review, refund method, and timing', paragraphs: [
@@ -46,7 +46,7 @@ const sections: Section[] = [
     'A payment provider may separately review or reverse a disputed transaction. If you contact your bank or wallet about a charge, also let RaceDeck know so the same payment is not processed twice. A chargeback or payment dispute does not remove rights or remedies available under law.',
   ] },
   { title: '10. Complaints and escalation', paragraphs: [
-    <>If a RaceDeck checkout or payment concern remains unresolved, reply through the support case or submit a follow-up through <a href="/support/report" className="font-semibold text-orange-700 underline underline-offset-2 hover:text-orange-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Contact Us</a> with the case reference. For an event-specific decision, contact the organizer first. You may also seek assistance from the appropriate Philippine consumer-protection agency or use remedies available under applicable law.</>,
+    <>If a RaceDeck checkout or payment concern remains unresolved, reply through the support case or submit a follow-up through <a href="/contact" className="font-semibold text-orange-700 underline underline-offset-2 hover:text-orange-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-600">Contact Us</a> with the case reference. For an event-specific decision, contact the organizer first. You may also seek assistance from the appropriate Philippine consumer-protection agency or use remedies available under applicable law.</>,
     <>This Policy is read together with the <a href="/legal/terms" className="font-semibold text-orange-700 underline underline-offset-2">Terms and Conditions</a> and <a href="/legal/privacy" className="font-semibold text-orange-700 underline underline-offset-2">Privacy Policy</a>. An event’s published cancellation and refund terms must be shown before payment and remain subject to applicable Philippine consumer-protection laws.</>,
   ] },
 ];
@@ -58,7 +58,7 @@ export default function RefundPolicyPage() {
       title="Refund and Cancellation Policy"
       description="How participants can request help with event changes, refunds, payment errors, race kits, and merchandise."
       effectiveDate="December 16, 2026"
-      updatedDate="December 16, 2026"
+      updatedDate="December 20, 2026"
       draftNotice={<>Event organizers are independent businesses responsible for event logistics and event-specific cancellation decisions. RaceDeck handles its platform and payment records; PayMongo processes payment transactions.</>}
     >
       <div className="mt-8 space-y-8 sm:mt-10 sm:space-y-9">

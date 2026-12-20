@@ -5,7 +5,7 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
   return (
     <div className="min-h-screen bg-[#f7f8fb] text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
-        <nav className="mx-auto flex max-w-7xl items-center justify-start gap-4 px-6 py-4 sm:px-12 lg:px-20">
+        <nav className="mx-auto flex max-w-7xl items-center justify-start gap-4 px-6 py-4 sm:px-24 lg:px-40">
           <Link href="/" className="group flex shrink-0 items-center gap-3">
             <span className="relative h-11 w-[210px] shrink-0 overflow-hidden sm:w-[230px]">
               <Image
