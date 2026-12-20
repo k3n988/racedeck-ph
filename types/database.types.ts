@@ -2686,38 +2686,6 @@ export type Database = {
           },
         ]
       }
-      organization_integrations: {
-        Row: {
-          google_analytics_id: string | null
-          id: string
-          meta_pixel_id: string | null
-          organization_id: string
-          updated_at: string
-        }
-        Insert: {
-          google_analytics_id?: string | null
-          id?: string
-          meta_pixel_id?: string | null
-          organization_id: string
-          updated_at?: string
-        }
-        Update: {
-          google_analytics_id?: string | null
-          id?: string
-          meta_pixel_id?: string | null
-          organization_id?: string
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "organization_integrations_organization_id_fkey"
-            columns: ["organization_id"]
-            isOneToOne: true
-            referencedRelation: "organizations"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       organization_members: {
         Row: {
           created_at: string

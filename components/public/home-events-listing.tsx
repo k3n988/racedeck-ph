@@ -29,7 +29,7 @@ function EventCard({ event }: { event: PublicEventCard }) {
   const visibleCategories = categories.slice(0, 3);
 
   return (
-    <article className="group flex h-full flex-col overflow-hidden rounded border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg focus-within:ring-2 focus-within:ring-orange-500 focus-within:ring-offset-2">
+    <article className="group flex h-full flex-col overflow-hidden rounded border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg">
       <div className="relative isolate aspect-[16/9] w-full overflow-hidden rounded-t bg-gradient-to-br from-[#09204a] via-[#163c70] to-orange-700">
         {event.banner_url ? <>
           <img

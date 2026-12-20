@@ -1,15 +1,22 @@
 import Link from 'next/link';
 import Image from 'next/image';
-import { PublicEventTracking } from '@/components/public/public-event-tracking';
 
 export default function PublicLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-[#f7f8fb] text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
-        <nav className="mx-auto flex max-w-7xl items-center justify-start gap-4 px-4 py-4 sm:px-6">
+        <nav className="mx-auto flex max-w-7xl items-center justify-start gap-4 px-6 py-4 sm:px-12 lg:px-20">
           <Link href="/" className="group flex shrink-0 items-center gap-3">
-            <span className="relative grid h-11 w-11 place-items-center overflow-hidden rounded-xl bg-[#0a2957] text-lg font-black text-white shadow-sm"><span className="relative z-10">R</span><span className="absolute -bottom-3 -right-3 h-8 w-8 rotate-45 bg-orange-500" /></span>
-            <span className="text-xl font-black tracking-tight">RACEDECK<span className="ml-1 text-xs font-black text-orange-600">PH</span></span>
+            <span className="relative h-11 w-[210px] shrink-0 overflow-hidden sm:w-[230px]">
+              <Image
+                src="/racedecklogo.png"
+                alt="RaceDeck PH"
+                width={2400}
+                height={582}
+                priority
+                className="absolute left-1/2 top-1/2 h-[52px] w-auto max-w-none -translate-x-1/2 -translate-y-1/2 sm:h-[56px]"
+              />
+            </span>
           </Link>
           <details className="relative ml-auto lg:hidden">
             <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-bold text-[#071b41] hover:border-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 [&::-webkit-details-marker]:hidden">
@@ -30,7 +37,6 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
         </nav>
       </header>
       {children}
-      <PublicEventTracking />
       <footer className="mt-12 border-t border-slate-200 bg-white">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-8 text-sm text-slate-600 sm:px-6 md:grid-cols-2 lg:grid-cols-[1.2fr_1fr_.8fr] lg:gap-12">
           <section aria-labelledby="footer-brand-heading">
