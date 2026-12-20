@@ -122,11 +122,23 @@ describe('PayMongo webhook route', () => {
     expect(response.status).toBe(200); expect(fake.operations).toEqual([]); expect(mocks.createPostPaymentArtifacts).not.toHaveBeenCalled();
   });
 
-  it('records a failed gateway result without confirming a registration or creating artifacts', async () => {
+  it('keeps a failed payment attempt retryable in the same hosted checkout session', async () => {
     const fake = fakeAdmin({ payment, registration }); mocks.createAdminClient.mockReturnValue(fake.admin); mocks.verifyWebhook.mockReturnValue(webhook({ eventId: 'evt-failed', eventType: 'payment.failed', status: 'failed', amount: undefined }));
     const response = await POST(request());
     expect(response.status).toBe(200); expect(mocks.createPostPaymentArtifacts).not.toHaveBeenCalled();
+    expect(fake.paymentState?.status).toBe('pending');
+    expect(fake.operations.some(operation => operation.table === 'payments' && operation.kind === 'update')).toBe(false);
     expect(fake.operations.some(operation => operation.kind === 'rpc' && operation.table === 'confirm_registration')).toBe(false);
+    expect(fake.operations.some(operation => operation.kind === 'rpc' && operation.table === 'reverse_promo_redemption')).toBe(false);
+  });
+
+  it('records an explicit Checkout Session expiry as terminal', async () => {
+    const fake = fakeAdmin({ payment, registration }); mocks.createAdminClient.mockReturnValue(fake.admin); mocks.verifyWebhook.mockReturnValue(webhook({ eventId: 'evt-session-expired', eventType: 'checkout_session.expired', status: 'expired', amount: undefined }));
+    const response = await POST(request());
+    const update = fake.operations.find(operation => operation.table === 'payments' && operation.kind === 'update');
+    expect(response.status).toBe(200);
+    expect((update?.value as { status?: string; metadata?: Record<string, unknown> })?.status).toBe('expired');
+    expect((update?.value as { metadata?: Record<string, unknown> })?.metadata).toMatchObject({ gateway_terminal_status: 'expired', gateway_terminal_source: 'webhook' });
     expect(fake.operations.some(operation => operation.kind === 'rpc' && operation.table === 'reverse_promo_redemption')).toBe(true);
   });
 
@@ -153,7 +165,7 @@ describe('PayMongo webhook route', () => {
   });
 
   it('does not let a failure with a stale pending read overwrite a concurrent success', async () => {
-    const fake = fakeAdmin({ payment, registration, paymentStateBeforeCas: { status: 'succeeded', amount_paid: 500, paid_at: new Date().toISOString() } });
+    const fake = fakeAdmin({ payment: { ...payment, status: 'succeeded', amount_paid: 500 }, registration });
     mocks.createAdminClient.mockReturnValue(fake.admin);
     mocks.verifyWebhook.mockReturnValue(webhook({ eventId: 'evt-racing-failure', eventType: 'payment.failed', status: 'failed', amount: undefined }));
 

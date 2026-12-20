@@ -186,14 +186,14 @@ describe('payment fee calculation service', () => {
       paymentMethod: 'qrph',
     }, paymentConfig);
 
-    // 1% of the PHP 130 base plus 12% VAT on that fee.
+    // The processing fee is grossed up from the full charged amount, then 12% VAT is applied once.
     expect(quote.processingFeeEstimates[0]).toMatchObject({
-      feeBeforeVatCents: 130,
+      feeBeforeVatCents: 131,
       vatCents: 16,
-      totalProcessingFeeCents: 146,
+      totalProcessingFeeCents: 147,
       includedInParticipantTotal: true,
     });
-    expect(quote.totalPayableCents).toBe(13_146);
+    expect(quote.totalPayableCents).toBe(13_147);
     expect(quote.totalPayableIncludesEstimatedProcessingFee).toBe(true);
   });
 
@@ -259,5 +259,235 @@ describe('payment fee calculation service', () => {
     expect(quote.processingFeeEstimates[0].includedInParticipantTotal).toBe(false);
     expect(quote.totalPayableCents).toBe(13_000);
     expect(quote.totalPayableIncludesEstimatedProcessingFee).toBe(false);
+  });
+
+  it('grosses up percentage-plus-fixed pass-through fees from the final gross amount and applies VAT once', () => {
+    const paymentConfig = config({
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      processingFeeVatBps: 1_200,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        qrph: {
+          enabled: true,
+          percentagePpm: 10_000,
+          fixedFeeCents: 100,
+          strategy: 'percentage_plus_fixed',
+          customerPassThroughPermitted: true,
+        },
+      },
+    });
+
+    const quote = calculatePaymentFeeQuote({
+      registrationSubtotalCents: 10_000,
+      participantCount: 1,
+      paymentMethod: 'qrph',
+    }, paymentConfig);
+    const estimate = quote.processingFeeEstimates.find((fee) => fee.method === 'qrph');
+
+    // PHP 130.00 base + a PHP 2.61 processing fee (1% + PHP 1, then 12% VAT).
+    expect(quote.totalPayableCents).toBe(13_261);
+    expect(estimate).toMatchObject({
+      percentageFeeCents: 133,
+      fixedFeeCents: 100,
+      feeBeforeVatCents: 233,
+      vatCents: 28,
+      totalProcessingFeeCents: 261,
+      includedInParticipantTotal: true,
+    });
+    expect(quote.totalPayableCents - quote.serviceFeeCents - quote.registrationSubtotalCents)
+      .toBe(estimate?.totalProcessingFeeCents);
+  });
+
+  it('uses the larger fixed or percentage amount for percentage-or-fixed gross-up', () => {
+    const fixedWinsConfig = config({
+      serviceFeePerPaidParticipantCents: 0,
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      processingFeeVatBps: 0,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        direct_online_banking: {
+          enabled: true,
+          percentagePpm: 10_000,
+          fixedFeeCents: 300,
+          strategy: 'percentage_or_fixed',
+          customerPassThroughPermitted: true,
+        },
+      },
+    });
+    const fixedWins = calculatePaymentFeeQuote({
+      registrationSubtotalCents: 10_000,
+      participantCount: 0,
+      paymentMethod: 'direct_online_banking',
+    }, fixedWinsConfig);
+    expect(fixedWins.totalPayableCents).toBe(10_300);
+    expect(fixedWins.processingFeeEstimates[0]).toMatchObject({
+      percentageFeeCents: 103,
+      fixedFeeCents: 300,
+      feeBeforeVatCents: 300,
+      totalProcessingFeeCents: 300,
+    });
+
+    const percentageWinsConfig = config({
+      serviceFeePerPaidParticipantCents: 0,
+      processingFeeVatBps: 0,
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        direct_online_banking: {
+          enabled: true,
+          percentagePpm: 500_000,
+          fixedFeeCents: 100,
+          strategy: 'percentage_or_fixed',
+          customerPassThroughPermitted: true,
+        },
+      },
+    });
+    const percentageWins = calculatePaymentFeeQuote({
+      registrationSubtotalCents: 10_000,
+      participantCount: 0,
+      paymentMethod: 'direct_online_banking',
+    }, percentageWinsConfig);
+    expect(percentageWins.totalPayableCents).toBe(20_000);
+    expect(percentageWins.processingFeeEstimates[0]).toMatchObject({
+      percentageFeeCents: 10_000,
+      fixedFeeCents: 100,
+      feeBeforeVatCents: 10_000,
+      totalProcessingFeeCents: 10_000,
+    });
+  });
+
+  it('treats a VAT-inclusive configured rate as the whole fee and does not add VAT twice', () => {
+    const paymentConfig = config({
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      processingFeeVatBps: 0,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        qrph: {
+          enabled: true,
+          percentagePpm: 15_000,
+          fixedFeeCents: 0,
+          strategy: 'percentage_plus_fixed',
+          customerPassThroughPermitted: true,
+        },
+      },
+    });
+
+    const quote = calculatePaymentFeeQuote({
+      registrationSubtotalCents: 105_000,
+      participantCount: 1,
+      paymentMethod: 'qrph',
+    }, paymentConfig);
+    const estimate = quote.processingFeeEstimates[0];
+
+    // PHP 1,050 registration + PHP 30 administration fee = PHP 1,080 base.
+    expect(quote.serviceFeeCents).toBe(3_000);
+    expect(quote.totalPayableCents).toBe(109_645);
+    expect(estimate).toMatchObject({
+      feeBeforeVatCents: 1_645,
+      vatCents: 0,
+      totalProcessingFeeCents: 1_645,
+      includedInParticipantTotal: true,
+    });
+  });
+
+  it('adds configured VAT once to a VAT-exclusive rate', () => {
+    const paymentConfig = config({
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      processingFeeVatBps: 1_200,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        qrph: {
+          enabled: true,
+          percentagePpm: 15_000,
+          fixedFeeCents: 0,
+          strategy: 'percentage_plus_fixed',
+          customerPassThroughPermitted: true,
+        },
+      },
+    });
+
+    const quote = calculatePaymentFeeQuote({
+      registrationSubtotalCents: 105_000,
+      participantCount: 1,
+      paymentMethod: 'qrph',
+    }, paymentConfig);
+    const estimate = quote.processingFeeEstimates[0];
+
+    expect(quote.totalPayableCents).toBe(109_846);
+    expect(estimate).toMatchObject({
+      feeBeforeVatCents: 1_648,
+      vatCents: 198,
+      totalProcessingFeeCents: 1_846,
+      includedInParticipantTotal: true,
+    });
+  });
+
+  it('matches the requested PHP 1,050 + PHP 30 + VAT-inclusive 1.50% example', () => {
+    const paymentConfig = config({
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      processingFeeVatBps: 0,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        qrph: {
+          enabled: true,
+          percentagePpm: 15_000,
+          fixedFeeCents: 0,
+          strategy: 'percentage_plus_fixed',
+          customerPassThroughPermitted: true,
+        },
+      },
+    });
+
+    const quote = calculatePaymentFeeQuote({
+      registrationSubtotalCents: 105_000,
+      participantCount: 1,
+      paymentMethod: 'qrph',
+    }, paymentConfig);
+    const estimate = quote.processingFeeEstimates[0];
+
+    expect(quote).toMatchObject({
+      registrationSubtotalCents: 105_000,
+      serviceFeeCents: 3_000,
+      totalPayableCents: 109_645,
+      totalPayableIncludesEstimatedProcessingFee: true,
+    });
+    expect(quote.registrationSubtotalCents + quote.serviceFeeCents).toBe(108_000);
+    expect(estimate?.totalProcessingFeeCents).toBe(1_645);
+  });
+
+  it('leaves the participant total unchanged when the merchant absorbs the processing fee', () => {
+    const paymentConfig = config({
+      allocation: 'merchant_absorbs',
+      customerPassThroughEnabled: true,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        qrph: {
+          enabled: true,
+          percentagePpm: 15_000,
+          fixedFeeCents: 100,
+          strategy: 'percentage_plus_fixed',
+          customerPassThroughPermitted: true,
+        },
+      },
+    });
+
+    const quote = calculatePaymentFeeQuote({
+      registrationSubtotalCents: 105_000,
+      participantCount: 1,
+      paymentMethod: 'qrph',
+    }, paymentConfig);
+
+    expect(quote.totalPayableCents).toBe(108_000);
+    expect(quote.totalPayableIncludesEstimatedProcessingFee).toBe(false);
+    expect(quote.processingFeeEstimates[0]).toMatchObject({
+      totalProcessingFeeCents: 1_926,
+      includedInParticipantTotal: false,
+    });
   });
 });

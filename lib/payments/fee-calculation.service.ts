@@ -119,6 +119,10 @@ function asSafeNumber(value: bigint, name: string): number {
   return Number(value);
 }
 
+function divideCeiling(numerator: bigint, denominator: bigint): bigint {
+  return (numerator + denominator - BigInt(1)) / denominator;
+}
+
 /** A fully discounted or free checkout has no paid participants for fee purposes. */
 export function feeBearingParticipantCount(subtotalCents: number, discountCents: number, paidParticipantCount: number): number {
   const subtotal = requireSafeNonNegativeInteger(subtotalCents, 'Registration subtotal');
@@ -143,6 +147,48 @@ function estimateProcessingFee(chargeCents: bigint, rate: PaymentMethodFeeRate, 
   };
 }
 
+/**
+ * Quotes a participant-paid processing fee as part of the final charged amount.
+ * The provider fee is charged against the gross amount, so the calculation
+ * grosses up the base and then reconciles centavo rounding to a stable total.
+ */
+function estimateGrossedUpProcessingFee(baseCents: bigint, rate: PaymentMethodFeeRate, vatBps: bigint) {
+  const vatMultiplier = BPS_DENOMINATOR + vatBps;
+  const effectiveRateNumerator = BigInt(rate.percentagePpm) * vatMultiplier;
+  const effectiveRateDenominator = RATE_DENOMINATOR * BPS_DENOMINATOR;
+  if (effectiveRateNumerator >= effectiveRateDenominator) {
+    throw new Error('Customer processing-fee rate plus VAT must be below 100%');
+  }
+
+  const denominator = effectiveRateDenominator - effectiveRateNumerator;
+  const converge = (initialGrossCents: bigint, estimateRate: PaymentMethodFeeRate) => {
+    let grossCents = initialGrossCents;
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const estimate = estimateProcessingFee(grossCents, estimateRate, vatBps);
+      const totalCents = baseCents + BigInt(estimate.totalProcessingFeeCents);
+      if (grossCents === totalCents) return { grossCents, estimate };
+      grossCents = totalCents;
+    }
+    throw new Error('Processing-fee gross-up did not converge to a centavo amount');
+  };
+
+  if (rate.strategy === 'percentage_or_fixed') {
+    const fixedOnlyRate = { ...rate, percentagePpm: 0, strategy: 'percentage_plus_fixed' as const };
+    const fixedOnly = estimateProcessingFee(BigInt(0), fixedOnlyRate, vatBps);
+    const fixedCandidate = baseCents + BigInt(fixedOnly.totalProcessingFeeCents);
+    const fixedCandidateEstimate = estimateProcessingFee(fixedCandidate, rate, vatBps);
+    if (fixedCandidateEstimate.percentageFeeCents <= rate.fixedFeeCents) {
+      return { grossCents: fixedCandidate, estimate: fixedCandidateEstimate };
+    }
+    const percentageCandidate = divideCeiling(baseCents * effectiveRateDenominator, denominator);
+    return converge(percentageCandidate, rate);
+  }
+
+  const fixedGrossNumerator = BigInt(rate.fixedFeeCents) * vatMultiplier * RATE_DENOMINATOR;
+  const grossNumerator = baseCents * effectiveRateDenominator + fixedGrossNumerator;
+  return converge(divideCeiling(grossNumerator, denominator), rate);
+}
+
 export function calculatePaymentFeeQuote(input: PaymentFeeInput, config: PaymentFeeConfig = DEFAULT_PAYMENT_FEE_CONFIG): PaymentFeeQuote {
   const subtotal = requireSafeNonNegativeInteger(input.registrationSubtotalCents, 'Registration subtotal');
   const requestedDiscount = requireSafeNonNegativeInteger(input.discountCents ?? 0, 'Discount');
@@ -158,13 +204,18 @@ export function calculatePaymentFeeQuote(input: PaymentFeeInput, config: Payment
   const basePayable = discountedSubtotal + serviceFee;
   let totalPayable = basePayable;
   const hasPassThroughEstimate = config.allocation === 'customer_pass_through' && Boolean(input.paymentMethod);
+  let selectedProcessingFee: ReturnType<typeof estimateProcessingFee> | null = null;
   if (hasPassThroughEstimate) {
     const method = input.paymentMethod!;
     const rate = config.methods[method];
     if (!config.customerPassThroughEnabled || !rate?.enabled || !rate.customerPassThroughPermitted) {
       throw new Error(`Customer processing-fee pass-through is not permitted for ${method}`);
     }
-    totalPayable += BigInt(estimateProcessingFee(basePayable, rate, vatBps).totalProcessingFeeCents);
+    if (!Number.isSafeInteger(rate.percentagePpm) || rate.percentagePpm < 0) throw new Error(`Invalid percentage rate for ${method}`);
+    requireSafeNonNegativeInteger(rate.fixedFeeCents, `${method} fixed fee`);
+    const grossedUp = estimateGrossedUpProcessingFee(basePayable, rate, vatBps);
+    totalPayable = grossedUp.grossCents;
+    selectedProcessingFee = grossedUp.estimate;
   }
 
   const processingFeeEstimates = (Object.entries(config.methods) as Array<[HostedPaymentMethod, PaymentMethodFeeRate]>)
@@ -172,7 +223,9 @@ export function calculatePaymentFeeQuote(input: PaymentFeeInput, config: Payment
     .map(([method, rate]) => {
       if (!Number.isSafeInteger(rate.percentagePpm) || rate.percentagePpm < 0) throw new Error(`Invalid percentage rate for ${method}`);
       requireSafeNonNegativeInteger(rate.fixedFeeCents, `${method} fixed fee`);
-      const estimate = estimateProcessingFee(basePayable, rate, vatBps);
+      const estimate = hasPassThroughEstimate && input.paymentMethod === method && selectedProcessingFee
+        ? selectedProcessingFee
+        : estimateProcessingFee(basePayable, rate, vatBps);
       return {
         method,
         ...estimate,

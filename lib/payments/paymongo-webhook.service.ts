@@ -18,7 +18,16 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
     return 'ignored';
   }
   const metadata = payment.metadata && typeof payment.metadata === 'object' && !Array.isArray(payment.metadata) ? payment.metadata as Record<string, unknown> : {};
+  const isCheckoutSessionExpired = webhook.status === 'expired' && webhook.eventType.toLowerCase() === 'checkout_session.expired';
+  if (webhook.status !== 'succeeded' && !isCheckoutSessionExpired) {
+    // A failed/cancelled payment attempt does not close a Hosted Checkout
+    // Session. PayMongo lets the participant retry in that same session; only
+    // an explicitly expired session or confirmed Expire API result is terminal.
+    await admin.from('payment_webhook_events').update({ status: 'processed', payment_id: payment.id, registration_id: payment.registration_id, event_id: payment.event_id, organization_id: payment.organization_id, processed_at: new Date().toISOString(), next_retry_at: null, error_message: null }).eq('gateway', 'paymongo').eq('gateway_event_id', webhook.eventId);
+    return 'processed';
+  }
   const passOnFeesRequested = metadata.pass_on_fees_requested === true;
+  const processingFeeIncludedInTotal = metadata.processing_fee_included_in_total === true;
   if (webhook.status === 'succeeded' && !webhook.currency) throw new PermanentWebhookError('Successful payment webhook is missing its currency');
   if (webhook.status === 'succeeded' && webhook.currency?.toUpperCase() !== payment.currency.toUpperCase()) throw new PermanentWebhookError('Webhook currency does not match the payment intent');
   if (webhook.status === 'succeeded' && webhook.amount === undefined) throw new PermanentWebhookError('Successful payment webhook is missing its paid amount');
@@ -26,7 +35,7 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
   if (webhook.status === 'succeeded' && !passOnFeesRequested && webhook.grossAmount !== undefined && Math.round(webhook.grossAmount * 100) !== Math.round(Number(payment.amount_due) * 100)) throw new PermanentWebhookError('Webhook gross amount does not match the payment intent');
   const requestedRegistrationIds = Array.isArray(metadata.registration_ids) ? metadata.registration_ids.filter((id): id is string => typeof id === 'string') : [payment.registration_id];
   const registrationIds = Array.from(new Set([payment.registration_id, ...requestedRegistrationIds]));
-  const { data: groupRegistrations } = await admin.from('registrations').select('id,event_id,user_id,checkout_group_id').in('id', registrationIds).eq('event_id', payment.event_id);
+  const { data: groupRegistrations } = await admin.from('registrations').select('id,event_id,user_id,checkout_group_id,hold_id,status').in('id', registrationIds).eq('event_id', payment.event_id);
   const registration = (groupRegistrations ?? []).find((row) => row.id === payment.registration_id) ?? null;
   if (!registration || (groupRegistrations ?? []).length !== registrationIds.length) throw new PermanentWebhookError('Payment registrations do not match the payment event');
   if (groupRegistrations?.some((row) => row.user_id !== registration.user_id || row.checkout_group_id !== registration.checkout_group_id)) throw new PermanentWebhookError('Grouped registrations do not share the same account and checkout');
@@ -57,6 +66,12 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
     amount_paid: webhook.status === 'succeeded' ? (webhook.grossAmount ?? webhook.amount ?? payment.amount_due) : payment.amount_paid,
     paid_at: webhook.status === 'succeeded' ? (webhook.paidAt && Number.isFinite(Date.parse(webhook.paidAt)) ? new Date(webhook.paidAt).toISOString() : new Date().toISOString()) : payment.paid_at,
     failure_message: webhook.status === 'succeeded' ? null : `Gateway payment ${paymentStatus}`,
+    ...(webhook.status !== 'succeeded' ? { metadata: {
+      ...currentMetadata,
+      gateway_terminal_status: paymentStatus,
+      ...(isCheckoutSessionExpired ? { gateway_terminal_source: 'webhook' } : {}),
+      gateway_terminal_event_id: webhook.eventId,
+    } as Json } : {}),
     ...(webhook.status === 'succeeded' ? { metadata: {
       ...currentMetadata,
       ...(webhook.paymentMethod ? { payment_method: webhook.paymentMethod } : {}),
@@ -77,7 +92,15 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
     const serviceFeeCents = Math.round(Number(storedServiceFee ?? 0) * 100);
     const actualFeeCents = webhook.actualFee === undefined ? null : Math.round(webhook.actualFee * 100);
     const organizerAbsorbs = currentMetadata.fee_allocation === 'organizer_absorbs';
-    const revenueBasisCents = passOnFeesRequested ? orderCents : grossCents;
+    // Legacy native pass-on sessions have a provider-added fee outside the
+    // RaceDeck order amount. New sessions include our estimate in the line-item
+    // total, so exclude the actual provider fee from organizer proceeds while
+    // retaining the immutable estimate for reconciliation.
+    const revenueBasisCents = passOnFeesRequested
+      ? orderCents
+      : processingFeeIncludedInTotal
+        ? Math.max(0, grossCents - (actualFeeCents ?? Math.round(Number(paymentSnapshot.estimated_processing_fee ?? metadata.estimated_processing_fee ?? 0) * 100)))
+        : grossCents;
     const financialSnapshot = {
       gross_amount_paid: grossCents / 100,
       payment_method: webhook.paymentMethod ?? null,
@@ -87,9 +110,9 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
         ? null
         : Math.max(0, revenueBasisCents - serviceFeeCents - (organizerAbsorbs ? actualFeeCents ?? 0 : 0)) / 100,
       racedeck_gross_revenue: serviceFeeCents / 100,
-      racedeck_net_revenue: !passOnFeesRequested && !organizerAbsorbs && actualFeeCents === null
+      racedeck_net_revenue: !passOnFeesRequested && !processingFeeIncludedInTotal && !organizerAbsorbs && actualFeeCents === null
         ? null
-        : (serviceFeeCents - (!passOnFeesRequested && !organizerAbsorbs ? actualFeeCents ?? 0 : 0)) / 100,
+        : (serviceFeeCents - (!passOnFeesRequested && !processingFeeIncludedInTotal && !organizerAbsorbs ? actualFeeCents ?? 0 : 0)) / 100,
       fee_settlement_status: actualFeeCents === null ? 'pending' : 'reconciled',
     };
     Object.assign(update, financialSnapshot);
@@ -101,7 +124,6 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
   // Success events are safe to reapply against the current succeeded state so
   // late signed fee/net details can reconcile without downgrading payment status.
   let statusApplied = false;
-  let shouldConfirmRegistrations = webhook.status === 'succeeded' && payment.status !== 'succeeded';
   for (let attempt = 0; !statusApplied && attempt < 2; attempt += 1) {
     const { data: updatedPayment, error: paymentError } = await admin.from('payments')
       .update(update)
@@ -127,7 +149,6 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
       // Another success event won the race. Continue idempotent confirmation and
       // artifact work for this event, but do not issue another payment update.
       statusApplied = true;
-      shouldConfirmRegistrations = false;
       break;
     }
     if (webhook.status === 'succeeded' && ['partially_refunded', 'refunded'].includes(latestStatus)) {
@@ -178,10 +199,18 @@ export async function processPayMongoWebhook(admin: PaymentAdmin, webhook: Verif
   }
   await admin.from('payment_webhook_events').update({ status: 'processing', payment_id: payment.id, transaction_id: transaction?.id ?? null, registration_id: registration.id, event_id: registration.event_id, organization_id: payment.organization_id }).eq('gateway', 'paymongo').eq('gateway_event_id', webhook.eventId);
   if (webhook.status === 'succeeded') {
-    if (shouldConfirmRegistrations) {
-      for (const member of groupRegistrations ?? []) {
-        const { data: confirmed, error: confirmationError } = await admin.rpc('confirm_registration', { p_registration_id: member.id });
-        if (confirmationError || !confirmed) throw new Error('Payment received but a grouped registration could not be confirmed');
+    for (const member of groupRegistrations ?? []) {
+      // Complete any members left pending by a transient group-confirmation
+      // failure while keeping already-confirmed webhook retries idempotent.
+      if (payment.status !== 'succeeded' || member.status === 'pending_payment') {
+        if (member.status !== 'confirmed') {
+          const { data: confirmed, error: confirmationError } = await admin.rpc('confirm_registration', { p_registration_id: member.id });
+          if (confirmationError || !confirmed) throw new Error('Payment received but a grouped registration could not be confirmed');
+        }
+      }
+      if (member.hold_id) {
+        const { error: holdError } = await admin.from('registration_holds').update({ status: 'converted' }).eq('id', member.hold_id).eq('status', 'active');
+        if (holdError) throw new Error('Payment was confirmed but the registration hold could not be converted');
       }
     }
     await createPostPaymentArtifacts(payment.id);

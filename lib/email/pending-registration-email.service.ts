@@ -46,6 +46,7 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
   });
   const money = (value: unknown) => `PHP ${Math.max(0, Number(value) || 0).toFixed(2)}`;
   const registrationAmount = Number(metadata.category_amount ?? metadata.registration_amount ?? 0);
+  const discountAmount = Number(metadata.discount_amount ?? 0);
   const adminFee = Number(metadata.platform_fee ?? 0);
   const processingFee = Number(metadata.processing_fee ?? 0);
   const deliveryAmount = Number(metadata.delivery_amount ?? 0);
@@ -55,6 +56,7 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
   const expiresAt = payment.expires_at ? new Date(payment.expires_at).toISOString() : null;
   const paymentBreakdown = {
     registration_fee: money(registrationAmount),
+    promotion_discount: discountAmount ? `-${money(discountAmount)}` : null,
     administration_fee: money(adminFee),
     processing_fee: processingFee ? money(processingFee) : null,
     merchandise: merchandiseAmount ? money(merchandiseAmount) : null,
@@ -95,7 +97,7 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
       ...(organization?.contact_phone ? { organizer_phone: organization.contact_phone } : {}),
       ...(additionalNotes ? { additional_notes: additionalNotes } : {}),
     },
-    subject: `Complete your registration - ${event.name}`,
+    subject: `Order Confirmation — Pending Payment: ${event.name}`,
     status: 'queued' as const,
     idempotency_key: `registration-pending:${registration.id}`,
   }));
