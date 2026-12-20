@@ -25,6 +25,8 @@ describe('transactional email templates', () => {
     });
     const html = renderBody(message);
     const text = renderPlainBody(message);
+    expect(html).toContain('<img src="cid:racedeck-logo"');
+    expect(html).not.toContain('>R</span>');
     expect(html).toContain('Dear Alex Runner,');
     expect(html).toContain('Thank you for registering for');
     expect(html).toContain('Unpaid registrations may be automatically cancelled after the specified deadline.');
@@ -49,6 +51,8 @@ describe('transactional email templates', () => {
       payment_breakdown: { registration_fee: 'PHP 900.00', administration_fee: 'PHP 30.00', total: 'PHP 930.00' },
     }, 'data:image/png;base64,AAAA');
     const html = renderBody(message);
+    expect(html).toContain('<img src="cid:racedeck-logo"');
+    expect(html).not.toContain('>R</span>');
     expect(html).toContain('RaceDeck administration fee');
     expect(html).toContain('Total paid');
     expect(html).toContain('table-layout:fixed;border-collapse:collapse');
@@ -67,7 +71,7 @@ describe('transactional email templates', () => {
     expect(html).not.toContain('Review your RaceDeck registration for details.');
     expect(renderPlainBody(message)).not.toContain('Event: City Run');
     expect(html.indexOf('https://assets.example.test/city-run-banner.jpg')).toBeLessThan(html.indexOf('<h1'));
-    expect(html).toContain('<td height="122" style="height:122px;padding:0;overflow:hidden');
+    expect(html).toContain('<td width="640" height="122" style="width:640px;height:122px;padding:0;overflow:hidden');
     expect(html).toContain('width="640" height="122" style="display:block;width:100%;max-width:640px;height:122px;object-fit:cover;object-position:82% 34%');
     expect(html).toContain('object-fit:cover;object-position:82% 34%;transform-origin:82% 34%;transform:scale(1.2768)');
     expect(renderPlainBody(message)).toContain('Alex Runner');

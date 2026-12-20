@@ -19,97 +19,189 @@ vi.mock('@/lib/certificates/certificate-template', () => ({ CertificateTemplate:
 
 import { POST } from '@/app/api/admin/email-delivery/test-send/route';
 
-const event = { id: '123e4567-e89b-42d3-a456-426614174000', name: 'Sample Run', event_date: '2027-03-15', assembly_time: '05:00', start_time: null, venue: 'Bacolod City', banner_url: null, slug: 'sample-run' };
+const event = {
+  id: '123e4567-e89b-42d3-a456-426614174000', organization_id: '223e4567-e89b-42d3-a456-426614174000',
+  name: 'Sample Run', event_date: '2027-03-15', assembly_time: '05:00', start_time: null,
+  venue: 'Bacolod City', banner_url: null, slug: 'sample-run', logo_url: null,
+  banner_position_x: 50, banner_position_y: 50, banner_zoom: 1,
+};
+const templateId = '323e4567-e89b-42d3-a456-426614174000';
+const sampleCustomArt = 'https://supabase.example.test/storage/v1/object/public/certificates/sample.png';
+const savedTemplate = {
+  name: 'Organizer Certificate', certificate_title: 'Finisher Certificate', version: 2,
+  background_asset_reference: 'https://supabase.example.test/storage/v1/object/public/certificates/default.png',
+  event_logo_reference: null, organizer_logo_reference: null, signature_image_reference: null,
+  signatory_name: null, signatory_position: null, certificate_message: null,
+};
+
+let certificateSettings: Record<string, unknown> | null;
+let certificateTemplate: typeof savedTemplate | null;
+
+function query(result: { data: unknown; error: unknown }) {
+  const promise = Promise.resolve(result);
+  const builder: Record<string, unknown> = {};
+  for (const method of ['select', 'eq', 'order', 'limit', 'in', 'or', 'range']) {
+    builder[method] = vi.fn(() => builder);
+  }
+  builder.maybeSingle = vi.fn(() => Promise.resolve(result));
+  builder.then = promise.then.bind(promise);
+  return builder;
+}
 
 function request(body: Record<string, unknown>) {
-  return new Request('http://localhost/api/admin/email-delivery/test-send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return new Request('http://localhost/api/admin/email-delivery/test-send', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  });
+}
+
+async function post(body: Record<string, unknown>) {
+  const response = await POST(request({ event_id: event.id, confirmation: 'SEND ONE TEST EMAIL', ...body }));
+  if (!response) throw new Error('Expected the route to return a response');
+  return { response, body: await response.json() };
+}
+
+function certificateData() {
+  const element = mocks.pdf.mock.calls[0]?.[0] as { props?: { data?: Record<string, unknown> } } | undefined;
+  return element?.props?.data;
 }
 
 describe('admin SES test-send route', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://supabase.example.test');
     vi.stubEnv('RACEDECK_SES_TEST_SEND_ENABLED', 'true');
     vi.stubEnv('SES_TEST_RECIPIENT_EMAIL', 'preview@example.test');
+    certificateSettings = null;
+    certificateTemplate = savedTemplate;
     mocks.auth.mockResolvedValue({ context: { user: { id: 'admin-user' }, internalRoles: ['admin'] } });
     mocks.isConfigured.mockReturnValue(true);
     mocks.send.mockResolvedValue({ messageId: 'ses-preview-id' });
     mocks.qr.mockResolvedValue('data:image/png;base64,cXJjb2Rl');
-    mocks.pdf.mockResolvedValue(Buffer.from('%PDF test')); 
+    mocks.pdf.mockResolvedValue(Buffer.from('%PDF test'));
     mocks.banner.mockResolvedValue(null);
     mocks.renderHtml.mockReturnValue('<html>preview</html>');
     mocks.renderText.mockReturnValue('preview');
+    mocks.auditInsert.mockResolvedValue({ error: null });
     mocks.from.mockImplementation((table: string) => {
-      if (table === 'events') {
-        const query = { select: vi.fn(() => query), eq: vi.fn(() => query), maybeSingle: vi.fn().mockResolvedValue({ data: event, error: null }) };
-        return query;
-      }
-      if (table === 'race_categories') {
-        const query = { select: vi.fn(() => query), eq: vi.fn(() => query), order: vi.fn(() => query), limit: vi.fn(() => query), maybeSingle: vi.fn().mockResolvedValue({ data: { name: '3K', registration_fee: 300 }, error: null }) };
-        return query;
-      }
-      if (table === 'event_reminder_settings') {
-        const query = { select: vi.fn(() => query), eq: vi.fn(() => query), maybeSingle: vi.fn().mockResolvedValue({ data: {
-          id: '223e4567-e89b-42d3-a456-426614174000', event_id: event.id,
-          reminder_key: 'organizer_event_reminder', instructions: 'Please review the organizer reminder details.',
-        }, error: null }) };
-        return query;
-      }
+      if (table === 'events') return query({ data: event, error: null });
+      if (table === 'race_categories') return query({ data: { name: '3K', registration_fee: 300 }, error: null });
+      if (table === 'organizations') return query({ data: { name: 'Sample Organizer', contact_email: null, contact_phone: null }, error: null });
+      if (table === 'event_content_pages' || table === 'race_kit_configs' || table === 'event_reminder_settings' || table === 'event_schedules') return query({ data: [], error: null });
+      if (table === 'event_certificate_settings') return query({ data: certificateSettings, error: null });
+      if (table === 'certificate_templates') return query({ data: certificateTemplate, error: null });
       if (table === 'audit_logs') return { insert: mocks.auditInsert };
       throw new Error(`Unexpected table ${table}`);
     });
-    mocks.auditInsert.mockResolvedValue({ error: null });
   });
 
-  it('sends one confirmed preview only to the configured recipient with a clearly invalid sample ticket PDF', async () => {
-    const response = await POST(request({ event_id: event.id, kind: 'registration_confirmed', confirmation: 'SEND ONE TEST EMAIL', to: 'attacker@example.test' }));
-    if (!response) throw new Error('Expected the route to return a response');
-    const body = await response.json();
+  it('sends a confirmed preview only to the configured recipient with an invalid sample ticket PDF', async () => {
+    const { response, body } = await post({ kind: 'registration_confirmed', to: 'attacker@example.test' });
     expect(response.status).toBe(200);
     expect(body.sent).toBe(true);
     expect(mocks.send).toHaveBeenCalledTimes(1);
     const sent = mocks.send.mock.calls[0][0];
     expect(sent.to).toBe('preview@example.test');
-    expect(sent.subject).toBe(`[TEST] Registration Confirmed – ${event.name}`);
+    expect(sent.subject).toMatch(new RegExp(`^\\[TEST [A-F0-9]{8}\\] Registration Confirmed .*${event.name}$`));
+    expect(sent.attachments.some((attachment: { filename: string; content_id?: string }) => attachment.filename === 'racedecklogo.png' && attachment.content_id === 'racedeck-logo')).toBe(true);
     expect(sent.attachments.some((attachment: { filename: string }) => attachment.filename.includes('TEST-ticket'))).toBe(true);
     expect(sent.attachments.some((attachment: { filename: string }) => attachment.filename === 'registration-qr.png')).toBe(false);
     expect(mocks.auditInsert).toHaveBeenCalledTimes(1);
   });
 
-  it('does not send unless the explicit test-send gate and confirmation are present', async () => {
+  it('blocks sends unless the explicit test-send gate is enabled', async () => {
     vi.stubEnv('RACEDECK_SES_TEST_SEND_ENABLED', 'false');
-    const response = await POST(request({ event_id: event.id, kind: 'registration_confirmed', confirmation: 'SEND ONE TEST EMAIL' }));
-    if (!response) throw new Error('Expected the route to return a response');
+    const { response } = await post({ kind: 'registration_confirmed' });
     expect(response.status).toBe(503);
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('does not depend on production email-suppression migrations for the dedicated one-off SES test recipient', async () => {
-    const response = await POST(request({ event_id: event.id, kind: 'registration_pending', confirmation: 'SEND ONE TEST EMAIL' }));
-    if (!response) throw new Error('Expected the route to return a response');
-    expect(response.status).toBe(200);
-    expect(mocks.send).toHaveBeenCalledTimes(1);
-  });
-
-  it('sends exactly one preview of the selected organizer reminder to the dedicated test recipient', async () => {
-    const response = await POST(request({
-      event_id: event.id, kind: 'reminder', reminder_id: '223e4567-e89b-42d3-a456-426614174000',
-      confirmation: 'SEND ONE TEST EMAIL',
-    }));
-    if (!response) throw new Error('Expected the route to return a response');
+  it('sends a single reminder sample for the selected timing to the configured test recipient', async () => {
+    const { response } = await post({ kind: 'reminder', reminder_days_before: 3 });
     expect(response.status).toBe(200);
     expect(mocks.send).toHaveBeenCalledTimes(1);
     expect(mocks.send.mock.calls[0][0].to).toBe('preview@example.test');
-    expect(mocks.send.mock.calls[0][0].subject).toBe(`[TEST] Reminder: ${event.name}`);
+    expect(mocks.send.mock.calls[0][0].subject).toMatch(/3 days before/);
     expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('reminder');
   });
 
-  it('sends an e-certificate preview with a synthetic PDF attachment only', async () => {
-    const response = await POST(request({ event_id: event.id, kind: 'certificate', confirmation: 'SEND ONE TEST EMAIL' }));
-    if (!response) throw new Error('Expected the route to return a response');
+  it('includes the official inline logo in the pending payment preview email', async () => {
+    const { response } = await post({ kind: 'registration_pending' });
+    expect(response.status).toBe(200);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0][0].attachments.some((attachment: { filename: string; content_id?: string }) => attachment.filename === 'racedecklogo.png' && attachment.content_id === 'racedeck-logo')).toBe(true);
+  });
+
+  it('renders the RaceDeck sample certificate when no saved template exists without issuing a certificate', async () => {
+    const { response } = await post({ kind: 'certificate_default' });
+    expect(response.status).toBe(200);
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    const sent = mocks.send.mock.calls[0][0];
+    expect(sent.attachments).toHaveLength(1);
+    expect(sent.attachments[0].filename).toContain('TEST-certificate');
+    expect(mocks.pdf).toHaveBeenCalledTimes(1);
+    expect(certificateData()).toMatchObject({
+      templateName: 'RaceDeck Sample Certificate',
+      title: 'Certificate of Participation',
+      templateMode: 'default',
+      verification: 'TEST PREVIEW — NOT VALID',
+    });
+    expect(mocks.from).not.toHaveBeenCalledWith('certificates');
+    expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('certificate_default');
+  });
+
+  it('uses the saved production default template and its background for the default certificate preview', async () => {
+    certificateSettings = {
+      template_id: templateId, certificate_title: 'Race Finisher', certificate_type: 'completion',
+      event_logo_reference: null, organizer_logo_reference: null, signature_image_reference: null,
+      signatory_name: null, signatory_position: null, certificate_message: null,
+      sponsor_logo_config: [{ key: 'racedeck_certificate_layout', template_mode: 'default' }],
+    };
+    const { response } = await post({ kind: 'certificate_default' });
+    expect(response.status).toBe(200);
+    expect(certificateData()).toMatchObject({
+      templateName: 'Organizer Certificate', title: 'Race Finisher',
+      templateMode: 'default', backgroundReference: savedTemplate.background_asset_reference,
+    });
+  });
+
+  it('uses the saved custom artwork and custom rendering mode for the custom certificate preview', async () => {
+    certificateSettings = {
+      template_id: templateId, certificate_title: null, certificate_type: 'participation',
+      event_logo_reference: null, organizer_logo_reference: null, signature_image_reference: null,
+      signatory_name: null, signatory_position: null, certificate_message: null,
+      sponsor_logo_config: [{ key: 'racedeck_certificate_layout', template_mode: 'custom', custom_template_reference: sampleCustomArt }],
+    };
+    const { response } = await post({ kind: 'certificate_custom' });
     expect(response.status).toBe(200);
     expect(mocks.send).toHaveBeenCalledTimes(1);
     expect(mocks.send.mock.calls[0][0].attachments).toHaveLength(1);
-    expect(mocks.send.mock.calls[0][0].attachments[0].filename).toContain('TEST-certificate');
-    expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('certificate');
+    expect(certificateData()).toMatchObject({
+      templateName: 'Organizer Certificate', templateMode: 'custom',
+      backgroundReference: sampleCustomArt, verification: 'TEST PREVIEW — NOT VALID',
+    });
+    expect(certificateData()?.hiddenComponents).toContain('certificateTitle');
+    expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('certificate_custom');
+    expect(mocks.from).not.toHaveBeenCalledWith('certificates');
+  });
+
+  it('requires the saved production mode and custom artwork before sending a custom preview', async () => {
+    certificateSettings = {
+      template_id: templateId,
+      sponsor_logo_config: [{ key: 'racedeck_certificate_layout', template_mode: 'custom' }],
+    };
+    const { response } = await post({ kind: 'certificate_custom' });
+    expect(response.status).toBe(409);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('does not preview the default template while the saved production certificate is in custom mode', async () => {
+    certificateSettings = {
+      template_id: templateId,
+      sponsor_logo_config: [{ key: 'racedeck_certificate_layout', template_mode: 'custom', custom_template_reference: sampleCustomArt }],
+    };
+    const { response } = await post({ kind: 'certificate_default' });
+    expect(response.status).toBe(409);
+    expect(mocks.send).not.toHaveBeenCalled();
   });
 });

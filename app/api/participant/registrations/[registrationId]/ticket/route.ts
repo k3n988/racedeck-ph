@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { registrationQrDataUrl } from '@/lib/qr/qr.service';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
+import { getRaceDeckLogoDataUri } from '@/lib/branding/racedeck-logo';
 import { loadSafeEventBannerDataUrl } from '@/lib/invoices/safe-event-banner';
 
 export async function GET(_request: Request, { params }: { params: { registrationId: string } }) {
@@ -42,6 +43,7 @@ export async function GET(_request: Request, { params }: { params: { registratio
       qr: qr.dataUrl,
       bibNumber: bib?.bib_code ?? (bib?.bib_number ? String(bib.bib_number) : undefined),
       banner,
+      racedeckLogo: getRaceDeckLogoDataUri(),
       bannerPositionX: event.banner_position_x,
       bannerPositionY: event.banner_position_y,
       bannerZoom: event.banner_zoom,

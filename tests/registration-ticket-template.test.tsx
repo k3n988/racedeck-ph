@@ -3,6 +3,7 @@ import { Image as PdfImage, pdf } from '@react-pdf/renderer';
 import QRCode from 'qrcode';
 import { describe, expect, it } from 'vitest';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
+import { getRaceDeckLogoDataUri } from '@/lib/branding/racedeck-logo';
 
 function ticketText(node: React.ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -60,6 +61,21 @@ describe('registration ticket PDF', () => {
       participant: 'Alexandra Runner-Dela Cruz with a longer family name', registration: 'REG-2027-1234567890',
       category: 'Half Marathon Challenge', bibNumber: 'B-2027-2048', qr, status: 'CONFIRMED',
     }} />).toBlob();
+    const pdfSource = Buffer.from(await rendered.arrayBuffer()).toString('latin1');
+    expect((pdfSource.match(/\/Type\s*\/Page\b/g) ?? [])).toHaveLength(1);
+  });
+
+  it('embeds the official transparent landscape RaceDeck logo in the ticket footer and keeps one-page output', async () => {
+    const racedeckLogo = getRaceDeckLogoDataUri();
+    const qr = await QRCode.toDataURL('opaque-test-ticket-token');
+    const ticket = RegistrationTicketTemplate({ data: {
+      event: 'City Run', eventDate: 'March 15, 2027', venue: 'City Park', participant: 'Alex Runner',
+      registration: 'REG-2026-123456', category: '5K', qr, racedeckLogo,
+    } });
+
+    expect(racedeckLogo).toMatch(/^data:image\/png;base64,/);
+    expect(findPdfImage(ticket, racedeckLogo)).not.toBeNull();
+    const rendered = await pdf(ticket).toBlob();
     const pdfSource = Buffer.from(await rendered.arrayBuffer()).toString('latin1');
     expect((pdfSource.match(/\/Type\s*\/Page\b/g) ?? [])).toHaveLength(1);
   });

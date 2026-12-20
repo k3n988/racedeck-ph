@@ -11,9 +11,10 @@ import { loadSafeEventBannerDataUrl } from '@/lib/invoices/safe-event-banner';
 import { CertificateTemplate } from '@/lib/certificates/certificate-template';
 import { isSafeCertificateAssetUrl } from '@/lib/certificates/asset-url';
 import { readCertificateLayout } from '@/lib/certificates/layout';
-import { decodeReminderContent } from '@/lib/email/reminder-content';
+import type { CertificateComponentId } from '@/lib/certificates/layout';
 import { buildConfirmationAdditionalNotes } from '@/lib/email/confirmation-notes';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getRaceDeckLogoDataUri, getRaceDeckLogoEmailAttachment } from '@/lib/branding/racedeck-logo';
 
 export const runtime = 'nodejs';
 
@@ -33,10 +34,10 @@ export async function POST(request: Request) {
   }
   if (!isAmazonSesConfigured()) return NextResponse.json({ error: 'Amazon SES is not configured.' }, { status: 503 });
 
-  const body = await request.json().catch(() => null) as { event_id?: unknown; kind?: unknown; reminder_id?: unknown; confirmation?: unknown } | null;
+  const body = await request.json().catch(() => null) as { event_id?: unknown; kind?: unknown; reminder_days_before?: unknown; confirmation?: unknown } | null;
   if (!body || typeof body.confirmation !== 'string' || body.confirmation.trim() !== PREVIEW_CONFIRMATION || typeof body.event_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.event_id)
     || !['registration_pending', 'registration_confirmed', 'reminder', 'certificate_default', 'certificate_custom'].includes(String(body.kind))
-    || (body.kind === 'reminder' && (typeof body.reminder_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.reminder_id)))) {
+    || (body.kind === 'reminder' && (typeof body.reminder_days_before !== 'number' || ![1, 3, 7].includes(body.reminder_days_before)))) {
     return NextResponse.json({ error: 'Choose a valid event and email preview, then confirm the one-message test send.' }, { status: 400 });
   }
 
@@ -49,6 +50,7 @@ export async function POST(request: Request) {
       admin.from('race_categories').select('name,registration_fee').eq('event_id', body.event_id).order('registration_fee').limit(1).maybeSingle(),
     ]);
     if (eventError || !event) return NextResponse.json({ error: 'The selected event could not be loaded.' }, { status: 404 });
+    const { data: organization } = await admin.from('organizations').select('contact_email,contact_phone').eq('id', event.organization_id).maybeSingle();
 
     const kind = body.kind as PreviewKind;
     const reference = `TEST-${randomUUID().slice(0, 8).toUpperCase()}`;
@@ -69,17 +71,8 @@ export async function POST(request: Request) {
       total: `PHP ${(amount + adminFee).toFixed(2)}`,
     };
 
-    let reminderContent: ReturnType<typeof decodeReminderContent> | null = null;
     let organizerAdditionalNotes = '';
-    if (kind === 'reminder') {
-      stage = 'reminder_lookup';
-      const { data: reminder, error: reminderError } = await admin.from('event_reminder_settings')
-        .select('id,event_id,reminder_key,instructions')
-        .eq('id', body.reminder_id as string).eq('event_id', event.id).eq('reminder_key', 'organizer_event_reminder').maybeSingle();
-      if (reminderError || !reminder) return NextResponse.json({ error: 'The selected organizer reminder could not be loaded for this event.' }, { status: 404 });
-      reminderContent = decodeReminderContent(reminder.instructions, event.name);
-    }
-    if (kind === 'registration_confirmed') {
+    if (kind === 'registration_confirmed' || kind === 'registration_pending') {
       const [pagesResult, kitsResult, remindersResult, schedulesResult] = await Promise.all([
         admin.from('event_content_pages').select('page_key,title,content').eq('event_id', event.id),
         admin.from('race_kit_configs').select('race_kit_items(item_name,is_active,details)').eq('event_id', event.id).eq('status', 'active'),
@@ -103,30 +96,46 @@ export async function POST(request: Request) {
         console.error('Test certificate settings lookup failed', settingsError);
         return NextResponse.json({ error: 'Certificate settings could not be loaded. Check the certificate migrations and event setup.' }, { status: 503 });
       }
-      if (!settings?.template_id) return NextResponse.json({ error: 'Choose and save a certificate template for this event before testing e-certificates.' }, { status: 409 });
-
-      const { data: template, error: templateError } = await admin.from('certificate_templates')
-        .select('name,certificate_title,version,background_asset_reference,event_logo_reference,organizer_logo_reference,signature_image_reference,signatory_name,signatory_position,certificate_message')
-        .eq('id', settings.template_id).eq('status', 'active')
-        .or(`is_system_template.eq.true,organization_id.eq.${event.organization_id}`).maybeSingle();
-      if (templateError || !template) {
-        console.error('Test certificate template lookup failed', templateError);
-        return NextResponse.json({ error: 'The saved certificate template is unavailable for this event.' }, { status: 409 });
-      }
-
-      const layout = readCertificateLayout(settings.sponsor_logo_config);
+      const layout = readCertificateLayout(settings?.sponsor_logo_config);
       const customMode = kind === 'certificate_custom';
+      if (customMode && layout.template_mode !== 'custom') {
+        return NextResponse.json({ error: 'Set and save this event to use its custom certificate design before testing it.' }, { status: 409 });
+      }
+      if (!customMode && layout.template_mode === 'custom') {
+        return NextResponse.json({ error: 'This event is currently set to a custom certificate. Switch and save the default design before testing the default certificate.' }, { status: 409 });
+      }
+      if (customMode && !settings?.template_id) {
+        return NextResponse.json({ error: 'Save the event certificate settings and selected template before testing the custom design.' }, { status: 409 });
+      }
       if (customMode && !layout.custom_template_reference) {
         return NextResponse.json({ error: 'Upload and save a custom certificate design in this event’s certificate settings before testing it.' }, { status: 409 });
       }
+
+      let template = {
+        name: 'RaceDeck Sample Certificate', certificate_title: 'Certificate of Participation', version: 1,
+        background_asset_reference: null as string | null, event_logo_reference: null as string | null,
+        organizer_logo_reference: null as string | null, signature_image_reference: null as string | null,
+        signatory_name: null as string | null, signatory_position: null as string | null, certificate_message: null as string | null,
+      };
+      if (settings?.template_id) {
+        const { data: savedTemplate, error: templateError } = await admin.from('certificate_templates')
+          .select('name,certificate_title,version,background_asset_reference,event_logo_reference,organizer_logo_reference,signature_image_reference,signatory_name,signatory_position,certificate_message')
+          .eq('id', settings.template_id).eq('status', 'active')
+          .or(`is_system_template.eq.true,organization_id.eq.${event.organization_id}`).maybeSingle();
+        if (templateError || !savedTemplate) {
+          console.error('Test certificate template lookup failed', templateError);
+          return NextResponse.json({ error: 'The saved certificate template is unavailable for this event.' }, { status: 409 });
+        }
+        template = savedTemplate;
+      }
       const backgroundReference = customMode ? layout.custom_template_reference : layout.background_reference ?? template.background_asset_reference;
-      const eventLogoReference = customMode ? null : settings.event_logo_reference ?? event.logo_url ?? template.event_logo_reference;
-      const organizerLogoReference = customMode ? null : settings.organizer_logo_reference ?? template.organizer_logo_reference;
-      const signatories = layout.signatories.length ? layout.signatories : (settings.signatory_name || settings.signatory_position || settings.signature_image_reference || template.signatory_name || template.signatory_position || template.signature_image_reference ? [{
+      const eventLogoReference = customMode ? null : settings?.event_logo_reference ?? event.logo_url ?? template.event_logo_reference;
+      const organizerLogoReference = customMode ? null : settings?.organizer_logo_reference ?? template.organizer_logo_reference;
+      const signatories = layout.signatories.length ? layout.signatories : (settings?.signatory_name || settings?.signatory_position || settings?.signature_image_reference || template.signatory_name || template.signatory_position || template.signature_image_reference ? [{
         id: 'primary-signatory',
-        name: settings.signatory_name ?? template.signatory_name ?? '',
-        position: settings.signatory_position ?? template.signatory_position ?? '',
-        signature_image_reference: settings.signature_image_reference ?? template.signature_image_reference,
+        name: settings?.signatory_name ?? template.signatory_name ?? '',
+        position: settings?.signatory_position ?? template.signatory_position ?? '',
+        signature_image_reference: settings?.signature_image_reference ?? template.signature_image_reference,
       }] : []);
       if ([backgroundReference, eventLogoReference, organizerLogoReference, ...signatories.map((item) => item.signature_image_reference)].some((reference) => !isSafeCertificateAssetUrl(reference))) {
         return NextResponse.json({ error: 'The saved certificate contains an image from an unapproved storage location.' }, { status: 409 });
@@ -134,29 +143,36 @@ export async function POST(request: Request) {
       certificateRenderData = {
         participant: participantName, event: event.name, category: categoryName, date: eventDate,
         venue: event.venue ?? '', bib: 'TEST', finishTime: '', rank: '', reference,
-        verification: `TEST-${randomUUID()}`, organizer: 'RaceDeck test preview', signature: settings.signatory_name ?? template.signatory_name ?? '',
-        signaturePosition: settings.signatory_position ?? template.signatory_position ?? '',
-        title: settings.certificate_title || template.certificate_title || (settings.certificate_type === 'completion' ? 'Certificate of Completion' : 'Certificate of Participation'),
+        verification: 'TEST PREVIEW — NOT VALID', organizer: 'RaceDeck test preview', signature: settings?.signatory_name ?? template.signatory_name ?? '',
+        signaturePosition: settings?.signatory_position ?? template.signatory_position ?? '',
+        title: settings?.certificate_title || template.certificate_title || (settings?.certificate_type === 'completion' ? 'Certificate of Completion' : 'Certificate of Participation'),
         templateName: template.name, presentation: 'Proudly presented to',
-        recognition: settings.certificate_type === 'completion' ? `For successfully completing ${event.name}` : `For participating in ${event.name}`,
-        message: settings.certificate_message ?? template.certificate_message ?? '',
+        recognition: settings?.certificate_type === 'completion' ? `For successfully completing ${event.name}` : `For participating in ${event.name}`,
+        message: settings?.certificate_message ?? template.certificate_message ?? '',
         eventLogo: eventLogoReference, organizerLogo: organizerLogoReference,
         signatureImage: signatories[0]?.signature_image_reference ?? null,
         signatories, signatoryPositions: layout.signatory_positions,
         templateMode: customMode ? 'custom' : 'default', backgroundReference,
         participantNamePosition: layout.participant_name_position, elementPositions: layout.element_positions,
-        hiddenComponents: layout.hidden_components, contentOverrides: layout.content_overrides,
+        hiddenComponents: customMode
+          ? Array.from(new Set<CertificateComponentId>([...layout.hidden_components, 'eventLogo', 'organizerLogo', 'eventName', 'templateName', 'certificateTitle', 'presentation', 'eventDetails', 'raceResults', 'certificateMessage', 'signatories']))
+          : layout.hidden_components,
+        contentOverrides: layout.content_overrides,
         elementProperties: layout.element_properties,
       };
     }
 
     const testSubjectId = randomUUID().slice(0, 8).toUpperCase();
+    const reminderDaysBefore = kind === 'reminder' ? body.reminder_days_before as number : null;
+    const reminderTimingLabel = reminderDaysBefore === 7 ? 'one week before' : reminderDaysBefore === 3 ? '3 days before' : '1 day before';
+    const reminderSubject = `Reminder: ${event.name} — ${reminderTimingLabel}`;
+    const reminderBody = `This is a RaceDeck reminder email preview for ${event.name}. The event is scheduled for ${eventDate}. This sample represents a reminder sent ${reminderTimingLabel}. Please review your registration for event details.`;
     const subject = kind === 'registration_pending'
       ? `[TEST ${testSubjectId}] Order Confirmation Email for ${event.name}`
       : kind === 'registration_confirmed'
         ? `[TEST ${testSubjectId}] Registration Confirmed – ${event.name}`
         : kind === 'reminder'
-          ? `[TEST ${testSubjectId}] ${reminderContent?.subject ?? `Reminder: ${event.name}`}`
+          ? `[TEST ${testSubjectId}] ${reminderSubject}`
           : `[TEST ${testSubjectId}] E-certificate preview – ${event.name}`;
     const snapshot = kind === 'registration_pending'
       ? {
@@ -165,6 +181,9 @@ export async function POST(request: Request) {
           banner_position_x: event.banner_position_x, banner_position_y: event.banner_position_y, banner_zoom: event.banner_zoom,
           participant_name: participantName, registration_reference: reference, category_name: categoryName,
           payment_breakdown: paymentBreakdown, payment_scope: confirmationScope,
+          ...(organization?.contact_email ? { organizer_email: organization.contact_email } : {}),
+          ...(organization?.contact_phone ? { organizer_phone: organization.contact_phone } : {}),
+          ...(organizerAdditionalNotes ? { additional_notes: organizerAdditionalNotes } : {}),
         }
       : kind === 'registration_confirmed' ? {
           type: kind, body: `Dear ${participantName}, your registration for ${event.name} is officially confirmed. Thank you for completing your payment through RaceDeck PH.`,
@@ -174,15 +193,17 @@ export async function POST(request: Request) {
           payment_reference: 'TEST-PAYMENT-NOT-REAL', payment_amount: amount + adminFee, currency: 'PHP',
           registration_status: 'TEST PREVIEW - NOT VALID', bib_number: 'TEST', payment_breakdown: paymentBreakdown,
           payment_details: { provider: 'PayMongo', channel: 'GCash', reference: 'TEST-PAYMENT-NOT-REAL', amount: amount + adminFee, currency: 'PHP', paid_at: new Date().toLocaleDateString('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }) },
+          ...(organization?.contact_email ? { organizer_email: organization.contact_email } : {}),
+          ...(organization?.contact_phone ? { organizer_phone: organization.contact_phone } : {}),
           ...(organizerAdditionalNotes ? { additional_notes: organizerAdditionalNotes } : {}),
           payment_scope: confirmationScope,
         }
         : kind === 'reminder' ? {
-          type: 'event_reminder', body: reminderContent?.body ?? `Reminder: ${event.name}`,
-          body_format: reminderContent?.body_format ?? 'text', event_name: event.name,
+          type: 'event_reminder', body: reminderBody,
+          body_format: 'text', event_name: event.name,
           event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
           banner_position_x: event.banner_position_x, banner_position_y: event.banner_position_y, banner_zoom: event.banner_zoom,
-          payment_scope: 'TEST PREVIEW ONLY — this organizer-configured reminder was sent once to the dedicated test recipient only.',
+          payment_scope: 'TEST PREVIEW ONLY — this sample reminder was sent once to the dedicated test recipient only.',
         }
           : {
             type: 'certificate_ready', body: `Congratulations! This is a RaceDeck e-certificate preview for ${event.name}. The attached sample certificate is for testing only.`,
@@ -196,6 +217,9 @@ export async function POST(request: Request) {
       rendered_body_reference: null as string | null,
     } as Parameters<typeof renderBody>[0];
     const attachments: Array<{ filename: string; content: string; content_id?: string }> = [];
+    if (kind === 'registration_pending' || kind === 'registration_confirmed') {
+      attachments.push(getRaceDeckLogoEmailAttachment());
+    }
 
     if (kind === 'registration_confirmed') {
       stage = 'sample_ticket_generation';
@@ -203,6 +227,7 @@ export async function POST(request: Request) {
       attachments.push({ filename: `RaceDeck-TEST-ticket-${reference}.pdf`, content: Buffer.from(await renderToBuffer(React.createElement(RegistrationTicketTemplate, { data: {
         event: event.name, eventDate, eventTime, venue: event.venue ?? '', participant: participantName,
         registration: reference, category: categoryName, bibNumber: 'TEST', qr: testQr, banner: bannerData ?? undefined,
+        racedeckLogo: getRaceDeckLogoDataUri(),
         bannerPositionX: event.banner_position_x, bannerPositionY: event.banner_position_y, bannerZoom: event.banner_zoom,
         status: 'TEST PREVIEW - NOT VALID',
       } }) as unknown as React.ReactElement)).toString('base64') });

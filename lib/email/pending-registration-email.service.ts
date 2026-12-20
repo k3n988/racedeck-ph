@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { buildConfirmationAdditionalNotes } from '@/lib/email/confirmation-notes';
 
 type JsonObject = Record<string, unknown>;
 
@@ -22,9 +23,10 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
     ? metadata.registration_ids.filter((id): id is string => typeof id === 'string')
     : [payment.registration_id];
   if (!ids.length) return 0;
-  const [{ data: event, error: eventError }, { data: registrations, error: registrationError }] = await Promise.all([
+  const [{ data: event, error: eventError }, { data: registrations, error: registrationError }, { data: organization }] = await Promise.all([
     admin.from('events').select('id,name,event_date,venue,banner_url,banner_position_x,banner_position_y,banner_zoom,assembly_time,start_time').eq('id', payment.event_id).maybeSingle(),
     admin.from('registrations').select('id,user_id,email,first_name,last_name,registration_number,category_id').in('id', ids).eq('event_id', payment.event_id),
+    admin.from('organizations').select('contact_email,contact_phone').eq('id', payment.organization_id).maybeSingle(),
   ]);
   if (eventError) throw eventError;
   if (registrationError) throw registrationError;
@@ -33,6 +35,15 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
   const { data: categories, error: categoryError } = await admin.from('race_categories').select('id,name').in('id', categoryIds);
   if (categoryError) throw categoryError;
   const categoryById = new Map((categories ?? []).map((category) => [category.id, category.name]));
+  const [pagesResult, kitsResult, remindersResult, schedulesResult] = await Promise.all([
+    admin.from('event_content_pages').select('page_key,title,content').eq('event_id', event.id),
+    admin.from('race_kit_configs').select('race_kit_items(item_name,is_active,details)').eq('event_id', event.id).eq('status', 'active'),
+    admin.from('event_reminder_settings').select('reminder_type,custom_schedule_at,instructions').eq('event_id', event.id).eq('enabled', true),
+    admin.from('event_schedules').select('label,scheduled_at,notes').eq('event_id', event.id),
+  ]);
+  const additionalNotes = buildConfirmationAdditionalNotes({
+    pages: pagesResult.data ?? [], kits: kitsResult.data ?? [], reminders: remindersResult.data ?? [], schedules: schedulesResult.data ?? [],
+  });
   const money = (value: unknown) => `PHP ${Math.max(0, Number(value) || 0).toFixed(2)}`;
   const registrationAmount = Number(metadata.category_amount ?? metadata.registration_amount ?? 0);
   const adminFee = Number(metadata.platform_fee ?? 0);
@@ -80,6 +91,9 @@ export async function queuePendingRegistrationEmails(paymentId: string, checkout
       payment_link: paymentLink,
       payment_deadline: expiresAt,
       currency: payment.currency,
+      ...(organization?.contact_email ? { organizer_email: organization.contact_email } : {}),
+      ...(organization?.contact_phone ? { organizer_phone: organization.contact_phone } : {}),
+      ...(additionalNotes ? { additional_notes: additionalNotes } : {}),
     },
     subject: `Complete your registration - ${event.name}`,
     status: 'queued' as const,

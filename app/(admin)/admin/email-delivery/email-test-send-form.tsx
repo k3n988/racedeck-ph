@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-type PreviewReminder = { id: string; label: string };
-type PreviewEvent = { id: string; name: string; event_date: string; reminders: PreviewReminder[] };
+type PreviewEvent = { id: string; name: string; event_date: string };
 type PreviewKind = 'registration_pending' | 'registration_confirmed' | 'reminder' | 'certificate_default' | 'certificate_custom';
 type SesDiagnostic = {
   awsRequestId: string | null;
@@ -19,7 +18,7 @@ type SesDiagnostic = {
 export default function EmailTestSendForm({ enabled, events }: { enabled: boolean; events: PreviewEvent[] }) {
   const [eventId, setEventId] = useState(events[0]?.id ?? '');
   const [kind, setKind] = useState<PreviewKind>('registration_confirmed');
-  const [reminderId, setReminderId] = useState(events[0]?.reminders[0]?.id ?? '');
+  const [reminderDaysBefore, setReminderDaysBefore] = useState(7);
   const [confirmation, setConfirmation] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ error: boolean; text: string; diagnostic?: SesDiagnostic | null } | null>(null);
@@ -27,7 +26,7 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
 
   useEffect(() => {
     if (!feedback || feedback.error) return;
-    const timeout = window.setTimeout(() => setFeedback(null), 5000);
+    const timeout = window.setTimeout(() => setFeedback(null), 15000);
     return () => window.clearTimeout(timeout);
   }, [feedback]);
 
@@ -38,7 +37,7 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
       const response = await fetch('/api/admin/email-delivery/test-send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_id: eventId, kind, reminder_id: kind === 'reminder' ? reminderId : undefined, confirmation }),
+        body: JSON.stringify({ event_id: eventId, kind, reminder_days_before: kind === 'reminder' ? reminderDaysBefore : undefined, confirmation }),
       });
       const result = await response.json() as { error?: string; sent?: boolean; recipient?: string; message_id?: string; diagnostic?: SesDiagnostic | null };
       if (!response.ok || !result.sent) {
@@ -46,7 +45,10 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
         failure.diagnostic = result.diagnostic;
         throw failure;
       }
-      setFeedback({ error: false, text: 'Test email sent.' });
+      setFeedback({
+        error: false,
+        text: `Amazon SES accepted the test email for ${result.recipient ?? 'the configured recipient'}. This does not confirm inbox delivery. SES message ID: ${result.message_id ?? 'not returned'}. Check Gmail Spam and the SES event destination for delivery status.`,
+      });
       setConfirmation('');
     } catch (error) {
       const failure = error instanceof Error ? error as Error & { diagnostic?: SesDiagnostic | null } : null;
@@ -62,11 +64,7 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
       : events.length === 0 ? <p className="mt-4 text-sm text-slate-600">No event is available to use for the preview.</p>
       : <div className={`mt-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:items-end ${kind === 'reminder' ? 'xl:grid-cols-[minmax(150px,1fr)_minmax(170px,1.1fr)_minmax(170px,1fr)_minmax(230px,1.2fr)_minmax(150px,.8fr)]' : 'xl:grid-cols-[minmax(170px,1fr)_minmax(190px,1.15fr)_minmax(230px,1.2fr)_minmax(160px,.85fr)]'}`}>
         <label className="min-w-0 text-sm font-medium text-slate-700">Event
-          <select value={eventId} onChange={(event) => {
-            const nextEvent = events.find((item) => item.id === event.target.value);
-            setEventId(event.target.value);
-            setReminderId(nextEvent?.reminders[0]?.id ?? '');
-          }} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
+          <select value={eventId} onChange={(event) => setEventId(event.target.value)} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
             {events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}
           </select>
         </label>
@@ -74,22 +72,22 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
           <select value={kind} onChange={(event) => setKind(event.target.value as PreviewKind)} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
             <option value="registration_pending">Registration confirmation (pending payment)</option>
             <option value="registration_confirmed">Registration confirmed + ticket</option>
-            <option value="reminder">Organizer reminder (send one test)</option>
-            <option value="certificate_default">E-certificate — RaceDeck default + sample PDF</option>
-            <option value="certificate_custom">E-certificate — organizer upload + sample PDF</option>
+            <option value="reminder">Reminder (send one test)</option>
+            <option value="certificate_default">E-certificate — default design + sample PDF</option>
+            <option value="certificate_custom">E-certificate — custom upload + sample PDF</option>
           </select>
           {(kind === 'certificate_default' || kind === 'certificate_custom') && <span className="mt-1 block text-xs font-normal text-slate-500">
             {kind === 'certificate_default'
-              ? 'Uses the saved default design with sample participant and event details.'
-              : 'Uses the custom certificate image uploaded and saved in this event’s certificate settings.'}
+              ? 'Renders the saved default certificate design, or a RaceDeck sample template if none is saved. The event must be set to Default design. Sample data only; no certificate is issued.'
+              : 'Renders the event’s saved custom certificate artwork. Save the event in Custom design mode first. Sample data only; no certificate is issued.'}
           </span>}
         </label>
-        {kind === 'reminder' && <label className="min-w-0 text-sm font-medium text-slate-700">Organizer reminder
-          <select value={reminderId} onChange={(event) => setReminderId(event.target.value)} disabled={events.find((item) => item.id === eventId)?.reminders.length === 0} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 disabled:bg-slate-100">
-            {(events.find((item) => item.id === eventId)?.reminders ?? []).map((reminder) => <option key={reminder.id} value={reminder.id}>{reminder.label}</option>)}
-            {(events.find((item) => item.id === eventId)?.reminders.length ?? 0) === 0 && <option value="">No configured reminders</option>}
+        {kind === 'reminder' && <label className="min-w-0 text-sm font-medium text-slate-700">When should it be sent?
+          <select value={reminderDaysBefore} onChange={(event) => setReminderDaysBefore(Number(event.target.value))} className="mt-1 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3">
+            <option value={7}>One week before</option>
+            <option value={3}>3 days before</option>
+            <option value={1}>1 day before</option>
           </select>
-          {(events.find((item) => item.id === eventId)?.reminders.length ?? 0) === 0 && <span className="mt-1 block text-xs text-slate-500">No organizer-configured reminders are available for this event.</span>}
         </label>}
         <div className="min-w-0 text-sm font-medium text-slate-700">
           <label htmlFor="ses-test-confirmation">Type <code>SEND ONE TEST EMAIL</code> to confirm</label>
@@ -98,7 +96,7 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
             Phrase incomplete. Include SEND at the beginning: SEND ONE TEST EMAIL.
           </p>}
         </div>
-        <button type="button" disabled={busy || !eventId || (kind === 'reminder' && !reminderId) || !confirmationMatches} onClick={sendPreview} className="min-h-10 w-full min-w-0 rounded-lg bg-[#f4510b] px-4 font-bold text-white sm:col-span-2 xl:col-span-1 disabled:cursor-not-allowed disabled:opacity-50">
+        <button type="button" disabled={busy || !eventId || !confirmationMatches} onClick={sendPreview} className="min-h-10 w-full min-w-0 rounded-lg bg-[#f4510b] px-4 font-bold text-white sm:col-span-2 xl:col-span-1 disabled:cursor-not-allowed disabled:opacity-50">
           {busy ? 'Sending…' : 'Send one test'}
         </button>
       </div>}

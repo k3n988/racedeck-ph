@@ -37,17 +37,13 @@ export function buildConfirmationAdditionalNotes({
     if (titledAsNotes || customOperationalNotes) add(page.content);
   }
 
-  const locations = new Set<string>();
   for (const kit of kits) for (const item of kit.race_kit_items ?? []) {
     if (item.is_active === false || item.item_name?.trim().toLocaleLowerCase() !== 'race kit claiming') continue;
     const details = isRecord(item.details) ? item.details : {};
-    add(details.description);
-    for (const variant of Array.isArray(details.variants) ? details.variants : []) {
-      const value = typeof variant === 'string' ? variant : variant && typeof variant === 'object' && 'name' in variant ? String(variant.name) : '';
-      if (value.trim()) locations.add(value.trim());
-    }
+    const description = typeof details.description === 'string' ? details.description.trim() : '';
+    // This is form helper copy, not event-authored claiming information.
+    if (description && !/choose a pickup location or delivery/i.test(description)) add(description);
   }
-  if (locations.size) add(`Race kit claiming locations: ${Array.from(locations).join(', ')}.`);
 
   for (const schedule of schedules) {
     if (!/race[ -]?kit|claim(?:ing)?|pick[ -]?up/i.test(schedule.label ?? '')) continue;

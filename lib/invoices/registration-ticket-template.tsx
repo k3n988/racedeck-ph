@@ -1,6 +1,5 @@
 import React from 'react';
-import { Document, Image, Page, Path, StyleSheet, Svg, Text, View } from '@react-pdf/renderer';
-import { pdfBranding } from '@/lib/pdf/branding';
+import { Document, Image, Page, StyleSheet, Text, View } from '@react-pdf/renderer';
 import { resolveBannerFrame } from '@/lib/events/banner-frame';
 
 const styles = StyleSheet.create({
@@ -13,11 +12,7 @@ const styles = StyleSheet.create({
   footer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 5 },
   brandFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   poweredLabel: { marginRight: 6, fontSize: 6.5, color: '#64748b' },
-  brandLockup: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
-  brandIcon: { position: 'relative', width: 28, height: 28, marginRight: 6 },
-  brandR: { position: 'absolute', top: 3, left: 8, color: '#ffffff', fontSize: 17, fontWeight: 700 },
-  brandName: { fontSize: 11, fontWeight: 700, color: '#102b5c' },
-  brandPh: { fontSize: 7, fontWeight: 700, color: '#f4510b' },
+  brandLogo: { width: 108, height: 36, objectFit: 'contain' },
   content: { flexDirection: 'row', paddingTop: 4 },
   details: { flex: 1, paddingRight: 14 },
   eyebrow: { fontSize: 8, color: '#f4510b', letterSpacing: 1, marginBottom: 3 },
@@ -49,6 +44,7 @@ export type RegistrationTicketData = {
   bannerPositionY?: number | null;
   bannerZoom?: number | null;
   status?: string;
+  racedeckLogo?: string;
 };
 
 export function RegistrationTicketTemplate({ data }: { data: RegistrationTicketData }) {
@@ -95,16 +91,9 @@ export function RegistrationTicketTemplate({ data }: { data: RegistrationTicketD
         <Text style={styles.note}>This ticket is for the named participant only. Event entry and race-kit claiming follow the organizer&apos;s event rules. Keep the QR code private.</Text>
         <View style={styles.brandFooter}>
           <Text style={styles.poweredLabel}>Powered by</Text>
-          <View style={styles.brandLockup}>
-            <View style={styles.brandIcon}>
-              <Svg width={28} height={28} viewBox="0 0 40 40">
-                <Path d="M10 0h20c5.523 0 10 4.477 10 10v20c0 5.523-4.477 10-10 10H10C4.477 40 0 35.523 0 30V10C0 4.477 4.477 0 10 0Z" fill="#102b5c" />
-                <Path d="M40 18v12c0 5.523-4.477 10-10 10H18L40 18Z" fill="#f4510b" />
-              </Svg>
-              <Text style={styles.brandR}>R</Text>
-            </View>
-            <Text style={styles.brandName}>{pdfBranding.name}<Text style={styles.brandPh}> PH</Text></Text>
-          </View>
+          {/* PDF images are decorative branding and react-pdf does not expose alt text. */}
+          {/* eslint-disable-next-line jsx-a11y/alt-text */}
+          {data.racedeckLogo ? <Image src={data.racedeckLogo} style={styles.brandLogo} /> : null}
         </View>
       </View>
     </View>

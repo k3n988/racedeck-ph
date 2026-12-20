@@ -9,7 +9,10 @@ describe('buildConfirmationAdditionalNotes', () => {
     });
     expect(result).toContain('Bring your confirmation email.');
     expect(result).toContain('Bring a valid ID.');
-    expect(result).toContain('Race kit claiming locations: Bacolod City, Race Kit Delivery.');
+    expect(result).not.toContain('Available pickup locations');
+    expect(result).not.toContain('Bacolod City');
+    expect(result).not.toContain('Choose a pickup location or delivery');
+    expect(result).not.toContain('Race Kit Delivery');
     expect(result).not.toContain('Welcome runners');
   });
 
