@@ -170,7 +170,7 @@ function ProductImageCarousel({ images, label }: { images: string[]; label: stri
   </div>;
 }
 
-const peso = (amount: number) => `PHP ${Number(amount).toFixed(2)}`;
+const peso = (amount: number) => `₱${Number(amount).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const manilaDateTime = (value: string) => new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 const manilaShortDate = (value: string) => new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", month: "short", day: "2-digit" }).format(new Date(value));
 const manilaEventDate = (value: string) => new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", month: "long", day: "numeric", year: "numeric" }).format(new Date(`${value.slice(0, 10)}T12:00:00+08:00`));
@@ -466,9 +466,9 @@ function RegistrantFields({
               {category.registration_availability === 'not_yet_open' && category.registration_opens_at && <p className="mt-1 text-xs text-slate-600">Opens {manilaDateTime(category.registration_opens_at)} (Manila time)</p>}
             </div>
           </div>
-          <div className="mt-4 pl-8">
+          <div className="mt-2 pl-8">
             <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Inclusions</p>
-            {includedItems.length > 0 ? <ul className="mt-1.5 space-y-1 text-sm text-slate-700">{includedItems.map((item) => <li key={item.id} className="flex items-start gap-2"><span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-orange-500" />{item.item_name}</li>)}</ul> : <p className="mt-1.5 text-sm text-slate-500">No kit inclusions listed for this category.</p>}
+            {includedItems.length > 0 ? <ul className="mt-1.5 space-y-0 text-sm leading-4 text-slate-700">{includedItems.map((item) => <li key={item.id} className="flex items-start gap-2"><span aria-hidden="true" className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-orange-500" />{item.item_name}</li>)}</ul> : <p className="mt-1.5 text-sm text-slate-500">No kit inclusions listed for this category.</p>}
           </div>
         </div>
         <div className="min-w-0 sm:pt-1">
@@ -817,9 +817,25 @@ export default function RegisterPage({
     paymentMethod: enabledMethods.includes(activePaymentMethod) ? feeMethodForCheckout(activePaymentMethod) : undefined,
   }, data.payment_fee_config) : null;
   const serviceFee = feeQuote ? feeQuote.serviceFeeCents / 100 : paidParticipantCount * Number(data.service_fee_per_paid_participant_cents ?? 3000) / 100;
-  const selectedProcessingFeeCents = feeQuote?.processingFeeEstimates.find((estimate) => estimate.method === feeMethodForCheckout(activePaymentMethod) && estimate.includedInParticipantTotal)?.totalProcessingFeeCents ?? 0;
+  const selectedProcessingFeeEstimate = feeQuote?.processingFeeEstimates.find((estimate) => estimate.method === feeMethodForCheckout(activePaymentMethod));
+  const selectedProcessingFeeCents = selectedProcessingFeeEstimate?.totalProcessingFeeCents ?? 0;
   const selectedTotal = feeQuote ? feeQuote.totalPayableCents / 100 : registrationSubtotal + serviceFee;
   const hasPendingPromo = Boolean(promoCode.trim());
+  const registrationSummaryLines: Array<{ categoryId: string; name: string; participantCount: number; unitPrice: number }> = [];
+  for (const registrant of registrants) {
+    const category = data.categories.find((item) => item.id === registrant.categoryId);
+    if (!category) continue;
+    const earlyBird = Boolean(category.early_bird_fee !== null && category.early_bird_fee !== undefined && category.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
+    const unitPrice = Number(earlyBird ? category.early_bird_fee : category.regular_registration_fee ?? category.registration_fee ?? 0);
+    const line = registrationSummaryLines.find((item) => item.categoryId === category.id && item.unitPrice === unitPrice);
+    if (line) line.participantCount += 1;
+    else registrationSummaryLines.push({
+      categoryId: category.id,
+      name: category.distance_km !== null ? `${category.distance_km}K registration` : `${category.name} registration`,
+      participantCount: 1,
+      unitPrice,
+    });
+  }
   const eventAccent = resolveEventAccent(data.event.appearance_settings, bannerTheme);
   const selectedCategories = registrants.map((registrant) => data.categories.find((category) => category.id === registrant.categoryId));
   const selectedCategoriesAvailable = selectedCategories.length > 0 && selectedCategories.every((category) => category && ['open', 'closing_soon'].includes(category.registration_availability));
@@ -1100,15 +1116,15 @@ export default function RegisterPage({
               <aside aria-label="Order summary" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-6">
                 <h3 className="border-b border-slate-200 pb-3 text-xl font-extrabold text-[#071b41]">Order summary</h3>
                 <div className="flex items-center gap-3 border-b border-slate-100 py-3">
-                  {data.event.banner_url && <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-md bg-slate-100"><Image src={data.event.banner_url} alt="" fill sizes="80px" className="object-cover" /></div>}
+                  {data.event.banner_url && <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-md bg-slate-100"><Image src={data.event.banner_url} alt="" fill sizes="80px" unoptimized className="object-cover" /></div>}
                   <div className="min-w-0"><p className="line-clamp-2 text-sm font-bold text-[#071b41]">{data.event.name}</p><p className="mt-1 text-xs text-slate-500">{manilaEventDate(data.event.event_date)}</p></div>
                 </div>
                 <div className="space-y-3 py-4 text-sm text-slate-700">
+                  {registrationSummaryLines.map((line) => <div key={`${line.categoryId}-${line.unitPrice}`} className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">{line.name}</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{line.participantCount} {line.participantCount === 1 ? "participant" : "participants"} × {peso(line.unitPrice)}</p></div>
+                    <span className="shrink-0 whitespace-nowrap text-right font-semibold tabular-nums text-slate-900">{peso(line.unitPrice * line.participantCount)}</span>
+                  </div>)}
                   {registrants.map((registrant, index) => {
-                    const category = data.categories.find((item) => item.id === registrant.categoryId);
-                    const categoryName = category?.distance_km !== null && category?.distance_km !== undefined ? `${category.distance_km}K` : category?.name ?? "Registration";
-                    const earlyBird = Boolean(category?.early_bird_fee !== null && category?.early_bird_fee !== undefined && category?.early_bird_deadline && Date.parse(category.early_bird_deadline) > pricingNow);
-                    const categoryAmount = Number(earlyBird ? category?.early_bird_fee : category?.regular_registration_fee ?? category?.registration_fee ?? 0);
                     const merchandiseChoices = data.merchandise.filter((item) => (registrant.merchandiseSelections[item.id]?.quantity ?? 0) > 0);
                     const selectedKitChoices = data.kits
                       .filter((kit) => kit.category_id === null || kit.category_id === registrant.categoryId)
@@ -1116,30 +1132,33 @@ export default function RegisterPage({
                       .filter((item) => Boolean(registrant.kitSelections[item.id]));
                     const deliveryRate = selectedDeliveryRateFor(registrant);
                     return <Fragment key={registrant.id}>
-                      <div className="flex items-start justify-between gap-3"><span className="min-w-0">{categoryName} registration{registrants.length > 1 ? ` · Participant ${index + 1}` : ""}</span><span className="shrink-0 font-medium text-slate-900">{peso(categoryAmount)}</span></div>
-                      {selectedKitChoices.map((item) => <div key={item.id} className="flex items-start justify-between gap-3"><span className="min-w-0">{item.item_name}{registrants.length > 1 ? ` · Participant ${index + 1}` : ""}</span><span className="shrink-0 text-right font-medium text-slate-900">{registrant.kitSelections[item.id]}</span></div>)}
-                      {deliveryRate && <div className="flex items-start justify-between gap-3"><span className="min-w-0">Race kit delivery · {deliveryRate.name}{registrants.length > 1 ? ` · Participant ${index + 1}` : ""}</span><span className="shrink-0 font-medium text-slate-900">{peso(deliveryRate.price_cents / 100)}</span></div>}
-                      {merchandiseChoices.map((item) => <div key={item.id} className="flex items-start justify-between gap-3"><span className="min-w-0">{item.name} × {registrant.merchandiseSelections[item.id].quantity}</span><span className="shrink-0 font-medium text-slate-900">{peso(item.unit_price * registrant.merchandiseSelections[item.id].quantity)}</span></div>)}
+                      {selectedKitChoices.map((item) => <div key={item.id} className="flex items-start justify-between gap-3"><span className="min-w-0 flex-1 text-slate-600">{item.item_name}{registrants.length > 1 ? ` - Participant ${index + 1}` : ""}</span><span className="shrink-0 whitespace-nowrap text-right text-xs font-medium text-slate-700">{registrant.kitSelections[item.id]}</span></div>)}
+                      {deliveryRate && <div className="flex items-start justify-between gap-3"><span className="min-w-0 flex-1">Race kit delivery - {deliveryRate.name}{registrants.length > 1 ? ` - Participant ${index + 1}` : ""}</span><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(deliveryRate.price_cents / 100)}</span></div>}
+                      {merchandiseChoices.map((item) => <div key={item.id} className="flex items-start justify-between gap-3"><span className="min-w-0 flex-1">{item.name} × {registrant.merchandiseSelections[item.id].quantity}</span><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(item.unit_price * registrant.merchandiseSelections[item.id].quantity)}</span></div>)}
                     </Fragment>;
                   })}
-                  <div className="flex items-start justify-between gap-3"><span>Registration subtotal</span><span className="shrink-0 font-medium text-slate-900">{peso(registrationSubtotal)}</span></div>
-                  {serviceFee > 0 && <div className="flex items-start justify-between gap-3"><span>RaceDeck service fee ({peso(serviceFee / paidParticipantCount)} × {paidParticipantCount} paid {paidParticipantCount === 1 ? "participant" : "participants"})</span><span className="shrink-0 font-medium text-slate-900">{peso(serviceFee)}</span></div>}
-                  {feeQuote?.feeAllocation === "customer_pass_through" && feeQuote.totalPayableIncludesEstimatedProcessingFee && <div className="space-y-1 border-t border-slate-100 pt-3 text-xs leading-5"><div className="flex items-start justify-between gap-3"><span>Estimated {PAYMENT_METHOD_OPTIONS.find((method) => method.id === activePaymentMethod)?.label} processing fee (incl. VAT)</span><span className="shrink-0 font-medium text-slate-900">{peso(selectedProcessingFeeCents / 100)}</span></div><p className="text-slate-500">Includes VAT of {peso((feeQuote.processingFeeEstimates.find((estimate) => estimate.method === feeMethodForCheckout(activePaymentMethod))?.vatCents ?? 0) / 100)}. Final provider charges may vary slightly.</p></div>}
-                  {feeQuote && feeQuote.feeAllocation !== "customer_pass_through" && <p className="border-t border-slate-100 pt-3 text-xs leading-5 text-slate-500">Payment processing fees are covered by {feeQuote.feeAllocation === "organizer_absorbs" ? "the event organizer" : "RaceDeck"}; no processing fee is added to your total.</p>}
+                  {serviceFee > 0 && <div className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3"><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">RaceDeck Service Fee</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{peso(serviceFee / paidParticipantCount)} × {paidParticipantCount} {paidParticipantCount === 1 ? "participant" : "participants"}</p></div><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(serviceFee)}</span></div>}
+                  <div className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3"><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">Payment Processing Fee</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{selectedProcessingFeeEstimate
+                    ? selectedProcessingFeeEstimate.includedInParticipantTotal
+                      ? `Estimated ${PAYMENT_METHOD_OPTIONS.find((method) => method.id === activePaymentMethod)?.label} fee, including VAT. Final provider charges may vary slightly.`
+                      : `Estimated ${PAYMENT_METHOD_OPTIONS.find((method) => method.id === activePaymentMethod)?.label} fee: ${peso(selectedProcessingFeeCents / 100)}; covered by ${feeQuote?.feeAllocation === "organizer_absorbs" ? "the event organizer" : "RaceDeck"}.`
+                    : "No enabled payment fee estimate is available."}</p></div><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{selectedProcessingFeeEstimate?.includedInParticipantTotal ? peso(selectedProcessingFeeCents / 100) : selectedProcessingFeeEstimate ? peso(0) : "—"}</span></div>
                 </div>
                 <section aria-labelledby="promo-code-heading" className="border-t border-slate-200 py-4">
                   <label id="promo-code-heading" htmlFor="registration-promo-code" className="sr-only">Promo code</label>
-                  <div className="flex gap-2"><input id="registration-promo-code" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Promo code" className="min-h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[var(--event-accent)] focus:ring-2 focus:ring-blue-100" /><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="min-h-10 shrink-0 rounded-lg border border-[var(--event-accent)] px-4 text-sm font-semibold text-[var(--event-accent-text)] transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)]">Apply</button></div>
+                  <div className="flex gap-2"><input id="registration-promo-code" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Promo code" className="h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[var(--event-accent)] focus:ring-2 focus:ring-blue-100" /><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="h-11 shrink-0 rounded-lg border border-[var(--event-accent)] px-4 text-sm font-semibold text-[var(--event-accent-text)] transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)]">Apply</button></div>
                   {promoStatus && <p role="status" className="mt-2 text-xs leading-5 text-slate-500">{promoStatus}</p>}
                 </section>
-                <div className="flex items-center justify-between gap-3 border-t border-slate-200 py-4 text-xl font-extrabold text-[#071b41]"><span>{hasPendingPromo ? "Estimated total before promo" : "Total due"}</span><span className="text-[var(--event-accent-text)]">{peso(selectedTotal)}</span></div>
-                {hasPendingPromo && <p className="-mt-3 text-xs leading-5 text-slate-500">Promo code validation happens when secure checkout starts; this estimate does not include a discount.</p>}
-                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="hidden min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:inline-flex"><LockKeyhole className="h-5 w-5" aria-hidden="true" />{busy ? "Preparing secure checkout..." : hasPendingPromo ? "Pay · promo pending" : `Pay ${peso(selectedTotal)}`}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>}
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200 py-4 text-xl font-extrabold text-[#071b41]"><span>Total payable</span><span className="shrink-0 whitespace-nowrap text-right tabular-nums text-[var(--event-accent-text)]">{peso(selectedTotal)}</span></div>
+                {hasPendingPromo && <p className="-mt-3 text-xs leading-5 text-slate-500">The promo code will be validated in secure checkout; the displayed total is before any verified discount.</p>}
+                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="hidden min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:inline-flex"><LockKeyhole className="h-5 w-5" aria-hidden="true" />{busy ? "Preparing secure checkout..." : `Pay ${peso(selectedTotal)}`}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>}
+                {data.available_payment_methods.length > 0 && <p className="mt-2 hidden text-center text-xs text-slate-500 sm:block">Secure payment powered by PayMongo</p>}
                 <button type="button" onClick={() => { setStep(3); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} disabled={busy || registrationSaved} className="mt-3 min-h-9 w-full text-center text-sm font-semibold text-[var(--event-accent-text)] transition hover:underline disabled:cursor-not-allowed disabled:opacity-50">← Back to review</button>
               </aside>
             </section>}
             {step === 4 && !registrationSaved && <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 pt-3 shadow-[0_-8px_24px_rgba(15,23,42,0.12)] backdrop-blur sm:hidden" style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))" }}>
-              <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"><LockKeyhole className="h-5 w-5" aria-hidden="true" />{busy ? "Preparing secure checkout..." : hasPendingPromo ? "Pay · promo pending" : `Pay ${peso(selectedTotal)}`}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>
+              <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"><LockKeyhole className="h-5 w-5" aria-hidden="true" />{busy ? "Preparing secure checkout..." : `Pay ${peso(selectedTotal)}`}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>
+              {data.available_payment_methods.length > 0 && <p className="mt-1 text-center text-xs text-slate-500">Secure payment powered by PayMongo</p>}
             </div>}
             {step === 2 ? <div className="mx-auto flex w-full max-w-5xl flex-col-reverse items-stretch gap-3 sm:flex-row sm:items-center sm:justify-start">
               <button type="button" onClick={() => { setStep(1); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-slate-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-slate-600 sm:w-auto"><span aria-hidden="true">←</span> Back</button>

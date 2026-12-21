@@ -303,7 +303,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
             {pathname === '/organizer/dashboard' && dashboardControls}
             {pathname === '/organizer/reports' && <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2" aria-label="Reports toolbar">
               {reportsControls}
-              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 self-end whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
+              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex h-16 w-[220px] max-w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
             </div>}
             {headerAction && <div className={`${pathname === '/organizer/organization' ? 'mr-auto min-w-0 flex-1' : 'ml-auto'} flex items-center`}>{headerAction}</div>}
 
