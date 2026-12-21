@@ -17,6 +17,9 @@ const geistMono = localFont({
 export const metadata: Metadata = {
   title: "RaceDeck",
   description: "Race registration and event operations",
+  icons: {
+    icon: "/racedecklogo.png",
+  },
 };
 
 export default function RootLayout({
