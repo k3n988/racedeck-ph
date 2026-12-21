@@ -2,11 +2,11 @@ import { NextResponse } from 'next/server';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { calculateEventReportFinancials, SUCCESSFUL_EVENT_REPORT_PAYMENT_STATUSES } from '@/lib/reports/event-report-financials';
 
 const PAGE_SIZE = 1000;
 const registrationStatuses = new Set(['pending_payment', 'confirmed', 'cancelled', 'transferred', 'refunded', 'expired']);
 const paymentStatuses = new Set(['pending', 'processing', 'succeeded', 'failed', 'cancelled', 'partially_refunded', 'refunded', 'expired']);
-const successfulPaymentStatuses = new Set(['succeeded', 'partially_refunded', 'refunded']);
 const csvCell = (value: unknown) => {
   const text = String(value ?? '');
   const safe = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
@@ -15,7 +15,7 @@ const csvCell = (value: unknown) => {
 
 type JsonRecord = Record<string, unknown>;
 type ReportRegistration = { id: string; category_id: string | null; status: string; created_at: string };
-type ReportPayment = { id: string; registration_id: string; amount_paid: number | string; amount_refunded: number | string; status: string; metadata: unknown; created_at: string; registration_subtotal?: number | string | null; racedeck_service_fee?: number | string | null; fee_configuration_version?: number | null; actual_processing_fee?: number | string | null; actual_net_amount?: number | string | null; gross_amount_paid?: number | string | null; organizer_payable_amount?: number | string | null; racedeck_net_revenue?: number | string | null; fee_settlement_status?: string | null };
+type ReportPayment = { id: string; registration_id: string; amount_paid: number | string; amount_refunded: number | string; status: string; metadata: unknown; created_at: string; registration_subtotal?: number | string | null; discount_amount?: number | string | null; racedeck_service_fee?: number | string | null; fee_configuration_version?: number | null; actual_processing_fee?: number | string | null; actual_net_amount?: number | string | null; gross_amount_paid?: number | string | null; organizer_payable_amount?: number | string | null; racedeck_net_revenue?: number | string | null; fee_settlement_status?: string | null };
 type ReportCategory = { id: string; name: string; max_slots: number | null; confirmed_count: number };
 type RefundRow = { payment_id: string; amount: number | string; status: string; created_at: string; processed_at: string | null };
 type FeeRow = { payment_id: string; fee_type: string; amount: number | string; status: string; created_at: string; collected_at: string | null };
@@ -155,7 +155,7 @@ export async function GET(request: Request, { params }: { params: { eventId: str
   if (registrationStatus) registrationsQuery = registrationsQuery.eq('status', registrationStatus as never);
   registrationsQuery = dateFilter(registrationsQuery, from, to).order('created_at').order('id');
 
-  let paymentsQuery = admin.from('payments').select('id,registration_id,amount_paid,amount_refunded,status,metadata,created_at,registration_subtotal,racedeck_service_fee,fee_configuration_version,actual_processing_fee,actual_net_amount,gross_amount_paid,organizer_payable_amount,racedeck_net_revenue,fee_settlement_status')
+  let paymentsQuery = admin.from('payments').select('id,registration_id,amount_paid,amount_refunded,status,metadata,created_at,registration_subtotal,discount_amount,racedeck_service_fee,fee_configuration_version,actual_processing_fee,actual_net_amount,gross_amount_paid,organizer_payable_amount,racedeck_net_revenue,fee_settlement_status')
     .eq('event_id', params.eventId).eq('organization_id', auth.event.organization_id);
   if (paymentStatus) paymentsQuery = paymentsQuery.eq('status', paymentStatus as never);
   paymentsQuery = dateFilter(paymentsQuery, from, to).order('created_at').order('id');
@@ -222,7 +222,7 @@ export async function GET(request: Request, { params }: { params: { eventId: str
   const currentConfirmed = allCategories.reduce((sum, category) => sum + Number(category.confirmed_count ?? 0), 0);
   const categoryReport = categoryRows.map((category) => {
     const rows = registrationRows.filter((row) => row.category_id === category.id);
-    const categoryPaymentRows = reportPaymentRows.filter((payment) => successfulPaymentStatuses.has(payment.status) && registrationById.get(payment.registration_id)?.category_id === category.id);
+    const categoryPaymentRows = reportPaymentRows.filter((payment) => SUCCESSFUL_EVENT_REPORT_PAYMENT_STATUSES.has(payment.status) && registrationById.get(payment.registration_id)?.category_id === category.id);
     return {
       id: category.id,
       name: category.name,
@@ -246,19 +246,14 @@ export async function GET(request: Request, { params }: { params: { eventId: str
     };
   });
 
-  const successfulPayments = reportPaymentRows.filter((payment) => successfulPaymentStatuses.has(payment.status));
-  const grossSalesCents = successfulPayments.reduce((sum, payment) => {
-    const metadata = metadataRecord(payment.metadata);
-    const registrationSubtotal = payment.fee_configuration_version == null
-      ? metadata.registration_amount ?? payment.registration_subtotal ?? payment.amount_paid
-      : payment.registration_subtotal ?? payment.amount_paid;
-    return sum + cents(registrationSubtotal);
-  }, 0);
+  const successfulPayments = reportPaymentRows.filter((payment) => SUCCESSFUL_EVENT_REPORT_PAYMENT_STATUSES.has(payment.status));
   const paidTotalCents = successfulPayments.reduce((sum, payment) => sum + cents(payment.gross_amount_paid ?? payment.amount_paid), 0);
-  const successfulPaymentIds = new Set(successfulPayments.map((payment) => payment.id));
-  const successfulRegistrationIds = new Set(successfulPayments.map((payment) => payment.registration_id));
-  const refundRows = refunds.filter((refund) => successfulPaymentIds.has(refund.payment_id) && refund.status === 'succeeded' && inDateRange(refund.processed_at ?? refund.created_at, from, to));
-  const refundTotalCents = refundRows.reduce((sum, refund) => sum + cents(refund.amount), 0);
+  const refundRows = refunds.filter((refund) => refund.status === 'succeeded' && inDateRange(refund.processed_at ?? refund.created_at, from, to));
+  const eventFinancials = calculateEventReportFinancials(successfulPayments, promos, refundRows);
+  const grossSalesCents = cents(eventFinancials.gross_registration_sales);
+  const discountCents = cents(eventFinancials.discounts);
+  const refundTotalCents = cents(eventFinancials.refunds);
+  const netRevenueCents = cents(eventFinancials.net_organizer_revenue);
   const feeRows = fees.filter((fee) => ['accrued', 'collected'].includes(fee.status) && inDateRange(fee.collected_at ?? fee.created_at, from, to));
   const feeByPaymentAndType = new Map<string, number>();
   for (const fee of feeRows) {
@@ -278,21 +273,6 @@ export async function GET(request: Request, { params }: { params: { eventId: str
     return sum + (payment.actual_processing_fee !== null && payment.actual_processing_fee !== undefined
       ? cents(payment.actual_processing_fee)
       : recordedFee ?? cents(metadataRecord(payment.metadata).processing_fee));
-  }, 0);
-  const discountCents = promos.filter((promo) => promo.status === 'applied' && (promo.payment_id ? successfulPaymentIds.has(promo.payment_id) : successfulRegistrationIds.has(promo.registration_id)))
-    .reduce((sum, promo) => sum + cents(promo.discount_amount), 0);
-  const netRevenueCents = successfulPayments.reduce((sum, payment) => {
-    if (payment.organizer_payable_amount !== null && payment.organizer_payable_amount !== undefined) {
-      return sum + Math.max(0, cents(payment.organizer_payable_amount) - cents(payment.amount_refunded));
-    }
-    const metadata = metadataRecord(payment.metadata);
-    const serviceFee = payment.fee_configuration_version == null
-      ? cents(metadata.platform_fee ?? payment.racedeck_service_fee)
-      : cents(payment.racedeck_service_fee);
-    const processing = metadata.fee_allocation === 'organizer_absorbs'
-      ? payment.actual_processing_fee !== null && payment.actual_processing_fee !== undefined ? cents(payment.actual_processing_fee) : cents(metadata.processing_fee)
-      : 0;
-    return sum + Math.max(0, cents(payment.amount_paid) - cents(payment.amount_refunded) - serviceFee - processing);
   }, 0);
   const racedeckNetRevenueCents = successfulPayments.reduce((sum, payment) => {
     if (payment.racedeck_net_revenue !== null && payment.racedeck_net_revenue !== undefined) return sum + cents(payment.racedeck_net_revenue);
@@ -389,7 +369,7 @@ export async function GET(request: Request, { params }: { params: { eventId: str
         ['RaceDeck service fees', report.financial.racedeck_service_fees],
         ['Actual processing fees', report.financial.actual_processing_fees],
         ['RaceDeck net revenue', report.financial.racedeck_net_revenue],
-        ['Net organizer revenue', report.financial.net_organizer_revenue],
+        ['Net revenue', report.financial.net_organizer_revenue],
         ['Successful payments', report.financial.payments.successful],
       ] : [],
       [],

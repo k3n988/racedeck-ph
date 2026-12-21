@@ -3,6 +3,7 @@ import { ArrowRight, CalendarDays, MapPin } from 'lucide-react';
 import ResultsTable from './results-table';
 import { getHomepagePublicEvents, getPublicEventWinnerGroups, type PublicEventCard } from '@/lib/public/events';
 import { EventResultsShowcase } from '@/components/public/event-results-showcase';
+import { EventDateBadge } from '@/components/public/event-date-badge';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,8 @@ function FinishedEventCard({ event }: { event: PublicEventCard }) {
 
   return (
     <article className="flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-      <div className="aspect-[16/9] overflow-hidden bg-slate-100">
+      <div className="relative isolate aspect-[16/9] overflow-hidden bg-slate-100">
+        <EventDateBadge date={event.event_date} />
         {event.banner_url
           ? <img src={event.banner_url} alt={`${event.name} event poster`} loading="lazy" className="h-full w-full object-cover" />
           : <div className="grid h-full place-items-center bg-gradient-to-br from-[#09204a] to-orange-700"><span className="text-xs font-bold uppercase tracking-[0.18em] text-white">RaceDeck PH</span></div>}

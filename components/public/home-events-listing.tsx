@@ -3,20 +3,12 @@ import { CalendarDays, MapPin } from 'lucide-react';
 import type { HomepagePublicEventsResult, PublicEventCard } from '@/lib/public/events';
 import { RetryButton } from '@/components/public/retry-button';
 import { EventAccentAction } from '@/components/public/event-accent-action';
+import { EventDateBadge } from '@/components/public/event-date-badge';
 
 function formatEventDate(value: string) {
   const date = new Date(`${value.slice(0, 10)}T00:00:00+08:00`);
   if (Number.isNaN(date.getTime())) return 'Date to be announced';
   return new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'Asia/Manila' }).format(date);
-}
-
-function getCalendarDate(value: string) {
-  const date = new Date(`${value.slice(0, 10)}T00:00:00+08:00`);
-  if (Number.isNaN(date.getTime())) return null;
-  return {
-    month: new Intl.DateTimeFormat('en-PH', { month: 'short', timeZone: 'Asia/Manila' }).format(date).toUpperCase(),
-    day: new Intl.DateTimeFormat('en-PH', { day: 'numeric', timeZone: 'Asia/Manila' }).format(date),
-  };
 }
 
 function EventActions({ event }: { event: PublicEventCard }) {
@@ -36,15 +28,11 @@ function EventCard({ event }: { event: PublicEventCard }) {
   const categories = Array.from(new Set(event.category_labels
     .flatMap(({ distance_km }) => distance_km === null ? [] : [`${distance_km}K`])));
   const visibleCategories = categories.slice(0, 3);
-  const calendarDate = getCalendarDate(event.event_date);
 
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded border border-slate-200 bg-white shadow-sm transition duration-200 hover:-translate-y-1 hover:shadow-lg">
       <div className="relative isolate aspect-[16/9] w-full overflow-hidden rounded-t bg-gradient-to-br from-[#09204a] via-[#163c70] to-orange-700">
-        {calendarDate && <div aria-hidden="true" className="absolute left-3 top-3 z-20 w-12 overflow-hidden rounded-xl bg-white text-center shadow-sm ring-1 ring-black/10 sm:w-14">
-          <span className="block bg-orange-600 px-1 py-1 text-[9px] font-extrabold tracking-[0.1em] text-white sm:text-[10px]">{calendarDate.month}</span>
-          <span className="flex min-h-9 items-center justify-center px-1 text-xl font-black leading-none text-[#0a234b] sm:text-2xl">{calendarDate.day}</span>
-        </div>}
+        <EventDateBadge date={event.event_date} />
         {event.banner_url ? <>
           <img
             src={event.banner_url}

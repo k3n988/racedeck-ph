@@ -1,7 +1,9 @@
 'use client';
 
 import { ToastFeedback } from '@/components/toast-feedback';
-import Link from 'next/link';
+import { BadgeCheck, Clock3, CircleDollarSign, ClipboardList, Percent, RotateCcw, Wallet } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { EventReportKpiCard } from '@/components/organizer/event-report-kpi-card';
 import { useCallback, useEffect, useState } from 'react';
 
 type Report = {
@@ -15,6 +17,7 @@ type Report = {
 };
 
 const money = (value: number) => `₱${value.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+type ReportKpi = { label: string; value: string; definition: string; icon: LucideIcon; href?: string; valueTone?: string };
 
 function trendLabel(value: string, unit: 'day' | 'week' | 'month') {
   const date = new Date(`${value}T12:00:00+08:00`);
@@ -103,16 +106,17 @@ export default function OrganizerEventReportsPage({ params }: { params: { eventI
   if (!report && error) return <main className="min-h-full bg-[#f4f6fa] px-4 py-6 sm:px-6 lg:px-8"><div className="mx-auto max-w-7xl space-y-4"><ToastFeedback message={String(error)} tone="auto"><div className="flex flex-wrap items-center justify-between gap-3"><span>{error}</span><button type="button" onClick={() => void load()} className="shrink-0 font-semibold underline underline-offset-2">Try again</button></div></ToastFeedback></div></main>;
   if (!report) return null;
 
-  const cards = [
-    { label: 'Registrations', value: report.summary.total_registrations.toLocaleString(), detail: report.summary.total_registrations === 0 ? 'No registrations yet' : 'Total event registrations' },
-    { label: 'Confirmed', value: report.summary.confirmed_registrations.toLocaleString(), detail: report.summary.confirmed_registrations === 0 ? 'No confirmed participants yet' : 'Confirmed participants' },
-    { label: 'Pending payment', value: report.summary.pending_payment_registrations.toLocaleString(), detail: report.summary.pending_payment_registrations === 0 ? 'No registrations awaiting payment' : 'Awaiting participant payment', href: `/organizer/events/${params.eventId}/registrations` },
-    ...(report.financial ? [
-      { label: 'Net organizer revenue', value: money(report.financial.net_organizer_revenue), detail: 'After refunds and fees' },
-      { label: 'Discounts', value: money(report.financial.discounts), detail: 'Applied to registrations' },
-      { label: 'Refunds', value: money(report.financial.refunds), detail: 'Payments returned to participants' },
-    ] : []),
+  const registrationCards: ReportKpi[] = [
+    { label: 'Total Registrations', value: report.summary.total_registrations.toLocaleString(), definition: 'Total registration records within this event.', icon: ClipboardList },
+    { label: 'Confirmed', value: report.summary.confirmed_registrations.toLocaleString(), definition: 'Successfully confirmed registrations.', icon: BadgeCheck, valueTone: 'text-emerald-700' },
+    { label: 'Pending Payment', value: report.summary.pending_payment_registrations.toLocaleString(), definition: 'Active registrations awaiting payment. Expired and cancelled registrations are excluded.', icon: Clock3, valueTone: 'text-amber-700', href: `/organizer/events/${params.eventId}/registrations?status=pending_payment&page=1` },
   ];
+  const financialCards: ReportKpi[] = report.financial ? [
+    { label: 'Gross Sales', value: money(report.financial.gross_registration_sales), definition: 'Successful organizer registration payments after discounts and before refunds. Excludes RaceDeck administration and separately charged processing fees.', icon: CircleDollarSign },
+    { label: 'Net Revenue', value: money(report.financial.net_organizer_revenue), definition: 'Gross registration sales after completed refunds and applicable organizer-borne deductions. Discounts are already reflected in paid amounts.', icon: Wallet },
+    { label: 'Discounts', value: money(report.financial.discounts), definition: 'Discounts applied to successfully paid registrations. These are not deducted again from Net Revenue.', icon: Percent },
+    { label: 'Refunds', value: money(report.financial.refunds), definition: 'Completed refunds attributable to the organizer’s registration revenue, excluding fee amounts beyond the organizer-attributable payment amount.', icon: RotateCcw, valueTone: 'text-rose-700' },
+  ] : [];
 
   return <main className="min-h-full bg-[#f4f6fa] px-4 py-6 sm:px-6 lg:px-8" aria-busy={loading}>
     <div className="mx-auto max-w-7xl space-y-6">
@@ -124,18 +128,23 @@ export default function OrganizerEventReportsPage({ params }: { params: { eventI
       {error && <ToastFeedback message={String(error)} tone="auto"><div className="flex flex-wrap items-center justify-between gap-3"><span>{error}</span><button type="button" onClick={() => void load()} className="shrink-0 font-semibold underline underline-offset-2">Refresh report</button></div></ToastFeedback>}
       {loading && <p role="status" className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">Updating report…</p>}
 
-      <section aria-label="Report summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-        {cards.map((card) => <article key={card.label} className="min-h-28 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="flex min-h-8 items-start justify-between gap-2"><p className="text-xs font-semibold leading-4 text-slate-500">{card.label}</p>{'href' in card && card.href && <Link href={card.href} aria-label={`View registrations for ${report.event.name}`} className="shrink-0 rounded px-1 text-[11px] font-bold text-orange-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500">View</Link>}</div>
-          <p className="mt-1 break-words text-xl font-extrabold leading-6 tracking-tight text-[#071b41]">{card.value}</p>
-          <p className="mt-1 min-h-8 text-[11px] leading-4 text-slate-500">{card.detail}</p>
-        </article>)}
+      <section aria-labelledby="registration-overview-title" className="space-y-3">
+        <h2 id="registration-overview-title" className="text-base font-bold text-[#071b41]">Registration Overview</h2>
+        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-3">
+          {registrationCards.map((card) => <EventReportKpiCard key={card.label} {...card} />)}
+        </div>
       </section>
+      {financialCards.length > 0 && <section aria-labelledby="financial-overview-title" className="space-y-3">
+        <h2 id="financial-overview-title" className="text-base font-bold text-[#071b41]">Financial Overview</h2>
+        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
+          {financialCards.map((card) => <EventReportKpiCard key={card.label} {...card} />)}
+        </div>
+      </section>}
       <RegistrationTrendPanel trend={report.registration_trend} />
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-100 px-5 py-4 sm:px-6"><h2 className="text-lg font-bold text-[#071b41]">Category performance</h2><p className="mt-1 text-sm text-slate-600">Registration counts reflect all event activity; capacity reflects the event setup.</p></div>
-        {report.category_performance.length === 0 ? <p className="px-5 py-8 text-center text-sm text-slate-600">No categories are configured for this event.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3">Category</th><th className="px-5 py-3">Registrations</th><th className="px-5 py-3">Confirmed</th><th className="px-5 py-3">Capacity</th><th className="px-5 py-3">Available</th>{report.financial && <th className="px-5 py-3">Gross sales</th>}</tr></thead><tbody className="divide-y divide-slate-100">{report.category_performance.map((category) => <tr key={category.id} className="text-slate-700 hover:bg-slate-50/70"><td className="px-5 py-3.5 font-semibold text-[#071b41]">{category.name}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.registrations.toLocaleString()}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.confirmed.toLocaleString()}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.capacity?.toLocaleString() ?? 'Unlimited'}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.available?.toLocaleString() ?? '—'}</td>{report.financial && <td className="whitespace-nowrap px-5 py-3.5">{money(category.gross_sales)}</td>}</tr>)}</tbody></table></div>}
+        {report.category_performance.length === 0 ? <p className="px-5 py-8 text-center text-sm text-slate-600">No categories are configured for this event.</p> : <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3">Category</th><th className="px-5 py-3">Registrations</th><th className="px-5 py-3">Confirmed</th><th className="px-5 py-3">Capacity</th><th className="px-5 py-3">Available</th>{report.financial && <th className="px-5 py-3">Gross registration sales</th>}</tr></thead><tbody className="divide-y divide-slate-100">{report.category_performance.map((category) => <tr key={category.id} className="text-slate-700 hover:bg-slate-50/70"><td className="px-5 py-3.5 font-semibold text-[#071b41]">{category.name}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.registrations.toLocaleString()}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.confirmed.toLocaleString()}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.capacity?.toLocaleString() ?? 'Unlimited'}</td><td className="px-5 py-3.5 font-semibold tabular-nums text-[#071b41]">{category.available?.toLocaleString() ?? '—'}</td>{report.financial && <td className="whitespace-nowrap px-5 py-3.5">{money(category.gross_sales)}</td>}</tr>)}</tbody></table></div>}
       </section>
 
     </div>
