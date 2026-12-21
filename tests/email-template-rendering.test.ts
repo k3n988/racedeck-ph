@@ -15,6 +15,12 @@ function email(type: string, snapshot: Record<string, unknown>, renderedBodyRefe
 }
 
 describe('transactional email templates', () => {
+  it('keeps event reminders in the shared plain-text rendering without HTML decoration', () => {
+    const reminder = 'Dear Alex Runner,\n\nPlease review your event details.\n\nEvent: City Run\nDate: March 15, 2027';
+    const message = email('race_reminder', { type: 'event_reminder', rendered_text: reminder });
+    expect(renderPlainBody(message)).toBe(reminder);
+  });
+
   it('renders a pending registration summary with a payment link but no QR ticket', () => {
     const message = email('registration_pending_payment', {
       type: 'registration_pending', body: 'Registration received.', participant_name: 'Alex Runner',

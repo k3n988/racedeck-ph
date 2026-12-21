@@ -15,7 +15,7 @@ export type SesEmailInput = {
   to: string;
   subject: string;
   text: string;
-  html: string;
+  html?: string;
   attachments?: SesAttachment[];
 };
 
@@ -55,6 +55,10 @@ function textPart(contentType: string, value: string): string {
   return [`Content-Type: ${contentType}; charset=UTF-8`, 'Content-Transfer-Encoding: base64', '', base64Lines(value)].join('\r\n');
 }
 
+function mimePart(contentType: string, body: string, encoded: boolean): string {
+  return [`Content-Type: ${contentType}`, ...(encoded ? ['Content-Transfer-Encoding: base64'] : []), '', body].join('\r\n');
+}
+
 function buildRawMime(input: SesEmailInput, sender: string): Uint8Array {
   const messageBoundary = `rd_${randomUUID().replace(/-/g, '')}`;
   const alternativeBoundary = `${messageBoundary}_alt`;
@@ -63,16 +67,17 @@ function buildRawMime(input: SesEmailInput, sender: string): Uint8Array {
   const inlineAttachments = (input.attachments ?? []).filter((attachment) => attachment.content_id);
   const fileAttachments = (input.attachments ?? []).filter((attachment) => !attachment.content_id);
 
-  let contentType = `multipart/alternative; boundary="${alternativeBoundary}"`;
-  let body = [
+  const hasHtml = typeof input.html === 'string';
+  let contentType = hasHtml ? `multipart/alternative; boundary="${alternativeBoundary}"` : 'text/plain; charset=UTF-8';
+  let body = hasHtml ? [
     `--${alternativeBoundary}`, textPart('text/plain', input.text),
-    `--${alternativeBoundary}`, textPart('text/html', input.html),
+    `--${alternativeBoundary}`, textPart('text/html', input.html as string),
     `--${alternativeBoundary}--`,
-  ].join('\r\n');
+  ].join('\r\n') : base64Lines(input.text);
 
   if (inlineAttachments.length) {
     body = [
-      `--${relatedBoundary}`, `Content-Type: ${contentType}`, '', body,
+      `--${relatedBoundary}`, mimePart(contentType, body, !hasHtml),
       ...inlineAttachments.flatMap((attachment) => [
         `--${relatedBoundary}`,
         `Content-Type: image/png; name="${safeHeader(attachment.filename)}"`,
@@ -89,7 +94,7 @@ function buildRawMime(input: SesEmailInput, sender: string): Uint8Array {
 
   if (fileAttachments.length) {
     body = [
-      `--${mixedBoundary}`, `Content-Type: ${contentType}`, '', body,
+      `--${mixedBoundary}`, mimePart(contentType, body, !hasHtml),
       ...fileAttachments.flatMap((attachment) => [
         `--${mixedBoundary}`,
         `Content-Type: application/pdf; name="${safeHeader(attachment.filename)}"`,
@@ -113,6 +118,7 @@ function buildRawMime(input: SesEmailInput, sender: string): Uint8Array {
     `Message-ID: <${messageId}@racedeck.e-ternalsolutions.com>`,
     'MIME-Version: 1.0',
     `Content-Type: ${contentType}`,
+    ...(!hasHtml && !inlineAttachments.length && !fileAttachments.length ? ['Content-Transfer-Encoding: base64'] : []),
     '',
     body,
   ].join('\r\n');

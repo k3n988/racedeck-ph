@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { decodeReminderContent, encodeReminderContent, reminderHtmlToPlainText } from '@/lib/email/reminder-content';
+import { reminderDaysBeforeFromLeadTime, renderEventReminderEmail } from '@/lib/email/event-reminder-template';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 type ReminderSetting = {
@@ -19,6 +20,8 @@ type Registration = {
   id: string;
   user_id: string | null;
   email: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
   race_categories?: { name?: string } | null;
   payments?: Array<{ status: string; amount_paid: number; amount_refunded: number }> | null;
 };
@@ -60,7 +63,7 @@ async function loadAllConfirmedRegistrations(eventId: string): Promise<Registrat
   const rows: Registration[] = [];
   for (let offset = 0; ; offset += REGISTRATION_PAGE_SIZE) {
     const { data, error } = await admin.from('registrations')
-      .select('id,user_id,email,race_categories(name),payments(status,amount_paid,amount_refunded)')
+      .select('id,user_id,email,first_name,last_name,race_categories(name),payments(status,amount_paid,amount_refunded)')
       .eq('event_id', eventId)
       .eq('status', 'confirmed')
       .order('id')
@@ -118,9 +121,19 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
       .format(new Date(`${setting.events.event_date}T00:00:00+08:00`));
     const announcementText = content.body_format === 'html' ? reminderHtmlToPlainText(content.body) : content.body;
     const scheduleTime = setting.events.assembly_time ?? setting.events.start_time;
-    const body = `${announcementText}\n\nEvent: ${setting.events.name}\nDate: ${raceDate}${scheduleTime ? `\nAssembly / start time: ${scheduleTime}` : ''}${setting.events.venue ? `\nVenue: ${setting.events.venue}` : ''}`;
+    const daysBefore = reminderDaysBeforeFromLeadTime(setting.lead_time_minutes);
 
     for (const registration of registrations) {
+      const renderedReminder = renderEventReminderEmail({
+        subject: content.subject,
+        announcement: announcementText,
+        participantName: `${registration.first_name ?? ''} ${registration.last_name ?? ''}`.trim() || 'Participant',
+        eventName: setting.events.name,
+        eventDate: raceDate,
+        eventTime: scheduleTime,
+        venue: setting.events.venue,
+      });
+      const body = renderedReminder.text;
       const idempotency = `reminder:${setting.id}:${registration.id}`;
       if (registration.user_id) {
         const { data: createdNotification, error: notificationError } = await admin.from('notifications').upsert({
@@ -130,7 +143,7 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
           registration_id: registration.id,
           reminder_setting_id: setting.id,
           notification_type: notificationType,
-          title: content.subject,
+          title: renderedReminder.subject,
           body,
           metadata: { reminder_key: setting.reminder_key },
           idempotency_key: idempotency,
@@ -163,9 +176,9 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
           registration_id: registration.id,
           reminder_setting_id: setting.id,
           email_type: 'race_reminder',
-          template_version: 1,
-          template_snapshot: { type: 'race_reminder', body: content.body, body_format: content.body_format, event_name: setting.events.name, event_date: raceDate, event_time: scheduleTime, venue: setting.events.venue, category_name: registration.race_categories?.name ?? null },
-          subject: content.subject,
+          template_version: 2,
+          template_snapshot: { type: 'event_reminder', body: content.body, body_format: 'text', rendered_text: renderedReminder.text, participant_name: `${registration.first_name ?? ''} ${registration.last_name ?? ''}`.trim() || 'Participant', days_before: daysBefore, event_name: setting.events.name, event_date: raceDate, event_time: scheduleTime, venue: setting.events.venue, category_name: registration.race_categories?.name ?? null },
+          subject: renderedReminder.subject,
           status: 'queued',
           idempotency_key: `${idempotency}:email`,
         }, { onConflict: 'reminder_setting_id,registration_id', ignoreDuplicates: true }).select('id').maybeSingle();

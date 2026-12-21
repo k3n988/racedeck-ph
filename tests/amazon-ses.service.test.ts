@@ -54,4 +54,20 @@ describe('Amazon SESv2 email transport', () => {
       .rejects.toThrow('Email recipient address is invalid');
     expect(mocks.send).not.toHaveBeenCalled();
   });
+
+  it('sends reminder content as a native text/plain MIME message without an HTML alternative', async () => {
+    await sendAmazonSesEmail({
+      idempotencyKey: 'test-event-reminder-id',
+      to: 'preview@example.test',
+      subject: 'Reminder: City Run',
+      text: 'Dear Alex Runner,\n\nBring your race packet.',
+    });
+    const command = mocks.send.mock.calls[0]?.[0] as { input: { Content: { Raw: { Data: Uint8Array } } } };
+    const mime = Buffer.from(command.input.Content.Raw.Data).toString('utf8');
+    expect(mime).toContain('Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64');
+    expect(mime).not.toContain('multipart/alternative');
+    expect(mime).not.toContain('text/html');
+    const encodedText = mime.split('\r\n\r\n').at(-1)?.trim();
+    expect(encodedText).toBe(Buffer.from('Dear Alex Runner,\n\nBring your race packet.').toString('base64'));
+  });
 });

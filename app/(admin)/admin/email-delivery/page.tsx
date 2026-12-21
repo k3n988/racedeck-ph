@@ -16,8 +16,8 @@ export default async function AdminEmailPage({ searchParams }: { searchParams?: 
   await requireInternalRoleManagement();
   const db = createAdminClient();
   const testSendEnabled = process.env.RACEDECK_SES_TEST_SEND_ENABLED === 'true'
-    && Boolean(process.env.SES_TEST_RECIPIENT_EMAIL?.trim())
-    && isAmazonSesConfigured();
+    && isAmazonSesConfigured()
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.SES_TEST_RECIPIENT_EMAIL?.trim() ?? '');
   const { data: eventRows } = testSendEnabled
     ? await db.from('events').select('id,name,event_date').order('event_date', { ascending: false }).limit(50)
     : { data: [] };
@@ -25,7 +25,7 @@ export default async function AdminEmailPage({ searchParams }: { searchParams?: 
   const status = statuses.find((item) => item === searchParams?.status);
   const page = Math.max(1, Number.parseInt(searchParams?.page ?? '1', 10) || 1);
   const pageSize = 25;
-  let query = db.from('email_messages').select('id,recipient_email,email_type,subject,status,retry_count,provider_message_id,queued_at,updated_at,events(name),organizations(name),registrations(registration_number)', { count: 'exact' }).order('updated_at', { ascending: false });
+  let query = db.from('email_messages').select('id,recipient_email,email_type,subject,status,retry_count,provider_message_id,provider_metadata,queued_at,updated_at,events(name),organizations(name),registrations(registration_number)', { count: 'exact' }).order('updated_at', { ascending: false });
   if (status) query = query.eq('status', status);
   if (search) query = query.or(`recipient_email.ilike.%${search.replace(/[,%()]/g, ' ')}%,subject.ilike.%${search.replace(/[,%()]/g, ' ')}%,email_type.ilike.%${search.replace(/[,%()]/g, ' ')}%`);
   const [{ data, error, count }, deliveredResult, failedResult, queuedResult] = await Promise.all([
@@ -47,7 +47,7 @@ export default async function AdminEmailPage({ searchParams }: { searchParams?: 
     <EmailDeliveryFilters search={search} status={status ?? ''} statuses={statuses} />
     {error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Email messages could not be loaded. Refresh to try again.</p> : <DataTable footer={pagination} headers={['Recipient / message','Event / registration','Status','Retries','Provider ID','Updated','Details']}>
       {rows.length ? rows.map((row) => <tr key={row.id} className="hover:bg-slate-50">
-        <td className="px-4 py-3"><p className="font-semibold">{row.recipient_email}</p><p className="mt-1 text-xs text-slate-500">{row.email_type.replaceAll('_', ' ')} ? {row.subject}</p></td>
+        <td className="px-4 py-3"><p className="font-semibold">{row.recipient_email}</p><p className="mt-1 text-xs text-slate-500">{row.email_type.replaceAll('_', ' ')} ? {row.subject}{typeof row.provider_metadata === 'object' && row.provider_metadata !== null && !Array.isArray(row.provider_metadata) && row.provider_metadata.test_only === true && <span className="ml-2 rounded-full bg-violet-50 px-2 py-0.5 font-semibold text-violet-700">TEST</span>}</p></td>
         <td className="px-4 py-3"><p>{row.events?.name ?? '?'}</p><p className="text-xs text-slate-500">{row.registrations?.registration_number ?? '?'}</p></td>
         <td className="px-4 py-3"><StatusBadge value={row.status} /></td>
         <td className="px-4 py-3">{row.retry_count}</td>

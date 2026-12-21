@@ -15,6 +15,8 @@ import type { CertificateComponentId } from '@/lib/certificates/layout';
 import { buildConfirmationAdditionalNotes } from '@/lib/email/confirmation-notes';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getRaceDeckLogoDataUri, getRaceDeckLogoEmailAttachment } from '@/lib/branding/racedeck-logo';
+import { loadAdminEventReminderPreview } from '@/lib/email/admin-event-reminder-preview';
+import type { EventReminderDaysBefore } from '@/lib/email/event-reminder-template';
 
 export const runtime = 'nodejs';
 
@@ -28,16 +30,17 @@ export async function POST(request: Request) {
   if (process.env.RACEDECK_SES_TEST_SEND_ENABLED !== 'true') {
     return NextResponse.json({ error: 'SES test sends are disabled for this environment.' }, { status: 503 });
   }
-  const recipient = process.env.SES_TEST_RECIPIENT_EMAIL?.trim().toLowerCase();
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
-    return NextResponse.json({ error: 'Configure a dedicated SES test recipient before sending.' }, { status: 503 });
-  }
   if (!isAmazonSesConfigured()) return NextResponse.json({ error: 'Amazon SES is not configured.' }, { status: 503 });
 
-  const body = await request.json().catch(() => null) as { event_id?: unknown; kind?: unknown; reminder_days_before?: unknown; confirmation?: unknown } | null;
+  const recipient = process.env.SES_TEST_RECIPIENT_EMAIL?.trim().toLowerCase() ?? '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    return NextResponse.json({ error: 'A dedicated test inbox must be configured before sending.' }, { status: 503 });
+  }
+  const body = await request.json().catch(() => null) as { event_id?: unknown; kind?: unknown; reminder_days_before?: unknown; sample_participant_name?: unknown; confirmation?: unknown } | null;
   if (!body || typeof body.confirmation !== 'string' || body.confirmation.trim() !== PREVIEW_CONFIRMATION || typeof body.event_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.event_id)
     || !['registration_pending', 'registration_confirmed', 'reminder', 'certificate_default', 'certificate_custom'].includes(String(body.kind))
-    || (body.kind === 'reminder' && (typeof body.reminder_days_before !== 'number' || ![1, 3, 7].includes(body.reminder_days_before)))) {
+    || (body.kind === 'reminder' && (typeof body.reminder_days_before !== 'number' || ![1, 3, 7].includes(body.reminder_days_before)
+      || typeof body.sample_participant_name !== 'string' || !body.sample_participant_name.trim() || body.sample_participant_name.length > 100))) {
     return NextResponse.json({ error: 'Choose a valid event and email preview, then confirm the one-message test send.' }, { status: 400 });
   }
 
@@ -50,6 +53,18 @@ export async function POST(request: Request) {
       admin.from('race_categories').select('name,registration_fee').eq('event_id', body.event_id).order('registration_fee').limit(1).maybeSingle(),
     ]);
     if (eventError || !event) return NextResponse.json({ error: 'The selected event could not be loaded.' }, { status: 404 });
+
+    const rateWindowStart = new Date(Date.now() - 60 * 60_000).toISOString();
+    const { count: recentTests, error: rateLimitError } = await admin.from('audit_logs').select('id', { count: 'exact', head: true })
+      .eq('actor_user_id', access.context.user.id).eq('action', 'ses_test_email_attempted').gte('created_at', rateWindowStart);
+    if (rateLimitError) return NextResponse.json({ error: 'The test-send rate limit could not be checked. Try again later.' }, { status: 503 });
+    if ((recentTests ?? 0) >= 5) return NextResponse.json({ error: 'You have reached the limit of five test emails per hour.' }, { status: 429 });
+    const { error: attemptError } = await admin.from('audit_logs').insert({
+      actor_user_id: access.context.user.id, actor_role_context: access.context.internalRoles[0] ?? 'admin',
+      action: 'ses_test_email_attempted', resource_type: 'communication', resource_id: event.id, event_id: event.id,
+      new_values: { kind: String(body.kind), test_only: true },
+    });
+    if (attemptError) return NextResponse.json({ error: 'The test-send attempt could not be recorded, so no email was sent.' }, { status: 503 });
     const { data: organization } = await admin.from('organizations').select('contact_email,contact_phone').eq('id', event.organization_id).maybeSingle();
 
     const kind = body.kind as PreviewKind;
@@ -164,15 +179,17 @@ export async function POST(request: Request) {
 
     const testSubjectId = randomUUID().slice(0, 8).toUpperCase();
     const reminderDaysBefore = kind === 'reminder' ? body.reminder_days_before as number : null;
-    const reminderTimingLabel = reminderDaysBefore === 7 ? 'one week before' : reminderDaysBefore === 3 ? '3 days before' : '1 day before';
-    const reminderSubject = `Reminder: ${event.name} — ${reminderTimingLabel}`;
-    const reminderBody = `This is a RaceDeck reminder email preview for ${event.name}. The event is scheduled for ${eventDate}. This sample represents a reminder sent ${reminderTimingLabel}. Please review your registration for event details.`;
+    const reminderPreview = kind === 'reminder' ? await loadAdminEventReminderPreview({
+      eventId: event.id,
+      daysBefore: reminderDaysBefore as EventReminderDaysBefore,
+      participantName: String(body.sample_participant_name).trim(),
+    }) : null;
     const subject = kind === 'registration_pending'
       ? `[TEST ${testSubjectId}] Order Confirmation Email for ${event.name}`
       : kind === 'registration_confirmed'
         ? `[TEST ${testSubjectId}] Registration Confirmed – ${event.name}`
         : kind === 'reminder'
-          ? `[TEST ${testSubjectId}] ${reminderSubject}`
+          ? reminderPreview?.subject ?? `Reminder: ${event.name}`
           : `[TEST ${testSubjectId}] E-certificate preview – ${event.name}`;
     const snapshot = kind === 'registration_pending'
       ? {
@@ -199,11 +216,11 @@ export async function POST(request: Request) {
           payment_scope: confirmationScope,
         }
         : kind === 'reminder' ? {
-          type: 'event_reminder', body: reminderBody,
-          body_format: 'text', event_name: event.name,
-          event_date: eventDate, event_time: eventTime, venue: event.venue ?? '', banner_url: bannerUrl,
-          banner_position_x: event.banner_position_x, banner_position_y: event.banner_position_y, banner_zoom: event.banner_zoom,
-          payment_scope: 'TEST PREVIEW ONLY — this sample reminder was sent once to the dedicated test recipient only.',
+          type: 'event_reminder', rendered_text: reminderPreview?.text ?? '',
+          participant_name: reminderPreview?.participantName ?? String(body.sample_participant_name).trim(),
+          days_before: reminderDaysBefore,
+          event_name: event.name, event_date: reminderPreview?.eventDate ?? eventDate,
+          event_time: eventTime, venue: event.venue ?? '',
         }
           : {
             type: 'certificate_ready', body: `Congratulations! This is a RaceDeck e-certificate preview for ${event.name}. The attached sample certificate is for testing only.`,
@@ -244,10 +261,31 @@ export async function POST(request: Request) {
       idempotencyKey: `test-${randomUUID()}`,
       to: recipient,
       subject,
-      text: renderPlainBody(message),
-      html: renderBody(message),
+      text: kind === 'reminder' ? reminderPreview?.text ?? '' : renderPlainBody(message),
+      html: kind === 'reminder' ? undefined : renderBody(message),
       attachments,
     });
+
+    let emailMessageId: string | null = null;
+    if (kind === 'reminder') {
+      const acceptedAt = new Date().toISOString();
+      const { data: testEmail, error: testEmailError } = await admin.from('email_messages').insert({
+        recipient_email: recipient,
+        organization_id: event.organization_id,
+        event_id: event.id,
+        email_type: 'race_reminder',
+        template_version: 2,
+        template_snapshot: snapshot,
+        subject,
+        provider_message_id: messageId,
+        sent_at: acceptedAt,
+        status: 'accepted',
+        idempotency_key: `admin-test-reminder:${randomUUID()}`,
+        provider_metadata: { test_only: true, test_kind: 'event_reminder', actor_user_id: access.context.user.id },
+      }).select('id').single();
+      if (testEmailError) console.error('Accepted reminder test email could not be added to delivery tracking', testEmailError.code);
+      else emailMessageId = testEmail?.id ?? null;
+    }
 
     const { error: auditError } = await admin.from('audit_logs').insert({
       actor_user_id: access.context.user.id,
@@ -256,10 +294,10 @@ export async function POST(request: Request) {
       resource_type: 'communication',
       resource_id: event.id,
       event_id: event.id,
-      new_values: { kind, provider: 'amazon_ses_v2', provider_message_id: messageId, test_only: true },
+      new_values: { kind, provider: 'amazon_ses_v2', provider_message_id: messageId, email_message_id: emailMessageId, test_only: true },
     });
     if (auditError) console.error('SES test-send audit record failed', auditError);
-    return NextResponse.json({ sent: true, kind, recipient, message_id: messageId, note: 'This was one test message. It did not enter or process the participant email queue.' });
+    return NextResponse.json({ sent: true, kind, message_id: messageId, email_message_id: emailMessageId, note: 'This was one test message sent only to the configured test inbox. It did not change event schedules or participant registrations.' });
   } catch (error) {
     const errorName = error instanceof Error ? error.name : 'unknown_error';
     const status = error && typeof error === 'object' && '$metadata' in error
@@ -306,4 +344,20 @@ export async function POST(request: Request) {
     };
     return NextResponse.json({ error: `${stageMessage[stage] ?? 'The test email could not be prepared.'} (${errorName}${httpStatus ? `, HTTP ${httpStatus}` : ''})` }, { status: 502 });
   }
+}
+
+export async function GET(request: Request) {
+  const access = await requireInternalApiRoles(['admin', 'super_admin']);
+  if ('response' in access) return access.response;
+  const id = new URL(request.url).searchParams.get('email_message_id') ?? '';
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: 'A valid test email record is required.' }, { status: 400 });
+  const admin = createAdminClient();
+  const { data, error } = await admin.from('email_messages')
+    .select('status,delivered_at,failure_reason,provider_metadata')
+    .eq('id', id).maybeSingle();
+  if (error) return NextResponse.json({ error: 'Test email delivery status could not be loaded.' }, { status: 503 });
+  const metadata = data?.provider_metadata && typeof data.provider_metadata === 'object' && !Array.isArray(data.provider_metadata)
+    ? data.provider_metadata as Record<string, unknown> : {};
+  if (!data || metadata.test_only !== true) return NextResponse.json({ error: 'Test email record not found.' }, { status: 404 });
+  return NextResponse.json({ status: data.status, delivered_at: data.delivered_at, failure_reason: data.failure_reason }, { headers: { 'Cache-Control': 'no-store' } });
 }

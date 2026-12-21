@@ -2,6 +2,7 @@ import 'server-only';
 
 import { getRaceDeckLogoDataUri, getRaceDeckLogoEmailAttachment, RACEDECK_LOGO_CONTENT_ID } from '@/lib/branding/racedeck-logo';
 import { reminderHtmlToPlainText, sanitizeReminderHtml } from '@/lib/email/reminder-content';
+import { renderEventReminderEmail } from '@/lib/email/event-reminder-template';
 import { AUTOMATIC_EMAIL_RETRY_LIMIT } from '@/lib/email/delivery-policy';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Database } from '@/types/database.types';
@@ -203,6 +204,18 @@ export function renderPlainBody(message: EmailRenderContext): string {
   const content = typeof snapshot === 'object' && snapshot !== null && !Array.isArray(snapshot)
     ? snapshot as { type?: unknown; body?: unknown; body_format?: unknown; event_name?: unknown; event_date?: unknown; event_time?: unknown; venue?: unknown; participant_name?: unknown; category_name?: unknown; registration_reference?: unknown; payment_reference?: unknown; payment_amount?: unknown; currency?: unknown; registration_status?: unknown; bib_number?: unknown; organizer_email?: unknown; organizer_phone?: unknown; payment_breakdown?: Record<string, unknown>; payment_scope?: unknown; payment_link?: unknown; payment_deadline?: unknown; additional_notes?: unknown; download_url?: unknown }
     : {};
+  if (content.type === 'event_reminder' || content.type === 'race_reminder') {
+    if (typeof (content as { rendered_text?: unknown }).rendered_text === 'string') return (content as { rendered_text: string }).rendered_text;
+    return renderEventReminderEmail({
+      subject: message.subject,
+      announcement: typeof content.body === 'string' ? content.body_format === 'html' ? reminderHtmlToPlainText(content.body) : content.body : '',
+      participantName: typeof content.participant_name === 'string' ? content.participant_name : 'Participant',
+      eventName: typeof content.event_name === 'string' ? content.event_name : 'your event',
+      eventDate: typeof content.event_date === 'string' ? content.event_date : 'To be confirmed',
+      eventTime: typeof content.event_time === 'string' ? content.event_time : null,
+      venue: typeof content.venue === 'string' ? content.venue : null,
+    }).text;
+  }
   const body = typeof content.body === 'string' ? content.body : 'This message was sent by RaceDeck.';
   const plainBody = content.type === 'registration_confirmed' ? '' : content.body_format === 'html'
     ? body.replace(/<\/(p|div|h[1-6]|li)>/gi, '\n').replace(/<br\s*\/?\s*>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
@@ -426,7 +439,7 @@ async function deliver(message: EmailRow): Promise<void> {
       to: message.recipient_email,
       subject: message.subject,
       text: renderPlainBody(message),
-      html: renderBody(message),
+      html: content.type === 'event_reminder' || content.type === 'race_reminder' ? undefined : renderBody(message),
       attachments,
     });
     const acceptedAt = new Date().toISOString();

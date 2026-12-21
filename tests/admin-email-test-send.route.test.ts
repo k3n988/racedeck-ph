@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(), send: vi.fn(), isConfigured: vi.fn(), qr: vi.fn(), pdf: vi.fn(),
-  banner: vi.fn(), renderHtml: vi.fn(), renderText: vi.fn(),
+  banner: vi.fn(), renderHtml: vi.fn(), renderText: vi.fn(), reminderPreview: vi.fn(),
   from: vi.fn(), auditInsert: vi.fn(),
 }));
 
@@ -10,6 +10,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/rbac', () => ({ requireInternalApiRoles: mocks.auth }));
 vi.mock('@/lib/email/amazon-ses.service', () => ({ isAmazonSesConfigured: mocks.isConfigured, sendAmazonSesEmail: mocks.send }));
 vi.mock('@/lib/email/email.service', () => ({ renderBody: mocks.renderHtml, renderPlainBody: mocks.renderText }));
+vi.mock('@/lib/email/admin-event-reminder-preview', () => ({ loadAdminEventReminderPreview: mocks.reminderPreview }));
 vi.mock('@/lib/invoices/safe-event-banner', () => ({ loadSafeEventBannerDataUrl: mocks.banner }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: mocks.from }) }));
 vi.mock('qrcode', () => ({ default: { toDataURL: mocks.qr } }));
@@ -36,14 +37,18 @@ const savedTemplate = {
 
 let certificateSettings: Record<string, unknown> | null;
 let certificateTemplate: typeof savedTemplate | null;
+let recentTestCount: number;
 
-function query(result: { data: unknown; error: unknown }) {
+function query(result: { data: unknown; error: unknown; count?: number | null }) {
   const promise = Promise.resolve(result);
   const builder: Record<string, unknown> = {};
   for (const method of ['select', 'eq', 'order', 'limit', 'in', 'or', 'range']) {
     builder[method] = vi.fn(() => builder);
   }
   builder.maybeSingle = vi.fn(() => Promise.resolve(result));
+  builder.single = vi.fn(() => Promise.resolve(result));
+  builder.insert = vi.fn(() => builder);
+  builder.gte = vi.fn(() => builder);
   builder.then = promise.then.bind(promise);
   return builder;
 }
@@ -55,7 +60,7 @@ function request(body: Record<string, unknown>) {
 }
 
 async function post(body: Record<string, unknown>) {
-  const response = await POST(request({ event_id: event.id, confirmation: 'SEND ONE TEST EMAIL', ...body }));
+  const response = await POST(request({ event_id: event.id, sample_participant_name: 'Alex Runner', confirmation: 'SEND ONE TEST EMAIL', ...body }));
   if (!response) throw new Error('Expected the route to return a response');
   return { response, body: await response.json() };
 }
@@ -74,6 +79,7 @@ describe('admin SES test-send route', () => {
     vi.stubEnv('SES_TEST_RECIPIENT_EMAIL', 'preview@example.test');
     certificateSettings = null;
     certificateTemplate = savedTemplate;
+    recentTestCount = 0;
     mocks.auth.mockResolvedValue({ context: { user: { id: 'admin-user' }, internalRoles: ['admin'] } });
     mocks.isConfigured.mockReturnValue(true);
     mocks.send.mockResolvedValue({ messageId: 'ses-preview-id' });
@@ -82,6 +88,10 @@ describe('admin SES test-send route', () => {
     mocks.banner.mockResolvedValue(null);
     mocks.renderHtml.mockReturnValue('<html>preview</html>');
     mocks.renderText.mockReturnValue('preview');
+    mocks.reminderPreview.mockResolvedValue({
+      subject: 'Reminder: Sample Run', text: 'Dear Alex Runner,\n\nPlease review event details.\n\nEvent: Sample Run\nDate: March 15, 2027',
+      contentType: 'text/plain', participantName: 'Alex Runner', eventDate: 'March 15, 2027',
+    });
     mocks.auditInsert.mockResolvedValue({ error: null });
     mocks.from.mockImplementation((table: string) => {
       if (table === 'events') return query({ data: event, error: null });
@@ -90,7 +100,12 @@ describe('admin SES test-send route', () => {
       if (table === 'event_content_pages' || table === 'race_kit_configs' || table === 'event_reminder_settings' || table === 'event_schedules') return query({ data: [], error: null });
       if (table === 'event_certificate_settings') return query({ data: certificateSettings, error: null });
       if (table === 'certificate_templates') return query({ data: certificateTemplate, error: null });
-      if (table === 'audit_logs') return { insert: mocks.auditInsert };
+      if (table === 'audit_logs') {
+        const builder = query({ data: null, error: null, count: recentTestCount });
+        builder.insert = mocks.auditInsert;
+        return builder;
+      }
+      if (table === 'email_messages') return query({ data: { id: '423e4567-e89b-42d3-a456-426614174000' }, error: null });
       throw new Error(`Unexpected table ${table}`);
     });
   });
@@ -106,7 +121,9 @@ describe('admin SES test-send route', () => {
     expect(sent.attachments.some((attachment: { filename: string; content_id?: string }) => attachment.filename === 'racedecklogo.png' && attachment.content_id === 'racedeck-logo')).toBe(true);
     expect(sent.attachments.some((attachment: { filename: string }) => attachment.filename.includes('TEST-ticket'))).toBe(true);
     expect(sent.attachments.some((attachment: { filename: string }) => attachment.filename === 'registration-qr.png')).toBe(false);
-    expect(mocks.auditInsert).toHaveBeenCalledTimes(1);
+    expect(mocks.auditInsert).toHaveBeenCalledTimes(2);
+    expect(mocks.auditInsert.mock.calls[0][0].action).toBe('ses_test_email_attempted');
+    expect(mocks.auditInsert.mock.calls[1][0].action).toBe('ses_test_email_sent');
   });
 
   it('blocks sends unless the explicit test-send gate is enabled', async () => {
@@ -116,12 +133,44 @@ describe('admin SES test-send route', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('sends a single reminder sample for the selected timing to the configured test recipient', async () => {
-    const { response } = await post({ kind: 'reminder', reminder_days_before: 3 });
+  it('uses only the server-configured test inbox and refuses sends beyond the hourly limit', async () => {
+    const configuredRecipient = await post({ kind: 'registration_confirmed', test_recipient_email: 'attacker@example.test' });
+    expect(configuredRecipient.response.status).toBe(200);
+    expect(mocks.send.mock.calls[0][0].to).toBe('preview@example.test');
+
+    vi.clearAllMocks();
+    mocks.auth.mockResolvedValue({ context: { user: { id: 'admin-user' }, internalRoles: ['admin'] } });
+    mocks.isConfigured.mockReturnValue(true);
+    vi.stubEnv('SES_TEST_RECIPIENT_EMAIL', '');
+    const noConfiguredInbox = await post({ kind: 'reminder', reminder_days_before: 7 });
+    expect(noConfiguredInbox.response.status).toBe(503);
+    expect(mocks.send).not.toHaveBeenCalled();
+
+    vi.stubEnv('SES_TEST_RECIPIENT_EMAIL', 'preview@example.test');
+    mocks.from.mockImplementation((table: string) => {
+      if (table === 'events') return query({ data: event, error: null });
+      if (table === 'race_categories') return query({ data: { name: '3K', registration_fee: 300 }, error: null });
+      if (table === 'audit_logs') return query({ data: null, error: null, count: recentTestCount });
+      throw new Error(`Unexpected table ${table}`);
+    });
+    recentTestCount = 5;
+    const limited = await post({ kind: 'reminder', reminder_days_before: 7 });
+    expect(limited.response.status).toBe(429);
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it.each([7, 3, 1])('sends the %s-day reminder using the shared production renderer only to the explicit test recipient', async (daysBefore) => {
+    const { response } = await post({ kind: 'reminder', reminder_days_before: daysBefore });
     expect(response.status).toBe(200);
     expect(mocks.send).toHaveBeenCalledTimes(1);
-    expect(mocks.send.mock.calls[0][0].to).toBe('preview@example.test');
-    expect(mocks.send.mock.calls[0][0].subject).toMatch(/3 days before/);
+    expect(mocks.reminderPreview).toHaveBeenCalledWith({ eventId: event.id, daysBefore, participantName: 'Alex Runner' });
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({
+      to: 'preview@example.test', subject: 'Reminder: Sample Run',
+      text: 'Dear Alex Runner,\n\nPlease review event details.\n\nEvent: Sample Run\nDate: March 15, 2027',
+      html: undefined,
+    });
+    expect(mocks.send.mock.calls[0][0].subject).not.toContain('[TEST');
+    expect(mocks.from).toHaveBeenCalledWith('email_messages');
     expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('reminder');
   });
 
