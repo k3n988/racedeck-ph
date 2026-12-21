@@ -36,7 +36,12 @@ import SupportCasePage from '@/app/(admin)/admin/support/[caseId]/page';
 import AdminIssuesPage from '@/app/(admin)/admin/issues/page';
 import AdminIssueDetailPage from '@/app/(admin)/admin/issues/[ticketId]/page';
 import AdminRolesPage from '@/app/(admin)/admin/roles-permissions/page';
-import AdminSettingsPage from '@/app/(admin)/admin/platform-settings/page';
+import GeneralSettingsPage from '@/app/(admin)/admin/platform-settings/general/page';
+import PaymentsSettingsPage from '@/app/(admin)/admin/platform-settings/payments/page';
+import EmailSettingsPage from '@/app/(admin)/admin/platform-settings/email/page';
+import SecuritySettingsPage from '@/app/(admin)/admin/platform-settings/security/page';
+import SystemHealthPage from '@/app/(admin)/admin/platform-settings/health/page';
+import MaintenanceSettingsPage from '@/app/(admin)/admin/platform-settings/maintenance/page';
 
 const forbidden = () => Promise.reject(new Error('forbidden'));
 const cases: Array<[string, (props: never) => Promise<unknown>, unknown]> = [
@@ -62,7 +67,12 @@ const cases: Array<[string, (props: never) => Promise<unknown>, unknown]> = [
   ['issues list', AdminIssuesPage, { searchParams: {} }],
   ['issue detail', AdminIssueDetailPage, { params: { ticketId: 'ticket-1' } }],
   ['roles and permissions', AdminRolesPage, { searchParams: {} }],
-  ['platform settings', AdminSettingsPage, {}],
+  ['platform settings general', GeneralSettingsPage, {}],
+  ['platform settings fees and payments', PaymentsSettingsPage, {}],
+  ['platform settings email', EmailSettingsPage, {}],
+  ['platform settings access and security', SecuritySettingsPage, {}],
+  ['platform settings system health', SystemHealthPage, {}],
+  ['platform settings maintenance', MaintenanceSettingsPage, {}],
 ];
 
 describe('Super Admin page authorization boundaries', () => {

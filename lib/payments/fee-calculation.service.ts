@@ -27,6 +27,7 @@ export type PaymentMethodFeeRate = {
 
 export type PaymentFeeConfig = {
   version: string;
+  effectiveAt?: string;
   currency: 'PHP';
   serviceFeePerPaidParticipantCents: number;
   processingFeeVatBps: number;
@@ -86,8 +87,10 @@ export const DEFAULT_PAYMENT_FEE_CONFIG: PaymentFeeConfig = {
   currency: 'PHP',
   serviceFeePerPaidParticipantCents: 3_000,
   processingFeeVatBps: 1_200,
-  allocation: 'merchant_absorbs',
-  customerPassThroughEnabled: false,
+  // Customer-paid is the platform policy. Method-level approval remains false
+  // until an authorized administrator verifies the merchant arrangement.
+  allocation: 'customer_pass_through',
+  customerPassThroughEnabled: true,
   methods: {
     qrph: disabledRate(13_400),
     gcash: disabledRate(22_300),
@@ -203,14 +206,28 @@ export function calculatePaymentFeeQuote(input: PaymentFeeInput, config: Payment
   const serviceFee = serviceFeePerParticipant * participants;
   const basePayable = discountedSubtotal + serviceFee;
   let totalPayable = basePayable;
-  const hasPassThroughEstimate = config.allocation === 'customer_pass_through' && Boolean(input.paymentMethod);
+  const selectedRate = input.paymentMethod ? config.methods[input.paymentMethod] : undefined;
+  const cardRatesMatch = input.paymentMethod !== 'local_card' && input.paymentMethod !== 'international_card'
+    ? true
+    : (() => {
+        const local = config.methods.local_card;
+        const international = config.methods.international_card;
+        return local.enabled && international.enabled
+          && local.customerPassThroughPermitted && international.customerPassThroughPermitted
+          && local.percentagePpm === international.percentagePpm
+          && local.fixedFeeCents === international.fixedFeeCents
+          && local.strategy === international.strategy;
+      })();
+  const hasPassThroughEstimate = config.allocation === 'customer_pass_through'
+    && config.customerPassThroughEnabled
+    && Boolean(input.paymentMethod)
+    && Boolean(selectedRate?.enabled && selectedRate.customerPassThroughPermitted)
+    && cardRatesMatch;
   let selectedProcessingFee: ReturnType<typeof estimateProcessingFee> | null = null;
   if (hasPassThroughEstimate) {
     const method = input.paymentMethod!;
     const rate = config.methods[method];
-    if (!config.customerPassThroughEnabled || !rate?.enabled || !rate.customerPassThroughPermitted) {
-      throw new Error(`Customer processing-fee pass-through is not permitted for ${method}`);
-    }
+    if (!rate) throw new Error(`Payment fee rate is unavailable for ${method}`);
     if (!Number.isSafeInteger(rate.percentagePpm) || rate.percentagePpm < 0) throw new Error(`Invalid percentage rate for ${method}`);
     requireSafeNonNegativeInteger(rate.fixedFeeCents, `${method} fixed fee`);
     const grossedUp = estimateGrossedUpProcessingFee(basePayable, rate, vatBps);

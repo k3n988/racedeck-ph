@@ -123,6 +123,10 @@ if (supabaseUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].inc
   throw new Error('QA setup stopped: Supabase CLI did not report a loopback API URL.');
 }
 if (!status.ANON_KEY || !status.SERVICE_ROLE_KEY) throw new Error('Local Supabase did not return the required local API keys.');
+const qaPort = Number(process.env.RACEDECK_QA_PORT ?? 3001);
+if (!Number.isInteger(qaPort) || qaPort < 1024 || qaPort > 65535) {
+  throw new Error('RACEDECK_QA_PORT must be a valid local TCP port.');
+}
 
 const migrationOutput = runSupabase(['db', 'push', '--local']);
 const appliedMigrations = (migrationOutput.match(/Applying migration /g) ?? []).length;
@@ -134,7 +138,7 @@ const accountDefinitions = [
   { role: 'SUPER_ADMIN', email: 'qa.superadmin@racedeck.test', firstName: 'QA Super Admin', lastName: 'Local' },
 ];
 const credentialUpdates = {
-  TEST_BASE_URL: 'http://127.0.0.1:3001',
+  TEST_BASE_URL: `http://127.0.0.1:${qaPort}`,
   E2E_SUPABASE_URL: status.API_URL,
   E2E_SUPABASE_ANON_KEY: status.ANON_KEY,
   E2E_SUPABASE_SERVICE_ROLE_KEY: status.SERVICE_ROLE_KEY,

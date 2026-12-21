@@ -7,6 +7,7 @@ import {
   type PaymentFeeConfig,
 } from '@/lib/payments/fee-calculation.service';
 import type { CheckoutPaymentMethod } from '@/lib/payments/gateway.interface';
+import { PLATFORM_PAYMENT_METHOD_IDS } from '@/lib/payments/platform-payment-methods';
 import { restrictCheckoutUntilMerchantApproval } from '@/lib/payments/checkout-readiness';
 
 type StoredMethod = {
@@ -19,6 +20,7 @@ type StoredMethod = {
 
 type FeeConfigRow = {
   version: number;
+  effective_at?: string;
   service_fee_per_paid_participant_cents: number;
   processing_fee_vat_bps: number;
   fee_allocation: PaymentFeeConfig['allocation'];
@@ -26,10 +28,7 @@ type FeeConfigRow = {
   methods: Record<string, StoredMethod>;
 };
 
-const methodIds: HostedPaymentMethod[] = [
-  'qrph', 'gcash', 'maya', 'grabpay', 'shopeepay', 'local_card',
-  'international_card', 'billease', 'qrph_instant', 'direct_online_banking',
-];
+const methodIds: HostedPaymentMethod[] = [...PLATFORM_PAYMENT_METHOD_IDS];
 
 export function toPaymentFeeConfig(row: FeeConfigRow): PaymentFeeConfig {
   const methods = { ...DEFAULT_PAYMENT_FEE_CONFIG.methods };
@@ -46,6 +45,7 @@ export function toPaymentFeeConfig(row: FeeConfigRow): PaymentFeeConfig {
   }
   return {
     version: String(row.version),
+    effectiveAt: row.effective_at,
     currency: 'PHP',
     serviceFeePerPaidParticipantCents: row.service_fee_per_paid_participant_cents,
     processingFeeVatBps: row.processing_fee_vat_bps,
@@ -61,22 +61,22 @@ export function getEnabledCheckoutMethods(config: PaymentFeeConfig): CheckoutPay
     qrph: 'qrph',
     gcash: 'gcash',
     maya: 'paymaya',
+    shopeepay: 'shopeepay',
     local_card: 'card',
     international_card: 'card',
   };
-  const groups = new Map<CheckoutPaymentMethod, Array<{ permitted: boolean }>>();
+  const groups = new Set<CheckoutPaymentMethod>();
 
   for (const [id, method] of Object.entries(config.methods)) {
     const providerMethod = providerMethods[id];
     if (!providerMethod || !method.enabled) continue;
-    const methods = groups.get(providerMethod) ?? [];
-    methods.push({ permitted: method.customerPassThroughPermitted });
-    groups.set(providerMethod, methods);
+    groups.add(providerMethod);
   }
 
-  return Array.from(groups.entries())
-    .filter(([, methods]) => config.allocation !== 'customer_pass_through' || (config.customerPassThroughEnabled && methods.every((method) => method.permitted)))
-    .map(([providerMethod]) => providerMethod);
+  // Checkout availability and fee pass-through eligibility are separate. An
+  // unverified fee arrangement must not make an otherwise enabled payment
+  // method unavailable; the quote simply excludes its fee from the total.
+  return Array.from(groups);
 }
 
 /** Reads the active versioned fee configuration as saved, for restricted Super Admin settings only. */

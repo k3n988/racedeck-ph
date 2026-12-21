@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import { PayMongoProvider } from '@/lib/payments/paymongo.provider';
+import { calculateRefundableRegistrationAmount } from '@/lib/payments/refund-calculation';
 import type { RefundResult, VerifiedRefundWebhook } from '@/lib/payments/gateway.interface';
 import type { Database } from '@/types/database.types';
 
@@ -24,14 +25,12 @@ export async function applyRefundGatewayResult(admin: RefundAdmin, refundId: str
   const { data: refund, error } = await (admin as unknown as RefundRpc).rpc('apply_refund_gateway_result', { p_refund_id: refundId, p_gateway_refund_id: result.gatewayRefundId, p_status: result.status, p_failure_code: result.failureCode ?? null, p_failure_message: result.failureMessage ?? null });
   if (error || !refund) throw new Error(error?.message ?? 'Refund result could not be recorded');
   if (refund.status === 'succeeded') {
-    const { data: payment, error: paymentError } = await admin.from('payments').select('id,amount_paid,amount_refunded,racedeck_net_revenue').eq('id', refund.payment_id).maybeSingle();
+    const { data: payment, error: paymentError } = await admin.from('payments').select('id,amount_paid,amount_refunded,racedeck_service_fee,estimated_processing_fee,actual_processing_fee,fee_configuration_version,metadata,organizer_payable_amount').eq('id', refund.payment_id).maybeSingle();
     if (paymentError || !payment) throw new Error('Refund succeeded but payment reconciliation could not be updated');
-    const fullyRefunded = Number(payment.amount_paid) > 0 && Number(payment.amount_refunded) >= Number(payment.amount_paid);
-    if (fullyRefunded) {
-      const { error: reconciliationError } = await admin.from('payments').update({ fee_settlement_status: 'refunded', organizer_payable_amount: 0, racedeck_gross_revenue: 0, racedeck_net_revenue: 0 }).eq('id', payment.id);
-      if (reconciliationError) throw new Error('Refund succeeded but settlement status could not be updated');
-      const { error: platformFeeError } = await admin.from('platform_fees').update({ status: 'reversed', reversed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('payment_id', payment.id).eq('fee_type', 'platform').in('status', ['collected', 'accrued']);
-      if (platformFeeError) throw new Error('Refund succeeded but RaceDeck fee reversal could not be recorded');
+    const refundable = calculateRefundableRegistrationAmount(payment);
+    if (refundable.refundableRegistrationCents > 0 && Math.round(Number(payment.amount_refunded) * 100) >= refundable.refundableRegistrationCents) {
+      const { error: reconciliationError } = await admin.from('payments').update({ organizer_payable_amount: 0 }).eq('id', payment.id);
+      if (reconciliationError) throw new Error('Refund succeeded but organizer settlement could not be updated');
     }
   }
   if (refund.status === 'succeeded') await notifyRefundSuccess(admin, refund);
@@ -40,10 +39,14 @@ export async function applyRefundGatewayResult(admin: RefundAdmin, refundId: str
 
 export async function requestPayMongoRefund(input: { paymentId: string; amount: number; reason: 'duplicate' | 'fraudulent' | 'requested_by_customer' | 'others'; idempotencyKey: string; requestedBy: string; notes: string }) {
   const admin = createAdminClient();
-  const { data: payment, error: paymentError } = await admin.from('payments').select('gateway').eq('id', input.paymentId).maybeSingle();
+  const { data: payment, error: paymentError } = await admin.from('payments').select('gateway,amount_paid,racedeck_service_fee,estimated_processing_fee,actual_processing_fee,fee_configuration_version,metadata').eq('id', input.paymentId).maybeSingle();
   if (paymentError) throw new Error('Payment could not be checked for refund eligibility');
   if (!payment) throw new Error('Payment was not found');
   if (payment.gateway !== 'paymongo') throw new Error('This payment gateway does not support refunds through RaceDeck');
+  const refundable = calculateRefundableRegistrationAmount(payment);
+  if (Math.round(input.amount * 100) > refundable.refundableRegistrationCents) {
+    throw new Error('Refund exceeds the remaining refundable registration amount after RaceDeck and PayMongo fees');
+  }
   const { data: reserved, error: reservationError } = await (admin as unknown as RefundRpc).rpc('create_refund_request', { p_payment_id: input.paymentId, p_amount: input.amount, p_reason: input.reason, p_idempotency_key: input.idempotencyKey, p_requested_by: input.requestedBy });
   if (reservationError || !reserved) throw new Error(reservationError?.message ?? 'Refund could not be reserved');
   if (reserved.status === 'succeeded' || reserved.status === 'failed' || reserved.status === 'cancelled') return reserved;

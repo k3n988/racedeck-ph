@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { CalendarDays, Check, ChevronRight, Clock3, LockKeyhole, MapPin, Pencil, PhoneCall, ShoppingCart, Users, Zap } from "lucide-react";
+import { CalendarDays, Check, ChevronRight, Clock3, MapPin, Pencil, PhoneCall, ShoppingCart, Users, Zap } from "lucide-react";
 import { EMERGENCY_CONTACT_RELATIONSHIPS } from "@/lib/registrations/emergency-contact";
 import { parseVariantOptions } from "@/lib/events/variant-options";
 import { readRaceKitDeliveryRates, type RaceKitDeliveryRate } from "@/lib/events/race-kit-delivery";
@@ -51,15 +51,32 @@ const PAYMENT_METHOD_OPTIONS: Array<{ id: CheckoutPaymentMethod; label: string; 
   { id: "qrph", label: "QR Ph", detail: "Scan with a participating bank or e-wallet", badge: "QR" },
   { id: "gcash", label: "GCash", detail: "Continue in the GCash app", badge: "G" },
   { id: "paymaya", label: "Maya", detail: "Continue in the Maya app", badge: "M" },
+  { id: "shopeepay", label: "ShopeePay", detail: "Continue in ShopeePay", badge: "S" },
   { id: "card", label: "Debit / Credit", detail: "Pay with a debit or credit card", badge: "CARD" },
 ];
 
 function PaymentBrandMark({ method, compact = false }: { method: CheckoutPaymentMethod; compact?: boolean }) {
-  const base = compact ? "text-[9px]" : "text-xs";
-  if (method === "gcash") return <span className={`font-extrabold tracking-tight text-[#0877e8] ${base}`}>G<span className="text-[#0b2b5b]">Cash</span></span>;
-  if (method === "paymaya") return <span className={`font-extrabold tracking-tight text-[#55dfa2] ${compact ? "text-[11px]" : "text-base"}`}>maya</span>;
-  if (method === "qrph") return <span className={`font-extrabold tracking-tight text-[#ec3841] ${base}`}><span className="text-[#204a9b]">QR</span> PH</span>;
-  return null;
+  const frame = compact ? "h-5 w-12" : "h-8 w-12";
+  if (method === "card") return <span className={`inline-flex items-center justify-center ${compact ? "gap-0.5" : "gap-1"}`}>
+    <Image src="/payment-logos/visa.svg" alt="Visa" width={compact ? 22 : 30} height={compact ? 8 : 10} className={compact ? "h-2 w-[22px] object-contain" : "h-2.5 w-[30px] object-contain"} />
+    <Image src="/payment-logos/mastercard.svg" alt="Mastercard" width={compact ? 10 : 13} height={compact ? 10 : 13} className={compact ? "h-2.5 w-2.5 object-contain" : "h-3 w-3 object-contain"} />
+  </span>;
+
+  const logos: Record<Exclude<CheckoutPaymentMethod, "card">, { src: string; alt: string; width: number; height: number }> = {
+    qrph: { src: "/payment-logos/qrph.jpg", alt: "QR Ph", width: 42, height: 13 },
+    gcash: { src: "/payment-logos/gcash.svg", alt: "GCash", width: 44, height: 14 },
+    paymaya: { src: "/payment-logos/maya.svg", alt: "Maya", width: 38, height: 12 },
+    shopeepay: { src: "/payment-logos/shopeepay.svg", alt: "ShopeePay", width: 44, height: 16 },
+  };
+  const logo = logos[method];
+  return <Image
+    src={logo.src}
+    alt={logo.alt}
+    width={logo.width}
+    height={logo.height}
+    className={`${frame} object-contain`}
+    unoptimized={logo.src.endsWith(".svg")}
+  />;
 }
 
 function feeMethodForCheckout(method: CheckoutPaymentMethod): HostedPaymentMethod {
@@ -73,6 +90,7 @@ type RegistrationInfo = {
   payment_processing_fee_passed_through?: boolean;
   payment_fee_config?: PaymentFeeConfig | null;
   available_payment_methods: CheckoutPaymentMethod[];
+  payment_method_preview?: CheckoutPaymentMethod[];
   event: {
     id: string;
     name: string;
@@ -811,10 +829,14 @@ export default function RegisterPage({
     : enabledMethods.includes("qrph")
       ? "qrph"
       : enabledMethods[0] ?? paymentMethod;
+  const selectedFeeMethod = enabledMethods.includes(activePaymentMethod)
+    || (enabledMethods.length === 0 && data.payment_method_preview?.includes(activePaymentMethod))
+    ? feeMethodForCheckout(activePaymentMethod)
+    : undefined;
   const feeQuote = data.payment_fee_config ? calculatePaymentFeeQuote({
     registrationSubtotalCents: Math.round(registrationSubtotal * 100),
     participantCount: paidParticipantCount,
-    paymentMethod: enabledMethods.includes(activePaymentMethod) ? feeMethodForCheckout(activePaymentMethod) : undefined,
+    paymentMethod: selectedFeeMethod,
   }, data.payment_fee_config) : null;
   const serviceFee = feeQuote ? feeQuote.serviceFeeCents / 100 : paidParticipantCount * Number(data.service_fee_per_paid_participant_cents ?? 3000) / 100;
   const selectedProcessingFeeEstimate = feeQuote?.processingFeeEstimates.find((estimate) => estimate.method === feeMethodForCheckout(activePaymentMethod));
@@ -1056,7 +1078,7 @@ export default function RegisterPage({
             {step === 4 && <section aria-label="Checkout payment and order summary" className="mx-auto grid w-full max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
               <div className="space-y-4">
                 <section aria-labelledby="secure-payment-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-                  <h3 id="secure-payment-heading" className="flex items-center gap-2 font-bold text-[#071b41]"><LockKeyhole className="h-5 w-5" aria-hidden="true" />Choose a payment method</h3>
+                  <h3 id="secure-payment-heading" className="font-bold text-[#071b41]">Choose a payment method</h3>
                   <p className="mt-2 text-sm leading-6 text-slate-600">Select how you would like to pay. You will continue to secure checkout to complete payment.</p>
                   {PAYMENT_METHOD_OPTIONS.some((method) => method.id !== "card" && data.available_payment_methods.includes(method.id)) && <fieldset className="mt-4 overflow-hidden rounded-md border border-slate-300 bg-white">
                     <legend className="sr-only">E-wallet payment options</legend>
@@ -1071,7 +1093,7 @@ export default function RegisterPage({
                           <input className="peer sr-only" type="radio" name="payment-method" value={method.id} checked={selected} onChange={() => setPaymentMethod(method.id)} />
                           <span className={`flex min-h-[64px] items-center gap-4 rounded-md px-4 py-3 transition ${selected ? "bg-slate-100" : "bg-[#f1f1f1] hover:bg-slate-100"} peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--event-accent-focus)]`}>
                             <span aria-hidden="true" className="w-12 shrink-0"><PaymentBrandMark method={method.id} /></span>
-                            <span className="text-sm font-medium text-slate-800">{method.label}</span>
+                            <span className="text-sm font-medium text-slate-800">{method.label}{method.id === "qrph" && <span className="ml-2 inline-flex rounded-full bg-emerald-50 px-2 py-0.5 align-middle text-[10px] font-semibold text-emerald-700">Recommended</span>}</span>
                             <span aria-hidden="true" className={`ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${selected ? "border-[var(--event-accent)] bg-[var(--event-accent)]" : "border-slate-500"}`}><span className={`h-2 w-2 rounded-full bg-white ${selected ? "opacity-100" : "opacity-0"}`} /></span>
                           </span>
                         </label>;
@@ -1090,7 +1112,21 @@ export default function RegisterPage({
                       </label>;
                     })()}
                   </div>}
-                  {data.available_payment_methods.length === 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Online payment methods are currently unavailable for this event. Please contact the organizer.</p>}
+                  {data.available_payment_methods.length === 0 && data.payment_method_preview?.length ? <div role="group" aria-label="Payment method preview" className="mt-4">
+                    <div className="grid grid-cols-1 gap-2">
+                      {PAYMENT_METHOD_OPTIONS.filter((method) => data.payment_method_preview?.includes(method.id)).map((method) => <label key={method.id} className="cursor-pointer">
+                        <input className="peer sr-only" type="radio" name="payment-method-preview" value={method.id} checked={paymentMethod === method.id} onChange={() => setPaymentMethod(method.id)} />
+                        <span className={`flex min-h-[68px] min-w-0 items-center gap-3 rounded-lg border bg-white px-3 py-2.5 transition ${paymentMethod === method.id ? "border-[var(--event-accent)] ring-1 ring-[var(--event-accent)]/30" : "border-slate-200 hover:border-slate-300"} peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--event-accent-focus)]`}>
+                          <span aria-hidden="true" className="grid h-9 w-12 shrink-0 place-items-center rounded-md border border-slate-100 bg-slate-50 px-1"><PaymentBrandMark method={method.id} compact /></span>
+                          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold text-slate-800">{method.label}{method.id === "qrph" && <span className="ml-2 inline-flex rounded-full bg-emerald-50 px-2 py-0.5 align-middle text-[10px] font-semibold text-emerald-700">Recommended</span>}</span><span className="mt-0.5 block text-xs text-slate-500">{method.detail}</span></span>
+                          <span className="shrink-0 rounded-full bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800">Setup pending</span>
+                          <span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 ${paymentMethod === method.id ? "border-[var(--event-accent)]" : "border-slate-400"}`}><span className={`h-2.5 w-2.5 rounded-full bg-[var(--event-accent)] ${paymentMethod === method.id ? "opacity-100" : "opacity-0"}`} /></span>
+                        </span>
+                      </label>)}
+                    </div>
+                    <p className="mt-3 text-xs leading-5 text-slate-600">Select a method to preview the choice. Payment remains disabled until PayMongo setup is complete.</p>
+                  </div> : null}
+                  {data.available_payment_methods.length === 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Online payments are not available yet while PayMongo setup is pending. Please try again after setup, or contact the organizer about other registration options.</p>}
                   <p className="mt-3 text-xs leading-5 text-slate-500">Payment is processed securely by the payment provider. RaceDeck does not collect your wallet or card credentials.</p>
                 </section>
                 {registrants.map((registrant, index) => {
@@ -1138,11 +1174,12 @@ export default function RegisterPage({
                     </Fragment>;
                   })}
                   {serviceFee > 0 && <div className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3"><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">RaceDeck Service Fee</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{peso(serviceFee / paidParticipantCount)} × {paidParticipantCount} {paidParticipantCount === 1 ? "participant" : "participants"}</p></div><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(serviceFee)}</span></div>}
-                  <div className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3"><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">Payment Processing Fee</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{selectedProcessingFeeEstimate
-                    ? selectedProcessingFeeEstimate.includedInParticipantTotal
-                      ? `Estimated ${PAYMENT_METHOD_OPTIONS.find((method) => method.id === activePaymentMethod)?.label} fee, including VAT. Final provider charges may vary slightly.`
-                      : `Estimated ${PAYMENT_METHOD_OPTIONS.find((method) => method.id === activePaymentMethod)?.label} fee: ${peso(selectedProcessingFeeCents / 100)}; covered by ${feeQuote?.feeAllocation === "organizer_absorbs" ? "the event organizer" : "RaceDeck"}.`
-                    : "No enabled payment fee estimate is available."}</p></div><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{selectedProcessingFeeEstimate?.includedInParticipantTotal ? peso(selectedProcessingFeeCents / 100) : selectedProcessingFeeEstimate ? peso(0) : "—"}</span></div>
+                  <div className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3"><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">Payment Processing Fee</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{selectedProcessingFeeEstimate?.includedInParticipantTotal
+                    ? `Estimated ${PAYMENT_METHOD_OPTIONS.find((method) => method.id === activePaymentMethod)?.label} fee, including applicable VAT. Final provider charges may vary slightly.`
+                    : data.available_payment_methods.length === 0
+                      ? "The fee will be shown once online payments are available."
+                      : "No processing fee is added for this method."}</p></div><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(selectedProcessingFeeEstimate?.includedInParticipantTotal ? selectedProcessingFeeCents / 100 : 0)}</span></div>
+                  <p className="-mt-1 text-xs leading-5 text-slate-500">Processing fees may vary depending on the selected payment method.</p>
                 </div>
                 <section aria-labelledby="promo-code-heading" className="border-t border-slate-200 py-4">
                   <label id="promo-code-heading" htmlFor="registration-promo-code" className="sr-only">Promo code</label>
@@ -1151,13 +1188,13 @@ export default function RegisterPage({
                 </section>
                 <div className="flex items-center justify-between gap-3 border-t border-slate-200 py-4 text-xl font-extrabold text-[#071b41]"><span>Total payable</span><span className="shrink-0 whitespace-nowrap text-right tabular-nums text-[var(--event-accent-text)]">{peso(selectedTotal)}</span></div>
                 {hasPendingPromo && <p className="-mt-3 text-xs leading-5 text-slate-500">The promo code will be validated in secure checkout; the displayed total is before any verified discount.</p>}
-                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="hidden min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:inline-flex"><LockKeyhole className="h-5 w-5" aria-hidden="true" />{busy ? "Preparing secure checkout..." : `Pay ${peso(selectedTotal)}`}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>}
+                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="hidden min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:inline-flex">{busy ? "Preparing secure checkout..." : "Checkout"}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>}
                 {data.available_payment_methods.length > 0 && <p className="mt-2 hidden text-center text-xs text-slate-500 sm:block">Secure payment powered by PayMongo</p>}
                 <button type="button" onClick={() => { setStep(3); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} disabled={busy || registrationSaved} className="mt-3 min-h-9 w-full text-center text-sm font-semibold text-[var(--event-accent-text)] transition hover:underline disabled:cursor-not-allowed disabled:opacity-50">← Back to review</button>
               </aside>
             </section>}
             {step === 4 && !registrationSaved && <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 pt-3 shadow-[0_-8px_24px_rgba(15,23,42,0.12)] backdrop-blur sm:hidden" style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))" }}>
-              <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"><LockKeyhole className="h-5 w-5" aria-hidden="true" />{busy ? "Preparing secure checkout..." : `Pay ${peso(selectedTotal)}`}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>
+              <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600">{busy ? "Preparing secure checkout..." : "Checkout"}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>
               {data.available_payment_methods.length > 0 && <p className="mt-1 text-center text-xs text-slate-500">Secure payment powered by PayMongo</p>}
             </div>}
             {step === 2 ? <div className="mx-auto flex w-full max-w-5xl flex-col-reverse items-stretch gap-3 sm:flex-row sm:items-center sm:justify-start">

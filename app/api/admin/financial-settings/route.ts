@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getSavedPaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
+import { PLATFORM_PAYMENT_METHOD_IDS } from '@/lib/payments/platform-payment-methods';
 
 export const dynamic = 'force-dynamic';
 
-const methodIds = ['qrph', 'gcash', 'maya', 'grabpay', 'shopeepay', 'local_card', 'international_card', 'billease', 'qrph_instant', 'direct_online_banking'] as const;
+const methodIds = PLATFORM_PAYMENT_METHOD_IDS;
 const feeSchema = z.object({
   enabled: z.boolean(),
   percentBps: z.number().int().min(0).max(100_000),
@@ -16,9 +17,10 @@ const feeSchema = z.object({
 });
 const configSchema = z.object({
   version: z.number().int().positive(),
-  serviceFeeCents: z.number().int().min(0).max(10_000_000),
-  feeAllocation: z.enum(['merchant_absorbs', 'organizer_absorbs', 'customer_pass_through']),
-  customerPassThroughEnabled: z.boolean().default(false),
+  effectiveAt: z.string().nullable().optional(),
+  serviceFeeCents: z.literal(3000),
+  feeAllocation: z.literal('customer_pass_through'),
+  customerPassThroughEnabled: z.boolean().default(true),
   methods: z.record(z.string(), feeSchema),
 }).strict().superRefine((value, context) => {
   for (const method of Object.keys(value.methods)) {
@@ -32,9 +34,10 @@ const updateSchema = z.object({ configuration: configSchema }).strict();
 function responseConfiguration(config: NonNullable<Awaited<ReturnType<typeof getSavedPaymentFeeConfig>>>, methods: Record<string, z.infer<typeof feeSchema>>) {
   return {
     version: Number(config.version),
-    serviceFeeCents: config.serviceFeePerPaidParticipantCents,
-    feeAllocation: config.allocation,
-    customerPassThroughEnabled: config.customerPassThroughEnabled,
+    effectiveAt: config.effectiveAt ?? null,
+    serviceFeeCents: 3000,
+    feeAllocation: 'customer_pass_through' as const,
+    customerPassThroughEnabled: true,
     methods,
   };
 }
@@ -59,20 +62,7 @@ export async function PUT(request: Request) {
   const parsed = updateSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'Check the fee settings and enter valid rates.' }, { status: 400 });
   const settings = parsed.data.configuration;
-  if (settings.feeAllocation === 'customer_pass_through') {
-    const hasPermittedEnabledMethod = settings.customerPassThroughEnabled && Object.entries(settings.methods).some(([method, value]) => method !== 'direct_online_banking' && value.enabled && value.customerPassThroughPermitted);
-    if (!hasPermittedEnabledMethod) return NextResponse.json({ error: 'Enable the merchant acknowledgment and at least one eligible payment method before selecting customer pass-through.' }, { status: 409 });
-  }
-  if (settings.methods.direct_online_banking?.enabled) {
-    return NextResponse.json({ error: 'Direct online banking remains disabled until its applicable PayMongo rate is confirmed.' }, { status: 409 });
-  }
-
   const db = createAdminClient();
-  const { data: active, error: activeError } = await db.from('payment_fee_configuration_active').select('configuration_version').eq('singleton', true).maybeSingle();
-  if (activeError || !active) return NextResponse.json({ error: 'Financial fee settings are unavailable until the local fee migration is applied.' }, { status: 503 });
-  const { data: latest, error: latestError } = await db.from('payment_fee_configurations').select('version').order('version', { ascending: false }).limit(1).maybeSingle();
-  if (latestError) return NextResponse.json({ error: 'The current fee configuration could not be loaded.' }, { status: 503 });
-  const version = Math.max(Number(active.configuration_version), Number(latest?.version ?? 0)) + 1;
   const vatBps = Object.values(settings.methods)[0]?.vatBps ?? 1200;
   const methods = Object.fromEntries(methodIds.map((id) => {
     const value = settings.methods[id] ?? { enabled: false, percentBps: 0, fixedFeeCents: 0, vatBps, customerPassThroughPermitted: false };
@@ -81,27 +71,30 @@ export async function PUT(request: Request) {
       enabled: value.enabled,
       percentagePpm: currentRate,
       fixedFeeCents: value.fixedFeeCents,
-      strategy: id === 'direct_online_banking' ? 'percentage_or_fixed' : 'percentage_plus_fixed',
-      customerPassThroughPermitted: value.customerPassThroughPermitted && settings.customerPassThroughEnabled && settings.feeAllocation === 'customer_pass_through',
+      strategy: 'percentage_plus_fixed',
+      customerPassThroughPermitted: value.enabled && value.customerPassThroughPermitted,
     }];
   }));
-  const { error: insertError } = await db.from('payment_fee_configurations').insert({
-    version,
-    service_fee_per_paid_participant_cents: settings.serviceFeeCents,
-    processing_fee_vat_bps: vatBps,
-    fee_allocation: settings.feeAllocation,
-    customer_pass_through_enabled: settings.customerPassThroughEnabled && settings.feeAllocation === 'customer_pass_through',
-    methods,
-    created_by: access.context.user.id,
+  const { data: version, error: activationError } = await db.rpc('activate_payment_fee_configuration', {
+    p_expected_version: settings.version,
+    p_service_fee_cents: 3000,
+    p_processing_fee_vat_bps: vatBps,
+    p_fee_allocation: 'customer_pass_through',
+    p_customer_pass_through_enabled: true,
+    p_methods: methods,
+    p_actor_user_id: access.context.user.id,
   });
-  if (insertError) {
-    console.error('[Financial settings] Fee configuration could not be inserted', insertError);
-    return NextResponse.json({ error: 'A new fee configuration could not be saved.' }, { status: 500 });
-  }
-  const { error: activateError } = await db.from('payment_fee_configuration_active').update({ configuration_version: version, updated_by: access.context.user.id, updated_at: new Date().toISOString() }).eq('singleton', true);
-  if (activateError) {
-    console.error('[Financial settings] Fee configuration activation failed', activateError);
-    return NextResponse.json({ error: 'The new configuration was saved but could not be activated. Retry after refreshing.' }, { status: 500 });
+  if (activationError || version == null) {
+    if (activationError?.code === '40001') return NextResponse.json({ error: 'Fee settings changed in another session. Refresh before saving your changes.' }, { status: 409 });
+    // Keep the payload and credentials out of logs, but retain Supabase's
+    // diagnostic fields so RPC or production schema failures are actionable.
+    console.error('[Financial settings] Fee configuration activation failed', {
+      code: activationError?.code ?? 'unknown',
+      message: activationError?.message ?? 'RPC returned no active version',
+      details: activationError?.details ?? null,
+      hint: activationError?.hint ?? null,
+    });
+    return NextResponse.json({ error: 'Fee configuration could not be saved and activated.' }, { status: activationError?.code === '42501' ? 403 : 503 });
   }
   const config = await getSavedPaymentFeeConfig();
   if (!config) return NextResponse.json({ error: 'The saved fee configuration could not be reloaded.' }, { status: 500 });

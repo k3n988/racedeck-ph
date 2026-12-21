@@ -81,7 +81,7 @@ export class PayMongoProvider implements PaymentGateway, RefundGateway {
     const key = process.env.PAYMONGO_SECRET_KEY; if (!key) throw new Error('Payment gateway is not configured');
     const amountCents = Math.round(request.amount * 100);
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0 || Math.abs(request.amount * 100 - amountCents) > 0.001) throw new Error('Checkout amount must be a positive PHP centavo amount');
-    if (!request.paymentMethod || !['qrph', 'paymaya', 'gcash', 'card'].includes(request.paymentMethod)) throw new Error('A supported payment method is required for checkout');
+    if (!request.paymentMethod || !['qrph', 'paymaya', 'gcash', 'shopeepay', 'card'].includes(request.paymentMethod)) throw new Error('A supported payment method is required for checkout');
     const attributes: Record<string, unknown> = {
       billing: {},
       line_items: [{ currency: request.currency, amount: amountCents, description: request.description, quantity: 1 }],

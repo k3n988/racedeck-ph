@@ -39,7 +39,7 @@ const participantSchema = z.object({
 const schema = z.object({
   registrants: z.array(participantSchema).min(1).max(10),
   promo_code: z.string().trim().min(3).max(64).optional(),
-  payment_method: z.enum(['qrph', 'paymaya', 'gcash', 'card']).default('qrph'),
+  payment_method: z.enum(['qrph', 'paymaya', 'gcash', 'shopeepay', 'card']).default('qrph'),
   fee_configuration_version: z.string().trim().max(64).optional(),
   idempotency_key: z.string().trim().min(16).max(120),
   accept_platform_terms: z.boolean().default(false),
@@ -247,13 +247,6 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     return NextResponse.json({ error: 'Payment pricing changed while you were reviewing. Refresh the checkout to confirm the updated total.' }, { status: 409 });
   }
   const enabledPaymentMethodTypes = getEnabledCheckoutMethods(feeConfig);
-  if (paymentMethod === 'card' && feeConfig.allocation === 'customer_pass_through' && feeConfig.customerPassThroughEnabled) {
-    const local = feeConfig.methods.local_card;
-    const international = feeConfig.methods.international_card;
-    const sameCardRate = local.enabled && international.enabled && local.customerPassThroughPermitted && international.customerPassThroughPermitted
-      && local.percentagePpm === international.percentagePpm && local.fixedFeeCents === international.fixedFeeCents && local.strategy === international.strategy;
-    if (!sameCardRate) return NextResponse.json({ error: 'Card checkout is unavailable for this fee policy. Please choose another payment method.' }, { status: 409 });
-  }
   if (!enabledPaymentMethodTypes.includes(paymentMethod)) {
     return NextResponse.json({ error: 'That payment method is currently unavailable. Please choose another method.' }, { status: 409 });
   }
@@ -262,7 +255,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   }
   const quoteMethod = paymentMethod === 'paymaya' ? 'maya' : paymentMethod === 'card' ? 'local_card' : paymentMethod;
   const initialFeeQuote = calculatePaymentFeeQuote({ registrationSubtotalCents: Math.round(subtotal * 100), participantCount: paidParticipantCount, paymentMethod: quoteMethod }, feeConfig);
-  const initialProcessingFeeCents = initialFeeQuote.processingFeeEstimates.find((estimate) => estimate.method === quoteMethod)?.totalProcessingFeeCents ?? 0;
+  const initialProcessingFeeEstimate = initialFeeQuote.processingFeeEstimates.find((estimate) => estimate.method === quoteMethod);
+  const initialProcessingFeeCents = initialProcessingFeeEstimate?.includedInParticipantTotal ? initialProcessingFeeEstimate.totalProcessingFeeCents : 0;
   const groupId = crypto.randomUUID();
   const holds: string[] = [];
   const registrations: Array<{ id: string; registration_number: string; category_id: string; first_name: string; last_name: string; email: string }> = [];
@@ -330,7 +324,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     const discount = Number(redemption?.discount_amount ?? 0);
     const feeParticipantCount = feeBearingParticipantCount(Math.round(subtotal * 100), Math.round(discount * 100), paidParticipantCount);
     const feeQuote = calculatePaymentFeeQuote({ registrationSubtotalCents: Math.round(subtotal * 100), discountCents: Math.round(discount * 100), participantCount: feeParticipantCount, paymentMethod: quoteMethod }, feeConfig);
-    const processingFeeCents = feeQuote.processingFeeEstimates.find((estimate) => estimate.method === quoteMethod)?.totalProcessingFeeCents ?? 0;
+    const processingFeeEstimate = feeQuote.processingFeeEstimates.find((estimate) => estimate.method === quoteMethod);
+    const processingFeeCents = processingFeeEstimate?.includedInParticipantTotal ? processingFeeEstimate.totalProcessingFeeCents : 0;
     const { error: pricingError } = await admin.from('payments').update({ amount_due: feeQuote.totalPayableCents / 100, registration_subtotal: subtotal, discount_amount: feeQuote.discountCents / 100, participant_count: feeParticipantCount, racedeck_service_fee: feeQuote.serviceFeeCents / 100, estimated_processing_fee: processingFeeCents / 100, payment_method: paymentMethod, fee_configuration_version: Number(feeConfig.version), metadata: { checkout_group_id: groupId, registration_ids: registrations.map((row) => row.id), registration_amount: subtotal, category_amount: categoryTotal, merchandise_amount: merchandiseTotal, delivery_amount: deliveryTotal, delivery_charges: deliveryRateByRegistrant.flatMap((rate, index) => rate ? [{ participant_index: index + 1, rate_id: rate.id, area: rate.name, description: rate.description, amount: rate.price_cents / 100 }] : []), merchandise_items: (merchandiseByRegistrant as Array<NonNullable<(typeof merchandiseByRegistrant)[number]>>).flat().map((line) => ({ item_name: line.item_name, variant: line.variant, quantity: line.quantity, line_total: line.line_total })), participants: registrations.map((row) => ({ registration_id: row.id, registration_number: row.registration_number, name: `${row.first_name} ${row.last_name}`, category: categoryById.get(row.category_id)?.name, category_amount: Number(priceByCategoryId.get(row.category_id) ?? 0) })), payment_method: paymentMethod, processing_fee: processingFeeCents / 100, estimated_processing_fee: processingFeeCents / 100, processing_fee_included_in_total: feeQuote.totalPayableIncludesEstimatedProcessingFee, platform_fee: feeQuote.serviceFeeCents / 100, discount_amount: feeQuote.discountCents / 100, total_amount: feeQuote.totalPayableCents / 100, fee_configuration_version: feeConfig.version, participant_count: feeParticipantCount, fee_allocation: feeConfig.allocation, pass_on_fees_requested: false, processing_fee_estimates: feeQuote.processingFeeEstimates } }).eq('id', payment.id);
     if (pricingError) { await rollback(); return NextResponse.json({ error: 'Checkout pricing could not be saved' }, { status: 500 }); }
   }

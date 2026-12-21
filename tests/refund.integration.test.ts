@@ -26,6 +26,9 @@ describe('RaceDeck refund processing contracts', () => {
         gateway_payment_id: `pay-refund-${crypto.randomUUID()}`,
         amount_due: 1000,
         amount_paid: 1000,
+        racedeck_service_fee: 30,
+        estimated_processing_fee: 8.25,
+        metadata: { platform_fee: 30, processing_fee: 8.25, processing_fee_included_in_total: true },
         currency: 'PHP',
         status: 'succeeded',
         paid_at: new Date().toISOString(),
@@ -99,14 +102,14 @@ describe('RaceDeck refund processing contracts', () => {
     const [first, second] = await Promise.all([
       client.rpc('create_refund_request', {
         p_payment_id: paymentId,
-        p_amount: 600,
+        p_amount: 500,
         p_reason: 'duplicate',
         p_idempotency_key: `refund-concurrent-a-${crypto.randomUUID()}`,
         p_requested_by: fixture.organizer.id,
       }),
       client.rpc('create_refund_request', {
         p_payment_id: paymentId,
-        p_amount: 600,
+        p_amount: 500,
         p_reason: 'duplicate',
         p_idempotency_key: `refund-concurrent-b-${crypto.randomUUID()}`,
         p_requested_by: fixture.organizer.id,
@@ -117,6 +120,20 @@ describe('RaceDeck refund processing contracts', () => {
     expect(successful).toHaveLength(1);
     expect(rejected).toHaveLength(1);
     refundIds.push(successful[0].data.id);
+  });
+
+  it('caps refund requests below the non-refundable admin and PayMongo fees', async () => {
+    const client = fixture.admin as unknown as RpcClient;
+    const overLimit = await client.rpc('create_refund_request', {
+      p_payment_id: paymentId,
+      p_amount: 61.76,
+      p_reason: 'requested_by_customer',
+      p_idempotency_key: `refund-fee-cap-${crypto.randomUUID()}`,
+      p_requested_by: fixture.organizer.id,
+    });
+
+    expect(overLimit.error?.message).toMatch(/refundable registration amount/i);
+    expect(overLimit.data).toBeNull();
   });
 
   it('settles a refund once and does not double-count duplicate gateway results', async () => {

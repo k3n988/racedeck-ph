@@ -44,6 +44,7 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
   const visibleGroups = groups.map((group) => ({
     ...group,
     items: group.items.filter(({ href }) => {
+      if (href === '/admin/platform-settings') return internalRoles.includes('super_admin');
       if (hasAdminAccess) return true;
       if (href.startsWith('/admin/finance/') || href === '/admin/payment-operations') return internalRoles.includes('finance');
       if (href === '/admin/support' || href === '/admin/issues') return internalRoles.includes('support');
@@ -53,7 +54,11 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
   })).filter((group) => group.items.length > 0);
   const activeItem = groups.flatMap((group) => group.items.map(({ label, href }) => ({ label, href }))).find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
   const isDetailPage = Boolean(activeItem && pathname !== activeItem.href);
-  const detailLabel = pathname.startsWith('/admin/events/') ? 'Event review'
+  const settingsSection = pathname.startsWith('/admin/platform-settings/') ? ({
+    general: 'General Settings', payments: 'Fees & Payments', email: 'Email Settings',
+    security: 'Access & Security', health: 'System Health', maintenance: 'Maintenance',
+  } as Record<string, string>)[pathname.split('/')[3]] : undefined;
+  const detailLabel = settingsSection ?? (pathname.startsWith('/admin/events/') ? 'Event review'
     : pathname.startsWith('/admin/organizers/') ? 'Organizer review'
       : pathname.startsWith('/admin/participants/') ? 'Registration details'
         : pathname.startsWith('/admin/finance/transactions/') ? 'Payment details'
@@ -61,7 +66,7 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
       : pathname.startsWith('/admin/issues/') ? 'Organizer issue'
               : pathname.startsWith('/admin/support/') ? 'Support case'
                 : pathname.startsWith('/admin/audit-logs/') ? 'Audit record'
-                  : activeItem?.label ?? 'Platform';
+                  : activeItem?.label ?? 'Platform');
 
   useEffect(() => {
     setOpen(false);

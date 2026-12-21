@@ -5,6 +5,7 @@ import { AdminPage, AdminPagination, DataTable, Money, StatCard, StatusBadge } f
 import { adminDateRange, adminPageNumber, adminSearch } from '@/lib/admin/list-query';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireInternalRoles } from '@/lib/auth/rbac';
+import { calculateRefundableRegistrationAmount } from '@/lib/payments/refund-calculation';
 import RefundRequestForm from './refund-request-form';
 import RefundFilters from './refund-filters';
 
@@ -35,7 +36,7 @@ export default async function AdminRefundsPage({ searchParams }: { searchParams?
     db.from('refunds').select('id', { count: 'exact', head: true }).in('status', ['pending', 'processing']),
     db.from('refunds').select('id', { count: 'exact', head: true }).eq('status', 'succeeded'),
     db.from('refunds').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
-    UUID.test(paymentId) ? db.from('payments').select('id,registration_id,status,amount_paid,amount_refunded,currency,gateway,registrations(first_name,last_name,registration_number),events(name),organizations(name)').eq('id', paymentId).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    UUID.test(paymentId) ? db.from('payments').select('id,registration_id,status,amount_paid,amount_refunded,currency,gateway,racedeck_service_fee,estimated_processing_fee,actual_processing_fee,fee_configuration_version,metadata,registrations(first_name,last_name,registration_number),events(name),organizations(name)').eq('id', paymentId).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
   const rows = listing.data ?? [];
   const total = listing.count ?? 0;
@@ -53,17 +54,18 @@ export default async function AdminRefundsPage({ searchParams }: { searchParams?
   const metric = (result: { count: number | null; error: unknown }) => result.error ? '—' : (result.count ?? 0).toLocaleString();
   const pagination = !range.error && !listing.error ? <AdminPagination page={page} total={total} pageSize={PAGE_SIZE} urlFor={urlFor} label="refunds" ariaLabel="Refund pages" /> : null;
   const payment = paymentResult.data;
-  let reserved = 0;
+  let reservedCents = 0;
   let reservationError = false;
   if (payment) {
     for (let offset = 0; ; offset += 1000) {
       const result = await db.from('refunds').select('amount').eq('payment_id', payment.id).in('status', ['pending', 'processing', 'succeeded']).range(offset, offset + 999);
       if (result.error) { reservationError = true; break; }
-      reserved += (result.data ?? []).reduce((sum, refund) => sum + Math.round(Number(refund.amount) * 100), 0);
+      reservedCents += (result.data ?? []).reduce((sum, refund) => sum + Math.round(Number(refund.amount) * 100), 0);
       if ((result.data ?? []).length < 1000) break;
     }
   }
-  const available = payment && !reservationError ? Math.max(0, (Math.round(Number(payment.amount_paid) * 100) - reserved) / 100) : 0;
+  const refundable = payment ? calculateRefundableRegistrationAmount(payment) : null;
+  const available = refundable && !reservationError ? Math.max(0, (refundable.refundableRegistrationCents - reservedCents) / 100) : 0;
 
   return <AdminPage eyebrow="Finance" title="Refunds" description="" compactTop compactSections>
     <section aria-label="Refund totals" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="All refunds" value={metric(totalCount)} /><StatCard label="Pending / processing" value={metric(pendingCount)} tone="amber" /><StatCard label="Succeeded" value={metric(succeededCount)} tone="green" /><StatCard label="Failed" value={metric(failedCount)} tone="orange" /></section>
@@ -73,7 +75,7 @@ export default async function AdminRefundsPage({ searchParams }: { searchParams?
     {paymentResult.error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Payment could not be loaded. Refresh to try again.</p>}
     {UUID.test(paymentId) && !paymentResult.error && !payment && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Payment not found.</p>}
     {reservationError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Refund balance could not be checked. A new refund request is unavailable until this loads.</p>}
-    {payment && !reservationError && <RefundRequestForm key={payment.id} payment={{ id: payment.id, participant: payment.registrations ? `${payment.registrations.first_name} ${payment.registrations.last_name}` : 'Participant unavailable', registration: payment.registrations?.registration_number ?? payment.registration_id, event: payment.events?.name ?? 'Event unavailable', organizer: payment.organizations?.name ?? 'Organizer unavailable', status: payment.status, gateway: payment.gateway, currency: payment.currency, paid: Number(payment.amount_paid), reserved: reserved / 100, available }} />}
+    {payment && !reservationError && refundable && <RefundRequestForm key={payment.id} payment={{ id: payment.id, participant: payment.registrations ? `${payment.registrations.first_name} ${payment.registrations.last_name}` : 'Participant unavailable', registration: payment.registrations?.registration_number ?? payment.registration_id, event: payment.events?.name ?? 'Event unavailable', organizer: payment.organizations?.name ?? 'Organizer unavailable', status: payment.status, gateway: payment.gateway, currency: payment.currency, paid: refundable.amountPaidCents / 100, administrationFee: refundable.administrationFeeCents / 100, processingFee: refundable.processingFeeCents / 100, reserved: reservedCents / 100, available }} />}
     <RefundFilters status={status} search={search} from={from} to={to} />
     {range.error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{range.error}</p> : listing.error ? <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Refund records could not be loaded. Refresh to try again.</p> : <DataTable headers={['Refund / reason', 'Participant', 'Event / organizer', 'Amount', 'Status', 'Gateway reference', 'Requested / processed', 'Payment']} footer={pagination}>
       {rows.length ? rows.map((row) => <tr key={row.id} className="hover:bg-slate-50">

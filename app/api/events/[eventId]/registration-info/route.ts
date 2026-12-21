@@ -8,7 +8,8 @@ import { categoryRegistrationAvailabilityReason, effectiveCategoryAvailability }
 import { parseVariantOptions } from '@/lib/events/variant-options';
 import { loadVariantUsage, variantUsageKey } from '@/lib/events/variant-inventory';
 import { DEFAULT_PERSONAL_INFORMATION_FIELDS } from '@/lib/registration-form/personal-information-fields';
-import { getActivePaymentFeeConfig, getEnabledCheckoutMethods } from '@/lib/payments/fee-configuration.repository';
+import { getEnabledCheckoutMethods, getSavedPaymentFeeConfig } from '@/lib/payments/fee-configuration.repository';
+import { restrictCheckoutUntilMerchantApproval } from '@/lib/payments/checkout-readiness';
 import { readRaceKitDeliveryRates } from '@/lib/events/race-kit-delivery';
 
 export const dynamic = 'force-dynamic';
@@ -216,26 +217,13 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   const eventRegistrationAvailability = ['closed', 'not_yet_open'].includes(availability)
     ? availability
     : overallCapacityReached ? 'sold_out' : availability;
-  const feeConfig = await getActivePaymentFeeConfig().catch(() => null);
-  const cardRates = feeConfig ? [feeConfig.methods.local_card, feeConfig.methods.international_card] : [];
-  const cardPassThroughQuoteIsSafe = cardRates.length === 2 && cardRates.every((rate) => rate.enabled && rate.customerPassThroughPermitted)
-    && cardRates[0].percentagePpm === cardRates[1].percentagePpm
-    && cardRates[0].fixedFeeCents === cardRates[1].fixedFeeCents
-    && cardRates[0].strategy === cardRates[1].strategy;
-  const feePassThroughEnabled = feeConfig?.allocation === 'customer_pass_through' && feeConfig.customerPassThroughEnabled;
+  const savedFeeConfig = await getSavedPaymentFeeConfig().catch(() => null);
+  const livePaymentsEnabled = process.env.PAYMONGO_LIVE_PAYMENTS_ENABLED === 'true' && Boolean(process.env.PAYMONGO_SECRET_KEY?.trim());
+  const feeConfig = savedFeeConfig ? restrictCheckoutUntilMerchantApproval(savedFeeConfig, livePaymentsEnabled) : null;
+  const feePassThroughEnabled = Boolean(feeConfig?.allocation === 'customer_pass_through'
+    && feeConfig.customerPassThroughEnabled
+    && Object.values(feeConfig.methods).some((rate) => rate.enabled && rate.customerPassThroughPermitted));
   const configuredMethods = feeConfig ? getEnabledCheckoutMethods(feeConfig) : [];
-  const availableMethods = feePassThroughEnabled && !cardPassThroughQuoteIsSafe
-    ? configuredMethods.filter((method) => method !== 'card')
-    : configuredMethods;
-  const publicFeeConfig = feeConfig ? {
-    ...feeConfig,
-    methods: Object.fromEntries(Object.entries(feeConfig.methods).map(([method, rate]) => {
-      const safeRate = rate.enabled && (!feePassThroughEnabled || rate.customerPassThroughPermitted)
-        && (method !== 'local_card' && method !== 'international_card' || cardPassThroughQuoteIsSafe || !feePassThroughEnabled)
-        ? rate
-        : { ...rate, enabled: false, percentagePpm: 0, fixedFeeCents: 0, customerPassThroughPermitted: false };
-      return [method, safeRate];
-    })),
-  } : null;
-  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: eventRegistrationAvailability }, service_fee_per_paid_participant_cents: feeConfig?.serviceFeePerPaidParticipantCents ?? 3000, payment_processing_fee_passed_through: feePassThroughEnabled, payment_fee_config: publicFeeConfig, available_payment_methods: availableMethods, categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
+  const paymentMethodPreview = savedFeeConfig ? getEnabledCheckoutMethods(savedFeeConfig) : [];
+  return jsonNoStore({ event: { ...event, banner_url: bannerUrl, poster_fallback: !event.banner_url && Boolean(bannerUrl), organizer_name: organization?.name ?? 'the event organizer', registration_availability: eventRegistrationAvailability }, service_fee_per_paid_participant_cents: feeConfig?.serviceFeePerPaidParticipantCents ?? 3000, payment_processing_fee_passed_through: feePassThroughEnabled, payment_fee_config: feeConfig, available_payment_methods: configuredMethods, payment_method_preview: paymentMethodPreview, categories: publicCategories, fields: fields ?? [], kits: publicKits, merchandise: publicMerchandise, waiver: waiver ?? null });
 }

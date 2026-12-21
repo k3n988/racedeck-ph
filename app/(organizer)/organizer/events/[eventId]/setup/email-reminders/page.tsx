@@ -170,18 +170,6 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
           </label>
 
           <fieldset className="mt-5" disabled={busy || locked}>
-            <legend className="text-sm font-semibold text-slate-800">Reminder purpose</legend>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              {([
-                ['race_day', 'Race day', 'Share event-day instructions and schedule details.'],
-                ['race_kit_claiming', 'Race kit claiming', 'Remind confirmed participants about collecting their race kit.'],
-              ] as const).map(([value, title, detail]) => <label key={value} className={`rounded-xl border p-4 transition ${reminderPurpose === value ? 'border-orange-300 bg-orange-50/60' : 'border-slate-200'} cursor-pointer`}>
-                <span className="flex items-start gap-3"><input type="radio" name="reminder-purpose" value={value} checked={reminderPurpose === value} onChange={() => setReminderPurpose(value)} disabled={busy} className="mt-1 h-4 w-4 accent-orange-600" /><span><span className="block font-bold text-[#071b41]">{title}</span><span className="mt-1 block text-xs leading-5 text-slate-600">{detail}</span></span></span>
-              </label>)}
-            </div>
-          </fieldset>
-
-          <fieldset className="mt-5" disabled={busy || locked}>
             <legend className="text-sm font-semibold text-slate-800">When should it be sent?</legend>
             <div className="mt-3 grid gap-3 md:grid-cols-3">
               {choices.map((choice) => {

@@ -27,11 +27,18 @@ if (!fileEnv.E2E_SUPABASE_ANON_KEY || !fileEnv.E2E_SUPABASE_SERVICE_ROLE_KEY) {
 }
 
 const host = '127.0.0.1';
-const port = 3001;
+const testBaseUrl = new URL(fileEnv.TEST_BASE_URL ?? 'http://127.0.0.1:3001');
+if (testBaseUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(testBaseUrl.hostname)) {
+  throw new Error('QA server stopped: TEST_BASE_URL must point to local loopback. Run npm run qa:setup.');
+}
+const port = Number(testBaseUrl.port || 80);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('QA server stopped: TEST_BASE_URL has an invalid port. Run npm run qa:setup.');
+}
 await new Promise((resolve, reject) => {
   const probe = net.createServer();
   probe.once('error', (error) => {
-    if (error.code === 'EADDRINUSE') reject(new Error('Port 3001 is already in use. Stop the existing QA server before starting another.'));
+    if (error.code === 'EADDRINUSE') reject(new Error(`Port ${port} is already in use. Stop the existing QA server before starting another.`));
     else reject(error);
   });
   probe.listen(port, host, () => probe.close(resolve));

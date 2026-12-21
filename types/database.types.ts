@@ -5259,6 +5259,18 @@ export type Database = {
       }
     }
     Functions: {
+      activate_payment_fee_configuration: {
+        Args: {
+          p_actor_user_id: string
+          p_customer_pass_through_enabled: boolean
+          p_expected_version: number
+          p_fee_allocation: string
+          p_methods: Json
+          p_processing_fee_vat_bps: number
+          p_service_fee_cents: number
+        }
+        Returns: number
+      }
       is_email_suppressed: {
         Args: { p_email: string }
         Returns: boolean

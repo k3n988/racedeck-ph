@@ -22,6 +22,13 @@ describe('payment fee calculation service', () => {
     expect(quote.totalPayableCents).toBe(0);
   });
 
+  it('defaults to customer-paid policy without enabling pass-through for any unverified method', () => {
+    expect(DEFAULT_PAYMENT_FEE_CONFIG.allocation).toBe('customer_pass_through');
+    expect(DEFAULT_PAYMENT_FEE_CONFIG.customerPassThroughEnabled).toBe(true);
+    expect(DEFAULT_PAYMENT_FEE_CONFIG.serviceFeePerPaidParticipantCents).toBe(3_000);
+    expect(Object.values(DEFAULT_PAYMENT_FEE_CONFIG.methods).every((method) => !method.customerPassThroughPermitted)).toBe(true);
+  });
+
   it.each([
     [1, 3_000],
     [2, 6_000],
@@ -222,16 +229,59 @@ describe('payment fee calculation service', () => {
     expect(quote.totalPayableIncludesEstimatedProcessingFee).toBe(false);
   });
 
-  it('rejects customer pass-through when a configured method is disabled', () => {
+  it('keeps an enabled payment method usable without adding a fee when pass-through is unverified', () => {
     const paymentConfig = config({
       allocation: 'customer_pass_through',
       customerPassThroughEnabled: true,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        qrph: { ...DEFAULT_PAYMENT_FEE_CONFIG.methods.qrph, enabled: true, percentagePpm: 10_000 },
+      },
     });
 
-    expect(() => calculatePaymentFeeQuote(
+    const quote = calculatePaymentFeeQuote(
       { registrationSubtotalCents: 10_000, participantCount: 1, paymentMethod: 'qrph' },
       paymentConfig,
-    )).toThrow('Customer processing-fee pass-through is not permitted for qrph');
+    );
+
+    expect(quote.totalPayableCents).toBe(13_000);
+    expect(quote.totalPayableIncludesEstimatedProcessingFee).toBe(false);
+    expect(quote.processingFeeEstimates[0]).toMatchObject({ totalProcessingFeeCents: 146, includedInParticipantTotal: false });
+  });
+
+  it('does not pass a card fee through unless local and international card eligibility and pricing match', () => {
+    const paymentConfig = config({
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        local_card: { enabled: true, percentagePpm: 10_000, fixedFeeCents: 0, strategy: 'percentage_plus_fixed', customerPassThroughPermitted: true },
+        international_card: { enabled: true, percentagePpm: 20_000, fixedFeeCents: 0, strategy: 'percentage_plus_fixed', customerPassThroughPermitted: true },
+      },
+    });
+
+    const quote = calculatePaymentFeeQuote({ registrationSubtotalCents: 10_000, participantCount: 1, paymentMethod: 'local_card' }, paymentConfig);
+
+    expect(quote.totalPayableCents).toBe(13_000);
+    expect(quote.totalPayableIncludesEstimatedProcessingFee).toBe(false);
+  });
+
+  it('grosses up card fees when both card ranges are verified with matching rates', () => {
+    const cardRate = { enabled: true, percentagePpm: 10_000, fixedFeeCents: 100, strategy: 'percentage_plus_fixed' as const, customerPassThroughPermitted: true };
+    const paymentConfig = config({
+      allocation: 'customer_pass_through',
+      customerPassThroughEnabled: true,
+      methods: {
+        ...structuredClone(DEFAULT_PAYMENT_FEE_CONFIG.methods),
+        local_card: cardRate,
+        international_card: { ...cardRate },
+      },
+    });
+
+    const quote = calculatePaymentFeeQuote({ registrationSubtotalCents: 10_000, participantCount: 1, paymentMethod: 'local_card' }, paymentConfig);
+
+    expect(quote.totalPayableIncludesEstimatedProcessingFee).toBe(true);
+    expect(quote.totalPayableCents).toBeGreaterThan(13_000);
   });
 
   it('estimates merchant-side processing costs without adding them to participant checkout', () => {
