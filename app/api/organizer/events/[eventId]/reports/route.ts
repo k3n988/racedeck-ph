@@ -39,6 +39,51 @@ function parseBoundary(value: string | null) {
   return Number.isFinite(date.getTime()) ? date : undefined;
 }
 
+function manilaDateKey(value: string | Date) {
+  const date = value instanceof Date ? value : new Date(value);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+function addTrendPeriod(dateKey: string, unit: 'day' | 'week' | 'month') {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  if (unit === 'month') date.setUTCMonth(date.getUTCMonth() + 1);
+  else date.setUTCDate(date.getUTCDate() + (unit === 'week' ? 7 : 1));
+  return date.toISOString().slice(0, 10);
+}
+
+function trendPeriodStart(dateKey: string, unit: 'day' | 'week' | 'month') {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  if (unit === 'month') date.setUTCDate(1);
+  if (unit === 'week') date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
+}
+
+function buildRegistrationTrend(rows: ReportRegistration[], from: Date | null, to: Date | null) {
+  const rowDates = rows.map((row) => manilaDateKey(row.created_at)).sort();
+  if (!rowDates.length) return { unit: 'day' as const, points: [] as Array<{ period_start: string; registrations: number }> };
+
+  const start = from ? manilaDateKey(from) : rowDates[0];
+  const end = to ? manilaDateKey(to) : rowDates[rowDates.length - 1];
+  const daySpan = Math.max(0, Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000));
+  const unit: 'day' | 'week' | 'month' = daySpan <= 31 ? 'day' : daySpan <= 180 ? 'week' : 'month';
+  const counts = new Map<string, number>();
+  for (const rowDate of rowDates) {
+    const period = trendPeriodStart(rowDate, unit);
+    counts.set(period, (counts.get(period) ?? 0) + 1);
+  }
+
+  const points: Array<{ period_start: string; registrations: number }> = [];
+  const lastPeriod = trendPeriodStart(end, unit);
+  for (let period = trendPeriodStart(start, unit); period <= lastPeriod; period = addTrendPeriod(period, unit)) {
+    points.push({ period_start: period, registrations: counts.get(period) ?? 0 });
+  }
+  return { unit, points };
+}
+
 function dateFilter<T extends { gte: (column: string, value: string) => T; lte: (column: string, value: string) => T }>(query: T, from: Date | null, to: Date | null, column = 'created_at') {
   let filtered = query;
   if (from) filtered = filtered.gte(column, from.toISOString());
@@ -274,9 +319,11 @@ export async function GET(request: Request, { params }: { params: { eventId: str
     summary: {
       total_registrations: registrationRows.length,
       confirmed_registrations: confirmed,
+      pending_payment_registrations: registrationRows.filter((row) => row.status === 'pending_payment').length,
       capacity: auth.event.overall_capacity,
       available_slots: auth.event.overall_capacity === null ? null : Math.max(auth.event.overall_capacity - currentConfirmed, 0),
     },
+    registration_trend: buildRegistrationTrend(registrationRows, from, to),
     category_performance: categoryReport,
     operational: {
       race_kits_claimed: new Set(claims.filter((claim) => registrationById.get(claim.registration_id)?.status === 'confirmed').map((claim) => claim.registration_id)).size,
@@ -322,6 +369,7 @@ export async function GET(request: Request, { params }: { params: { eventId: str
       ['Summary', 'Value'],
       ['Total registrations', report.summary.total_registrations],
       ['Confirmed registrations', report.summary.confirmed_registrations],
+      ['Pending payment registrations', report.summary.pending_payment_registrations],
       ['Capacity', report.summary.capacity ?? 'Unlimited'],
       ['Available slots', report.summary.available_slots ?? 'Unlimited'],
       ['Race kits claimed', report.operational.race_kits_claimed],

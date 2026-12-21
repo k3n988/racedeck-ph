@@ -44,7 +44,7 @@ export function EventAccentAction({
       href={href}
       aria-label={`${label} for ${eventName}`}
       style={useRaceDeckOrange ? undefined : style}
-      className={`inline-flex min-h-12 w-fit items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 ${useRaceDeckOrange ? 'bg-orange-600 text-white hover:bg-orange-700 focus:ring-orange-500 active:bg-orange-800' : 'bg-[var(--event-accent)] text-[var(--event-accent-foreground)] hover:bg-[var(--event-accent-hover)] focus:ring-[var(--event-accent-focus)] active:bg-[var(--event-accent-active)]'}`}
+      className={`inline-flex min-h-10 w-fit items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 ${useRaceDeckOrange ? 'bg-orange-600 text-white hover:bg-orange-700 focus:ring-orange-500 active:bg-orange-800' : 'bg-[var(--event-accent)] text-[var(--event-accent-foreground)] hover:bg-[var(--event-accent-hover)] focus:ring-[var(--event-accent-focus)] active:bg-[var(--event-accent-active)]'}`}
     >
       {label} <ArrowRight aria-hidden="true" className="h-4 w-4" />
     </Link>

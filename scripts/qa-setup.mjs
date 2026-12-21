@@ -60,11 +60,41 @@ function runSupabase(args) {
 
 function parseStatusEnv(output) {
   const result = {};
-  for (const key of ['API_URL', 'ANON_KEY', 'SERVICE_ROLE_KEY']) {
+  for (const key of ['ANON_KEY', 'SERVICE_ROLE_KEY']) {
     const match = output.match(new RegExp(`^${key}="?([^"\\r\\n]+)"?`, 'm'));
     if (!match) throw new Error(`Local Supabase status did not provide ${key}.`);
     result[key] = match[1];
   }
+
+  const apiUrl = output.match(/^API_URL="?([^"\r\n]+)"?/m)?.[1];
+  if (apiUrl) {
+    result.API_URL = apiUrl;
+    return result;
+  }
+
+  // Supabase CLI 2.116 omits API_URL from `status -o env`. Derive the local
+  // endpoint from the repo's API config instead of assuming the default port.
+  const config = readFileSync(path.join(projectRoot, 'supabase', 'config.toml'), 'utf8');
+  let inApiSection = false;
+  let apiEnabled = false;
+  let apiPort = 0;
+  for (const line of config.split(/\r?\n/)) {
+    const section = line.trim().match(/^\[([^\]]+)\]$/)?.[1];
+    if (section) {
+      if (inApiSection) break;
+      inApiSection = section === 'api';
+      continue;
+    }
+    if (!inApiSection) continue;
+    const enabled = line.match(/^\s*enabled\s*=\s*(true|false)\s*(?:#.*)?$/i)?.[1];
+    const port = line.match(/^\s*port\s*=\s*(\d+)\s*(?:#.*)?$/)?.[1];
+    if (enabled) apiEnabled = enabled.toLowerCase() === 'true';
+    if (port) apiPort = Number(port);
+  }
+  if (!apiEnabled || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535) {
+    throw new Error('Local Supabase status did not provide API_URL and supabase/config.toml has no valid enabled API port.');
+  }
+  result.API_URL = `http://127.0.0.1:${apiPort}`;
   return result;
 }
 
