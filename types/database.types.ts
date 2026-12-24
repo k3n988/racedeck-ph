@@ -1353,6 +1353,7 @@ export type Database = {
       event_registration_fields: {
         Row: {
           created_at: string
+          description: string
           display_order: number
           event_id: string
           field_type: Database["public"]["Enums"]["custom_field_type"]
@@ -1365,6 +1366,7 @@ export type Database = {
         }
         Insert: {
           created_at?: string
+          description?: string
           display_order?: number
           event_id: string
           field_type: Database["public"]["Enums"]["custom_field_type"]
@@ -1377,6 +1379,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          description?: string
           display_order?: number
           event_id?: string
           field_type?: Database["public"]["Enums"]["custom_field_type"]
@@ -5652,6 +5655,7 @@ export type Database = {
         | "checkbox"
         | "yes_no"
         | "multi_select"
+        | "file_upload"
       email_delivery_event_type:
         | "delivered"
         | "failed"
@@ -6002,6 +6006,7 @@ export const Constants = {
         "checkbox",
         "yes_no",
         "multi_select",
+        "file_upload",
       ],
       email_delivery_event_type: [
         "delivered",

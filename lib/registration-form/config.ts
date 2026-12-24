@@ -6,6 +6,7 @@ export const CUSTOM_FIELD_TYPES = [
   'checkbox',
   'yes_no',
   'multi_select',
+  'file_upload',
 ] as const;
 
 export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
@@ -18,6 +19,7 @@ export const CUSTOM_FIELD_TYPE_LABELS: Record<CustomFieldType, string> = {
   checkbox: 'Checkbox',
   yes_no: 'Yes / No',
   multi_select: 'Multiple choice (select any)',
+  file_upload: 'File upload',
 };
 
 const SYSTEM_FIELD_LABELS = new Set([

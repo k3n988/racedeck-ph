@@ -22,8 +22,9 @@ type Option = {
 type Field = {
   id: string;
   label: string;
+  description?: string;
   field_type:
-    "short_text" | "long_text" | "dropdown" | "radio" | "checkbox" | "yes_no" | "multi_select";
+    "short_text" | "long_text" | "dropdown" | "radio" | "checkbox" | "yes_no" | "multi_select" | "file_upload";
   section_key: "additional" | "health";
   is_required: boolean;
   event_registration_field_options: Option[];
@@ -243,16 +244,50 @@ function registrationAvailabilityMessage(event: RegistrationInfo["event"]) {
 
 function FieldInput({
   field,
+  eventId,
   value,
   onChange,
 }: {
   field: Field;
+  eventId: string;
   value: string;
   onChange: (value: string) => void;
 }) {
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const options = [...(field.event_registration_field_options ?? [])].sort(
     (a, b) => a.display_order - b.display_order,
   );
+  if (field.field_type === 'file_upload') {
+    let uploaded: Array<{ name?: string }> = [];
+    try { const parsed = JSON.parse(value || '{}') as { files?: Array<{ name?: string }> }; uploaded = Array.isArray(parsed.files) ? parsed.files : []; } catch { /* An empty draft has no upload yet. */ }
+    return <div className="mt-2 space-y-2">
+      <input type="file" multiple aria-label={field.label} disabled={uploading} onChange={async (event) => {
+        const files = Array.from(event.target.files ?? []);
+        if (!files.length) return;
+        if (files.length + uploaded.length > 5) { setUploadError('Upload up to 5 files for this question.'); event.target.value = ''; return; }
+        setUploading(true); setUploadError('');
+        try {
+          const pending: Array<{ path: string; name: string; size: number }> = [];
+          for (const file of files) {
+            const form = new FormData(); form.append('file', file); form.append('field_id', field.id);
+            const response = await fetch(`/api/events/${eventId}/registration-uploads`, { method: 'POST', body: form });
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok || !body.path) throw new Error(body.error ?? 'A file could not be uploaded.');
+            pending.push(body);
+          }
+          onChange(JSON.stringify({ files: [...uploaded, ...pending] }));
+        } catch (error) {
+          setUploadError(error instanceof Error ? error.message : 'The file could not be uploaded.');
+          event.target.value = '';
+        } finally { setUploading(false); }
+      }} className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal file:mr-3 file:rounded-md file:border-0 file:bg-orange-50 file:px-3 file:py-2 file:font-semibold file:text-orange-800" />
+      {uploading && <p role="status" className="text-xs text-slate-500">Uploading file…</p>}
+      {uploaded.map((file, index) => <p key={`${file.name}-${index}`} className="break-all text-xs text-emerald-700">Uploaded: {file.name}</p>)}
+      {uploadError && <p role="alert" className="text-xs text-red-700">{uploadError}</p>}
+      <p className="text-xs font-normal text-slate-500">Up to 5 files, 10 MB each.</p>
+    </div>;
+  }
   if (field.field_type === "multi_select") {
     let selected: string[] = [];
     let other = "";
@@ -566,7 +601,7 @@ function RegistrantFields({
             if (!fields.length) return null;
             return <section key={section} className="mt-6 space-y-4">
               <h3 className="rounded-md bg-slate-100 px-3 py-2 text-xs font-bold uppercase tracking-wide text-[#071b41]">{section === "health" ? "Health Information" : "Additional Information"}</h3>
-              <div className="mt-4 grid gap-5 md:grid-cols-2">{fields.map((field) => <fieldset key={field.id} className="min-w-0 text-sm font-semibold text-slate-800"><legend>{field.label}{field.is_required && <span className="text-orange-600"> *</span>}</legend><FieldInput field={field} value={registrant.answers[field.id] ?? ""} onChange={(value) => updateAnswer(field.id, value)} /></fieldset>)}</div>
+              <div className="mt-4 grid gap-5 md:grid-cols-2">{fields.map((field) => <fieldset key={field.id} className="min-w-0 text-sm font-semibold text-slate-800"><legend>{field.label}{field.is_required && <span className="text-orange-600"> *</span>}</legend>{field.description && <p className="mt-1 whitespace-pre-wrap text-sm font-normal text-slate-600">{field.description}</p>}<FieldInput field={field} eventId={data.event.id} value={registrant.answers[field.id] ?? ""} onChange={(value) => updateAnswer(field.id, value)} /></fieldset>)}</div>
             </section>;
           })}
         </section>

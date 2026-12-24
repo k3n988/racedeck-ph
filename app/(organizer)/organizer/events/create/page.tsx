@@ -47,7 +47,8 @@ type RegistrationQuestion = {
   id: string;
   section_key: 'additional' | 'health';
   label: string;
-  field_type: 'short_text' | 'long_text' | 'yes_no' | 'dropdown' | 'radio' | 'multi_select';
+  description: string;
+  field_type: 'short_text' | 'long_text' | 'yes_no' | 'dropdown' | 'radio' | 'multi_select' | 'file_upload';
   is_required: boolean;
   options: string[];
   other_option: boolean;
@@ -62,8 +63,10 @@ function RegistrationQuestionPreview({ question }: { question: RegistrationQuest
   return (
     <fieldset className="min-w-0 text-sm text-slate-800">
       <legend className="font-semibold">{question.label.trim() || "Enter a question above to preview it"}{question.is_required && <span className="text-orange-600"> *</span>}</legend>
+      {question.description.trim() && <p className="mt-1 whitespace-pre-wrap text-xs text-slate-500">{question.description}</p>}
       {question.field_type === "short_text" && <input aria-label={`Preview answer for ${question.label || "question"}`} value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Enter your answer" className={input} />}
       {question.field_type === "long_text" && <textarea aria-label={`Preview answer for ${question.label || "question"}`} value={answer} onChange={(event) => setAnswer(event.target.value)} placeholder="Enter your answer" rows={3} className={input} />}
+      {question.field_type === "file_upload" && <input aria-label={`Preview file upload for ${question.label || "question"}`} type="file" className="mt-2 block w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />}
       {question.field_type === "dropdown" && <select aria-label={`Preview answer for ${question.label || "question"}`} value={answer} onChange={(event) => setAnswer(event.target.value)} className={input}><option value="">Select an option</option>{choices.map((choice) => <option key={choice} value={choice}>{choice}</option>)}</select>}
       {(question.field_type === "radio" || question.field_type === "yes_no") && (
         <div className="mt-2 space-y-2">
@@ -344,6 +347,7 @@ export default function CreateEventPage() {
   const [raceKitDeliveryRates, setRaceKitDeliveryRates] = useState<DeliveryRateDraft[]>([]);
   const [merchandise, setMerchandise] = useState<MerchandiseItem[]>([]);
   const [registrationQuestions, setRegistrationQuestions] = useState<RegistrationQuestion[]>([]);
+  const [additionalInformationEnabled, setAdditionalInformationEnabled] = useState(false);
   const [registrationPersonalFields, setRegistrationPersonalFields] = useState<string[]>(DEFAULT_PERSONAL_INFORMATION_FIELDS);
   const [waiverContent, setWaiverContent] = useState(DEFAULT_PARTICIPANT_WAIVER_CONTENT);
   const [posters, setPosters] = useState<UploadValue[]>([]);
@@ -406,7 +410,7 @@ export default function CreateEventPage() {
   const shouldShowFieldError = (key: string, stepIndex: number) => Boolean(touchedFields[key] || attemptedSteps[stepIndex]);
   const addRegistrationQuestion = (section_key: RegistrationQuestion['section_key']) => setRegistrationQuestions((current) => [...current, {
     id: crypto.randomUUID(), section_key,
-    label: section_key === 'health' ? 'Do you have any medical conditions or allergies we should know about?' : 'What running club or team are you part of?',
+    label: section_key === 'health' ? 'Do you have any medical conditions or allergies we should know about?' : 'What running club or team are you part of?', description: '',
     field_type: section_key === 'health' ? 'multi_select' : 'radio', is_required: false, options: [], other_option: false, optionDraft: '',
   }]);
   const updateRegistrationQuestion = (id: string, changes: Partial<RegistrationQuestion>) => setRegistrationQuestions((current) => current.map((question) => question.id === id ? { ...question, ...changes } : question));
@@ -465,7 +469,8 @@ export default function CreateEventPage() {
   const optionalLinksValid = Object.entries(optionalLinks).every(([key, value]) => eventPlatformLinkIsValid(key as OptionalEventLinkPlatform, value ?? ""));
   const contactFieldsValid = eventPlatformLinkIsValid("facebook", form.facebook) && optionalLinksValid;
   const capacityValid = capacity === null || capacity <= 2147483647;
-  const registrationQuestionsReady = registrationQuestions.length <= 30 && registrationQuestions.every((question) => {
+  const activeRegistrationQuestions = registrationQuestions.filter((question) => question.section_key !== 'additional' || additionalInformationEnabled);
+  const registrationQuestionsReady = activeRegistrationQuestions.length <= 30 && activeRegistrationQuestions.every((question) => {
     const label = question.label.trim();
     if (!label || label.length > 160) return false;
     if (!["dropdown", "radio", "multi_select"].includes(question.field_type)) return true;
@@ -655,8 +660,8 @@ export default function CreateEventPage() {
     }
     if (stepIndex === 4) {
       const errors: string[] = [];
-      if (registrationQuestions.length > 30) errors.push("Add no more than 30 registration questions.");
-      registrationQuestions.forEach((question, index) => {
+      if (activeRegistrationQuestions.length > 30) errors.push("Add no more than 30 registration questions.");
+      activeRegistrationQuestions.forEach((question, index) => {
         const number = index + 1;
         if (!question.label.trim()) errors.push(`Question ${number}: enter a question label.`);
         if (question.label.trim().length > 160) errors.push(`Question ${number}: keep the label to 160 characters or fewer.`);
@@ -867,14 +872,14 @@ export default function CreateEventPage() {
     const inlineImageUploads = eventPages.reduce((count, page) => count + Array.from(page.content.matchAll(/src=(["'])data:image\/(jpeg|png|webp);base64,[^"']+\1/gi)).length, 0);
     const savedMerchandise = merchandise.filter((item) => item.name.trim());
     const savedSponsors = Object.values(sponsors).flat().filter((sponsor) => sponsor.name.trim());
-    const registrationOptionRequests = registrationQuestions.reduce((count, question) => count + question.options.length + (question.field_type === "multi_select" && question.other_option ? 1 : 0), 0);
+    const registrationOptionRequests = activeRegistrationQuestions.reduce((count, question) => count + question.options.length + (question.field_type === "multi_select" && question.other_option ? 1 : 0), 0);
     const plannedSaveTasks = 1
       + (waiverContent.trim() ? 2 : 0)
       + Number(Boolean(form.logo.file)) + Number(Boolean(form.banner.file))
       + 1 + inlineImageUploads + Number(contentPagesWillSave)
       + categories.length
       + plannedCategoryItems.filter((items) => items.length > 0).length * 2 + kitFiles.size
-      + registrationQuestions.length + registrationOptionRequests
+      + activeRegistrationQuestions.length + registrationOptionRequests
       + (hasPhysicalRaceKit ? 2 : 0)
       + savedMerchandise.reduce((count, item) => count + 1 + item.images.filter((image) => image.file).length, 0)
       + posters.filter((poster) => poster.file).length
@@ -1019,13 +1024,14 @@ export default function CreateEventPage() {
         const items = [...category.kitItems, ...sharedProducts].filter((item) => item.name.trim());
         if (items.length) await saveKit(eventId, categoryBody.id, `${categoryGroup?.name.trim() ? `${categoryGroup.name.trim()} · ` : ""}${Number(category.distance)}K Race Kit`, items, uploadedKitAssets);
       }
-      for (let index = 0; index < registrationQuestions.length; index += 1) {
-        const question = registrationQuestions[index];
+      for (let index = 0; index < activeRegistrationQuestions.length; index += 1) {
+        const question = activeRegistrationQuestions[index];
         const fieldResponse = await fetch(`/api/organizer/events/${eventId}/registration-form`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             label: question.label.trim(),
+            description: question.description.trim(),
             field_type: question.field_type,
             section_key: question.section_key,
             is_required: question.is_required,
@@ -1642,10 +1648,12 @@ export default function CreateEventPage() {
                   <section key={sectionKey} className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h3 className="font-bold text-[#071b41]">{sectionTitle}</h3>
+                        <div className="flex flex-wrap items-center gap-2"><h3 className="font-bold text-[#071b41]">{sectionTitle}</h3>{sectionKey === 'additional' && <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-600">Optional</span>}</div>
                         <p className="mt-1 text-sm text-slate-600">{sectionKey === "health" ? "Add medical or safety questions. Choose how participants answer each one." : "Add event-specific questions. Choose text, single-choice, or multiple-choice answers for each one."}</p>
+                        {sectionKey === 'additional' && <label className="mt-2 inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={additionalInformationEnabled} onChange={(event) => setAdditionalInformationEnabled(event.target.checked)} className="h-4 w-4 accent-orange-600" />Include this section in participant registration</label>}
+                        {sectionKey === 'additional' && !additionalInformationEnabled && <p className="mt-1 text-xs text-slate-500">This section will be skipped unless you turn it on.</p>}
                       </div>
-                      <button type="button" disabled={registrationQuestions.length >= 30} onClick={() => addRegistrationQuestion(sectionKey)} className="min-h-10 rounded-lg border border-orange-300 bg-white px-4 py-2 text-sm font-bold text-orange-700 hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50">+ Add question</button>
+                      <button type="button" disabled={registrationQuestions.length >= 30} onClick={() => { if (sectionKey === 'additional') setAdditionalInformationEnabled(true); addRegistrationQuestion(sectionKey); }} className="min-h-10 rounded-lg border border-orange-300 bg-white px-4 py-2 text-sm font-bold text-orange-700 hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50">+ Add question</button>
                     </div>
                     <div className="space-y-4">
                       {sectionQuestions.map((question, index) => {
@@ -1659,8 +1667,10 @@ export default function CreateEventPage() {
                             </div>
                             <div className="mt-3 grid gap-4 sm:grid-cols-2">
                               <label className="block text-sm font-semibold text-slate-700">Question<input maxLength={160} value={question.label} onBlur={() => touchField(`question-${question.id}-label`)} aria-invalid={Boolean(shouldShowFieldError(`question-${question.id}-label`, 4) && (!question.label.trim() || question.label.trim().length > 160))} onChange={(event) => updateRegistrationQuestion(question.id, { label: event.target.value })} placeholder={sectionKey === "health" ? "e.g. Select any medical conditions that apply" : "e.g. Which running club are you part of?"} className={`${input} ${shouldShowFieldError(`question-${question.id}-label`, 4) && (!question.label.trim() || question.label.trim().length > 160) ? "border-red-500 focus:border-red-500 focus:ring-red-100" : ""}`} />{shouldShowFieldError(`question-${question.id}-label`, 4) && !question.label.trim() && <span role="alert" className="mt-1 block text-xs font-medium text-red-700">Enter a question.</span>}{shouldShowFieldError(`question-${question.id}-label`, 4) && question.label.trim().length > 160 && <span role="alert" className="mt-1 block text-xs font-medium text-red-700">Keep the question to 160 characters or fewer.</span>}</label>
-                              <label className="block text-sm font-semibold text-slate-700">Answer type<select value={question.field_type} onChange={(event) => updateRegistrationQuestion(question.id, { field_type: event.target.value as RegistrationQuestion["field_type"] })} className={input}><option value="short_text">Short answer</option><option value="long_text">Paragraph</option><option value="yes_no">Yes / No</option><option value="dropdown">Dropdown list (choose one)</option><option value="radio">Radio choices (choose one)</option><option value="multi_select">Multiple-choice buttons (choose any)</option></select></label>
+                              <label className="block text-sm font-semibold text-slate-700">Answer type<select value={question.field_type} onChange={(event) => updateRegistrationQuestion(question.id, { field_type: event.target.value as RegistrationQuestion["field_type"] })} className={input}><option value="short_text">Short answer</option><option value="long_text">Paragraph</option><option value="yes_no">Yes / No</option><option value="dropdown">Dropdown list (choose one)</option><option value="radio">Radio choices (choose one)</option><option value="multi_select">Multiple-choice buttons (choose any)</option>{sectionKey === 'additional' && <option value="file_upload">File upload</option>}</select></label>
                             </div>
+                            <label className="mt-4 block text-sm font-semibold text-slate-700">Instructions for participants<textarea maxLength={1000} rows={2} value={question.description} onChange={(event) => updateRegistrationQuestion(question.id, { description: event.target.value })} placeholder="Explain what participants should provide or upload." className={`${input} mt-1 resize-y`} /></label>
+                            {question.field_type === "file_upload" && <p className="mt-2 text-xs text-slate-500">Participants can attach up to 5 files, 10 MB each. The organizer can download them from the registration details.</p>}
                             <label className="mt-4 inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={question.is_required} onChange={(event) => updateRegistrationQuestion(question.id, { is_required: event.target.checked })} className="h-4 w-4 accent-orange-600" /> Require participants to answer</label>
                             {question.field_type === "yes_no" && <p className="mt-3 text-sm text-slate-600">Yes and No are added automatically. See the participant preview below.</p>}
                             {hasChoices && <div className="mt-4 rounded-lg bg-slate-50 p-3">

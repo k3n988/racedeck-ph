@@ -75,7 +75,7 @@ export async function GET(_request: Request, { params }: RegistrationParams) {
       ? db.from('registration_responses').select('id,field_id,value,event_registration_fields(id,label,field_type,section_key,event_registration_field_options(label,value))').eq('registration_id', registrationId)
       : Promise.resolve({ data: [], error: null }),
     canViewPii
-      ? db.from('event_registration_fields').select('id,label,field_type,section_key,display_order,event_registration_field_options(label,value)').eq('event_id', params.eventId).eq('is_active', true).order('display_order')
+      ? db.from('event_registration_fields').select('id,label,description,field_type,section_key,display_order,event_registration_field_options(label,value)').eq('event_id', params.eventId).eq('is_active', true).order('display_order')
       : Promise.resolve({ data: [], error: null }),
     db.from('registration_status_history').select('id,from_status,to_status,reason,changed_by,changed_at').eq('registration_id', registrationId).order('changed_at', { ascending: false }),
     db.from('registration_activity').select('id,action,actor,metadata,created_at').eq('registration_id', registrationId).order('created_at', { ascending: false }),
@@ -144,7 +144,7 @@ export async function GET(_request: Request, { params }: RegistrationParams) {
         id: response?.id ?? `unanswered-${field.id}`,
         field_id: field.id,
         value: response?.value ?? null,
-        event_registration_fields: { id: field.id, label: field.label, field_type: field.field_type, section_key: field.section_key },
+          event_registration_fields: { id: field.id, label: field.label, description: field.description ?? '', field_type: field.field_type, section_key: field.section_key },
         event_registration_field_options: field.event_registration_field_options ?? [],
       };
     }),
@@ -157,6 +157,22 @@ export async function GET(_request: Request, { params }: RegistrationParams) {
       };
     }),
   ];
+
+  for (const answer of answers) {
+    if (answer.event_registration_fields?.field_type !== 'file_upload' || typeof answer.value !== 'string') continue;
+    try {
+      const upload = JSON.parse(answer.value) as { files?: Array<{ path?: unknown; name?: unknown }> };
+      const fieldId = answer.field_id;
+      const files = Array.isArray(upload.files) ? upload.files.slice(0, 5) : [];
+      const downloads: Array<{ name: string; download_url: string }> = [];
+      for (const file of files) {
+        if (typeof file.path !== 'string' || typeof file.name !== 'string' || !file.path.startsWith(`${event.id}/${fieldId}/`)) continue;
+        const { data: signed, error } = await admin.storage.from('registration-uploads').createSignedUrl(file.path, 600, { download: file.name });
+        if (!error && signed?.signedUrl) downloads.push({ name: file.name, download_url: signed.signedUrl });
+      }
+      answer.value = JSON.stringify({ files: downloads });
+    } catch { /* Keep malformed legacy values visible as text; never create an unscoped link. */ }
+  }
 
   return NextResponse.json({
     event: { id: event.id, name: event.name },

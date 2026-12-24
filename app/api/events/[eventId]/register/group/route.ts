@@ -148,7 +148,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
       const birthdate = Date.parse(`${participant.birthdate}T00:00:00Z`);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(participant.birthdate) || !Number.isFinite(birthdate) || new Date(birthdate).toISOString().slice(0, 10) !== participant.birthdate || birthdate >= now) return NextResponse.json({ error: `Registrant ${index + 1}: enter a valid birthdate in the past` }, { status: 400 });
     }
-    const answerError = validateRegistrationAnswers(fields ?? [], answers);
+    const answerError = validateRegistrationAnswers(fields ?? [], answers, event.id);
     if (answerError) return NextResponse.json({ error: `Registrant ${index + 1}: ${answerError}` }, { status: 400 });
     const categoryKits = (kits ?? []).filter((kit) => kit.category_id === registrant.category_id);
     const sharedKits = (kits ?? []).filter((kit) => kit.category_id === null);

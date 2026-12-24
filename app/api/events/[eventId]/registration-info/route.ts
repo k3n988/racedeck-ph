@@ -81,7 +81,7 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   const eventId = event.id;
   const readRegistrationFields = async () => {
     const fields = await admin.from('event_registration_fields')
-      .select('id,label,field_type,section_key,is_required,display_order,event_registration_field_options(id,label,value,display_order)')
+      .select('id,label,description,field_type,section_key,is_required,display_order,event_registration_field_options(id,label,value,display_order)')
       .eq('event_id', eventId)
       .eq('is_active', true)
       .order('display_order');

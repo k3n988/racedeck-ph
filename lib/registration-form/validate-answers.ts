@@ -9,6 +9,7 @@ type RegistrationQuestion = {
 export function validateRegistrationAnswers(
   fields: RegistrationQuestion[],
   answers: Record<string, unknown>,
+  eventId?: string,
 ): string | null {
   for (const field of fields) {
     const raw = answers[field.id];
@@ -26,6 +27,16 @@ export function validateRegistrationAnswers(
     }
     if (field.field_type === 'checkbox' && value !== 'yes') {
       return `Confirm ${field.label}`;
+    }
+    if (field.field_type === 'file_upload') {
+      let upload: unknown;
+      try { upload = JSON.parse(value); } catch { return `Upload a valid file for ${field.label}`; }
+      const item = upload && typeof upload === 'object' ? upload as { files?: unknown } : {};
+      if (!Array.isArray(item.files) || item.files.length === 0 || item.files.length > 5 || item.files.some((file) => {
+        if (!file || typeof file !== 'object') return true;
+        const entry = file as Record<string, unknown>;
+        return typeof entry.path !== 'string' || (eventId ? !entry.path.startsWith(`${eventId}/${field.id}/`) : !entry.path.includes(`/${field.id}/`)) || typeof entry.name !== 'string' || typeof entry.size !== 'number' || entry.size < 1 || entry.size > 10 * 1024 * 1024;
+      })) return `Upload valid files for ${field.label}`;
     }
     if (field.field_type === 'multi_select') {
       let parsed: unknown;
