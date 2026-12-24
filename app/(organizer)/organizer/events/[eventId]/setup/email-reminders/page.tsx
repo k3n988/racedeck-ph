@@ -2,6 +2,7 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import { reminderHtmlToPlainText, reminderTextToHtml, sanitizeReminderHtml } from '@/lib/email/reminder-content';
+import { eventReminderSubject, reminderDaysBeforeFromLeadTime } from '@/lib/email/event-reminder-template';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarClock, Mail, Users } from 'lucide-react';
 import { DeliveryData, EmailReminderDeliveryPanel } from './delivery-panel';
@@ -12,7 +13,6 @@ type ReminderSetting = {
   reminder_purpose: 'race_day' | 'race_kit_claiming';
   lead_time_minutes: number;
   enabled: boolean;
-  email_subject: string;
   email_body: string;
   email_body_format: 'text' | 'html';
   dispatched_at: string | null;
@@ -49,7 +49,6 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
   const [minutes, setMinutes] = useState<number>(10080);
   const [reminderPurpose, setReminderPurpose] = useState<'race_day' | 'race_kit_claiming'>('race_day');
   const [enabled, setEnabled] = useState(false);
-  const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [bodyFormat, setBodyFormat] = useState<'text' | 'html'>('text');
   const [dispatchedAt, setDispatchedAt] = useState<string | null>(null);
@@ -73,7 +72,6 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       setReminderPurpose(saved?.reminder_purpose ?? 'race_day');
       const savedSendAt = saved ? scheduleDate(eventDateValue, saved.lead_time_minutes) : null;
       setEnabled(Boolean(saved?.enabled && eligibleRecipients > 0 && savedSendAt && savedSendAt.getTime() > Date.now()));
-      setSubject(saved?.email_subject ?? `Reminder: ${name}`);
       const announcement = saved?.email_body ?? `This is a reminder that ${name} is coming up. Please review your registration for event details.`;
       const announcementFormat = saved?.email_body_format ?? 'text';
       setBody(announcement);
@@ -112,7 +110,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       const response = await fetch(`/api/organizer/events/${params.eventId}/email-reminders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lead_time_minutes: minutes, reminder_purpose: reminderPurpose, enabled, email_subject: subject, email_body: body, email_body_format: bodyFormat }),
+        body: JSON.stringify({ lead_time_minutes: minutes, reminder_purpose: reminderPurpose, enabled, email_body: body, email_body_format: bodyFormat }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? 'Reminder could not be saved.');
@@ -137,6 +135,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
   const selectedAt = scheduleDate(eventDate, minutes);
   const isUpcoming = Boolean(selectedAt && selectedAt.getTime() > Date.now());
   const bodyText = bodyFormat === 'html' ? reminderHtmlToPlainText(body) : body;
+  const subjectPreview = eventReminderSubject(reminderDaysBeforeFromLeadTime(minutes), eventName);
   const canSchedule = recipientCount > 0 && activeChoices.length > 0;
   const syncReminderState = useCallback((state: { enabled: boolean; dispatchedAt: string | null }) => {
     setEnabled(state.enabled);
@@ -186,7 +185,6 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
           </fieldset>
 
           <div className="mt-5 grid gap-4">
-            <label className="block text-sm font-semibold text-slate-800">Email subject<input required maxLength={200} value={subject} onChange={(event) => setSubject(event.target.value)} disabled={busy || locked} className={fieldClass} placeholder={`Reminder: ${eventName}`} /></label>
             <div>
               <span className="block text-sm font-semibold text-slate-800">Announcement</span>
               <p id="announcement-format-help" className="mt-1 text-xs text-slate-500">Regular text by default. Select text and press Ctrl+B to bold.</p>
@@ -213,7 +211,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-[#071b41]">Preview email</summary>
             <div className="border-t border-slate-200 bg-white p-4 sm:p-5">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Subject</p>
-              <p className="mt-1 font-semibold text-[#071b41]">{subject || 'No subject entered'}</p>
+              <p className="mt-1 font-semibold text-[#071b41]">{subjectPreview}</p>
               <div className="mt-4 rounded-lg border border-slate-200 p-4 text-sm leading-6 text-slate-700">
                 <div className="whitespace-pre-wrap" dangerouslySetInnerHTML={{ __html: bodyFormat === 'html' ? sanitizeReminderHtml(body) : reminderTextToHtml(bodyText) }} />
                 <p className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">Event: {eventName}<br />Date: {eventDate ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' }).format(new Date(`${eventDate}T00:00:00+08:00`)) : 'Not available'} · Manila time<br />Review your RaceDeck registration for details.</p>

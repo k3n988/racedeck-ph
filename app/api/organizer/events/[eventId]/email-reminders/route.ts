@@ -4,6 +4,7 @@ import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
 import { decodeReminderContent, encodeReminderContent, reminderHtmlToPlainText, sanitizeReminderHtml } from '@/lib/email/reminder-content';
 import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
 import { MANUAL_REMINDER_RETRY_LIMIT } from '@/lib/email/delivery-policy';
+import { eventReminderSubject, reminderDaysBeforeFromLeadTime } from '@/lib/email/event-reminder-template';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
@@ -16,7 +17,7 @@ const bodySchema = z.object({
   lead_time_minutes: leadTimeSchema,
   reminder_purpose: z.enum(['race_day', 'race_kit_claiming']).default('race_day'),
   enabled: z.boolean(),
-  email_subject: z.string().trim().min(1).max(200),
+  email_subject: z.string().trim().max(200).optional(),
   email_body: z.string().trim().min(1).max(12000),
   email_body_format: z.enum(['text', 'html']),
 });
@@ -118,7 +119,7 @@ export async function GET(request: Request, { params }: { params: { eventId: str
       lead_time_minutes: saved.lead_time_minutes,
       reminder_purpose: saved.reminder_type === 'race_kit_claiming_deadline' ? 'race_kit_claiming' : 'race_day',
       enabled: saved.enabled,
-      email_subject: content.subject,
+      email_subject: eventReminderSubject(reminderDaysBeforeFromLeadTime(saved.lead_time_minutes), result.event.name),
       email_body: content.body,
       email_body_format: content.body_format,
       dispatched_at: dispatchedAt,
@@ -130,7 +131,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   const result = await authorize(params.eventId);
   if ('response' in result) return result.response;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Enter a valid reminder date, subject, and announcement.' }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: 'Choose a valid reminder date and enter an announcement.' }, { status: 400 });
 
   const admin = createAdminClient();
   const { data: existingSetting, error: settingError } = await admin.from('event_reminder_settings').select('id')
@@ -178,7 +179,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     return NextResponse.json({ error: 'Existing reminders could not be replaced' }, { status: 500 });
   }
   const instructions = encodeReminderContent({
-    subject: parsed.data.email_subject,
+    subject: eventReminderSubject(reminderDaysBeforeFromLeadTime(parsed.data.lead_time_minutes), result.event.name),
     body: sanitizedBody,
     body_format: parsed.data.email_body_format,
     dispatched_at: null,
@@ -206,7 +207,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     lead_time_minutes: data.lead_time_minutes,
     reminder_purpose: data.reminder_type === 'race_kit_claiming_deadline' ? 'race_kit_claiming' : 'race_day',
     enabled: data.enabled,
-    email_subject: parsed.data.email_subject,
+    email_subject: eventReminderSubject(reminderDaysBeforeFromLeadTime(data.lead_time_minutes), result.event.name),
     email_body: sanitizedBody,
     email_body_format: parsed.data.email_body_format,
     dispatched_at: null,

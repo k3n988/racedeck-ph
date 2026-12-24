@@ -16,6 +16,7 @@ import { buildConfirmationAdditionalNotes } from '@/lib/email/confirmation-notes
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getRaceDeckLogoDataUri, getRaceDeckLogoEmailAttachment } from '@/lib/branding/racedeck-logo';
 import { loadAdminEventReminderPreview } from '@/lib/email/admin-event-reminder-preview';
+import { EVENT_REMINDER_FROM_EMAIL } from '@/lib/email/event-reminder-template';
 import type { EventReminderDaysBefore } from '@/lib/email/event-reminder-template';
 
 export const runtime = 'nodejs';
@@ -260,6 +261,7 @@ export async function POST(request: Request) {
     const { messageId } = await sendAmazonSesEmail({
       idempotencyKey: `test-${randomUUID()}`,
       to: recipient,
+      ...(kind === 'reminder' ? { fromEmail: EVENT_REMINDER_FROM_EMAIL } : {}),
       subject,
       text: kind === 'reminder' ? reminderPreview?.text ?? '' : renderPlainBody(message),
       html: kind === 'reminder' ? undefined : renderBody(message),

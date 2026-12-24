@@ -88,10 +88,12 @@ describe('admin SES test-send route', () => {
     mocks.banner.mockResolvedValue(null);
     mocks.renderHtml.mockReturnValue('<html>preview</html>');
     mocks.renderText.mockReturnValue('preview');
-    mocks.reminderPreview.mockResolvedValue({
-      subject: 'Reminder: Sample Run', text: 'Dear Alex Runner,\n\nPlease review event details.\n\nEvent: Sample Run\nDate: March 15, 2027',
+    mocks.reminderPreview.mockImplementation(({ daysBefore }: { daysBefore: number }) => Promise.resolve({
+      from: 'RaceDeck PH <notifications@racedeck.e-ternalsolutions.com>',
+      subject: daysBefore === 7 ? '7 Days to Go! Sample Run' : daysBefore === 3 ? '3 Days to Go! Sample Run' : 'Race Day Is Tomorrow! Sample Run',
+      text: `Dear Alex Runner,\n\n${daysBefore === 7 ? 'Only 7 days to go until Sample Run! We hope you are ready.' : daysBefore === 3 ? 'Race day is just 3 days away! Review your event details and finalize your plans.' : 'Race day is tomorrow! Please review your event details before heading out.'}\n\nEvent: Sample Run\nDate: March 15, 2027\nVenue: Bacolod City\nRace Category: 3K\nGun Start: 5:30 AM\n\nEvent Details:\nhttps://racedeck.ph/events/sample-run\n\nBest regards,\n\nRaceDeck PH\nOn behalf of Sample Organizer`,
       contentType: 'text/plain', participantName: 'Alex Runner', eventDate: 'March 15, 2027',
-    });
+    }));
     mocks.auditInsert.mockResolvedValue({ error: null });
     mocks.from.mockImplementation((table: string) => {
       if (table === 'events') return query({ data: event, error: null });
@@ -159,14 +161,15 @@ describe('admin SES test-send route', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it.each([7, 3, 1])('sends the %s-day reminder using the shared production renderer only to the explicit test recipient', async (daysBefore) => {
+  it.each([7, 3, 1])('sends the %s-day reminder with the shared sender and renderer only to the configured test inbox', async (daysBefore) => {
     const { response } = await post({ kind: 'reminder', reminder_days_before: daysBefore });
     expect(response.status).toBe(200);
     expect(mocks.send).toHaveBeenCalledTimes(1);
     expect(mocks.reminderPreview).toHaveBeenCalledWith({ eventId: event.id, daysBefore, participantName: 'Alex Runner' });
     expect(mocks.send.mock.calls[0][0]).toMatchObject({
-      to: 'preview@example.test', subject: 'Reminder: Sample Run',
-      text: 'Dear Alex Runner,\n\nPlease review event details.\n\nEvent: Sample Run\nDate: March 15, 2027',
+      to: 'preview@example.test', fromEmail: 'notifications@racedeck.e-ternalsolutions.com',
+      subject: daysBefore === 7 ? '7 Days to Go! Sample Run' : daysBefore === 3 ? '3 Days to Go! Sample Run' : 'Race Day Is Tomorrow! Sample Run',
+      text: expect.stringContaining(daysBefore === 7 ? 'Only 7 days' : daysBefore === 3 ? 'just 3 days' : 'Race day is tomorrow'),
       html: undefined,
     });
     expect(mocks.send.mock.calls[0][0].subject).not.toContain('[TEST');

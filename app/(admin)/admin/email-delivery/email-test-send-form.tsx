@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 type PreviewEvent = { id: string; name: string; event_date: string };
 type PreviewKind = 'registration_pending' | 'registration_confirmed' | 'reminder' | 'certificate_default' | 'certificate_custom';
-type ReminderPreview = { subject: string; text: string; contentType: 'text/plain' };
+type ReminderPreview = { from: string; subject: string; text: string; contentType: 'text/plain' };
 type SesDiagnostic = {
   awsRequestId: string | null;
   principal: string | null;
@@ -161,6 +161,8 @@ export default function EmailTestSendForm({ enabled, events }: { enabled: boolea
               {previewState === 'loading' ? <p role="status" className="mt-2 text-sm text-slate-500">Rendering the saved reminder…</p>
                 : previewState === 'error' ? <p role="alert" className="mt-2 text-sm text-red-700">Could not render the reminder preview.</p>
                   : preview && <>
+                    <p className="mt-3 text-xs font-semibold text-slate-500">From</p>
+                    <p className="mt-1 text-sm text-slate-900">{preview.from}</p>
                     <p className="mt-3 text-xs font-semibold text-slate-500">Subject</p>
                     <p className="mt-1 text-sm font-semibold text-slate-900">{preview.subject}</p>
                     <p className="mt-3 text-xs font-semibold text-slate-500">Plain-text message</p>

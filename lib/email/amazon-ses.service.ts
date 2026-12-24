@@ -13,6 +13,7 @@ type SesAttachment = { filename: string; content: string; content_id?: string };
 export type SesEmailInput = {
   idempotencyKey: string;
   to: string;
+  fromEmail?: string;
   subject: string;
   text: string;
   html?: string;
@@ -133,15 +134,17 @@ export function isAmazonSesConfigured(): boolean {
 export async function sendAmazonSesEmail(input: SesEmailInput): Promise<{ messageId: string }> {
   const settings = config();
   const destination = z.string().trim().email().safeParse(input.to);
+  const sender = z.string().trim().email().safeParse(input.fromEmail ?? settings.SES_FROM_EMAIL);
   if (!destination.success) throw new Error('Email recipient address is invalid');
+  if (!sender.success) throw new Error('Email sender address is invalid');
   if (!input.subject.trim() || input.subject.length > 998) throw new Error('Email subject is invalid');
   const result = await getClient(settings.AWS_REGION).send(new SendEmailCommand({
     // Keep this the bare verified address so an IAM ses:FromAddress condition
     // can match it. The MIME From header supplies the display name.
-    FromEmailAddress: settings.SES_FROM_EMAIL,
+    FromEmailAddress: sender.data,
     ...(process.env.SES_CONFIGURATION_SET ? { ConfigurationSetName: process.env.SES_CONFIGURATION_SET } : {}),
     Destination: { ToAddresses: [destination.data] },
-    Content: { Raw: { Data: buildRawMime(input, settings.SES_FROM_EMAIL) } },
+    Content: { Raw: { Data: buildRawMime(input, sender.data) } },
   }));
   if (!result.MessageId) throw new Error('Amazon SES did not return a message identifier');
   return { messageId: result.MessageId };

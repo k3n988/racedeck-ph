@@ -1,7 +1,13 @@
 import 'server-only';
 
 import { decodeReminderContent, encodeReminderContent, reminderHtmlToPlainText } from '@/lib/email/reminder-content';
-import { reminderDaysBeforeFromLeadTime, renderEventReminderEmail } from '@/lib/email/event-reminder-template';
+import {
+  formatEventReminderDate,
+  formatEventReminderTime,
+  publicEventDetailsUrl,
+  reminderDaysBeforeFromLeadTime,
+  renderEventReminderEmail,
+} from '@/lib/email/event-reminder-template';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 type ReminderSetting = {
@@ -13,7 +19,7 @@ type ReminderSetting = {
   lead_time_minutes: number;
   custom_schedule_at: string | null;
   instructions: string | null;
-  events: { id: string; name: string; event_date: string; assembly_time: string | null; start_time: string | null; venue: string | null; lifecycle_status: string } | null;
+  events: { id: string; slug: string; name: string; event_date: string; assembly_time: string | null; gun_start_time: string | null; venue: string | null; lifecycle_status: string } | null;
 };
 
 type Registration = {
@@ -22,7 +28,7 @@ type Registration = {
   email: string | null;
   first_name?: string | null;
   last_name?: string | null;
-  race_categories?: { name?: string } | null;
+  race_categories?: { name?: string | null; gun_start_time?: string | null } | null;
   payments?: Array<{ status: string; amount_paid: number; amount_refunded: number }> | null;
 };
 const SETTING_PAGE_SIZE = 100;
@@ -46,7 +52,7 @@ async function loadAllEnabledSettings(batchSize: number): Promise<ReminderSettin
   const rows: ReminderSetting[] = [];
   for (let offset = 0; ; offset += batchSize) {
     const { data, error } = await admin.from('event_reminder_settings')
-      .select('id,event_id,organization_id,reminder_key,reminder_type,lead_time_minutes,custom_schedule_at,instructions,events(id,name,event_date,assembly_time,start_time,venue,lifecycle_status)')
+      .select('id,event_id,organization_id,reminder_key,reminder_type,lead_time_minutes,custom_schedule_at,instructions,events(id,slug,name,event_date,assembly_time,gun_start_time,venue,lifecycle_status)')
       .eq('enabled', true)
       .eq('reminder_key', 'organizer_event_reminder')
       .order('id')
@@ -63,7 +69,7 @@ async function loadAllConfirmedRegistrations(eventId: string): Promise<Registrat
   const rows: Registration[] = [];
   for (let offset = 0; ; offset += REGISTRATION_PAGE_SIZE) {
     const { data, error } = await admin.from('registrations')
-      .select('id,user_id,email,first_name,last_name,race_categories(name),payments(status,amount_paid,amount_refunded)')
+      .select('id,user_id,email,first_name,last_name,race_categories(name,gun_start_time),payments(status,amount_paid,amount_refunded)')
       .eq('event_id', eventId)
       .eq('status', 'confirmed')
       .order('id')
@@ -117,21 +123,29 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
       : setting.reminder_type === 'race_kit_claiming_deadline'
         ? 'race_kit_claiming_deadline'
         : 'event_reminder';
-    const raceDate = new Intl.DateTimeFormat('en-PH', { dateStyle: 'long', timeZone: 'Asia/Manila' })
-      .format(new Date(`${setting.events.event_date}T00:00:00+08:00`));
-    const announcementText = content.body_format === 'html' ? reminderHtmlToPlainText(content.body) : content.body;
-    const scheduleTime = setting.events.assembly_time ?? setting.events.start_time;
+    const raceDate = formatEventReminderDate(setting.events.event_date);
+    const instructionText = setting.instructions?.trim()
+      ? content.body_format === 'html' ? reminderHtmlToPlainText(content.body) : content.body
+      : '';
     const daysBefore = reminderDaysBeforeFromLeadTime(setting.lead_time_minutes);
+    const { data: organizer, error: organizerError } = await admin.from('organizations').select('name').eq('id', setting.organization_id).maybeSingle();
+    if (organizerError) throw organizerError;
+    const eventUrl = publicEventDetailsUrl(setting.events.slug);
 
     for (const registration of registrations) {
       const renderedReminder = renderEventReminderEmail({
-        subject: content.subject,
-        announcement: announcementText,
-        participantName: `${registration.first_name ?? ''} ${registration.last_name ?? ''}`.trim() || 'Participant',
+        daysBefore,
+        participantName: `${registration.first_name ?? ''} ${registration.last_name ?? ''}`.trim(),
         eventName: setting.events.name,
         eventDate: raceDate,
-        eventTime: scheduleTime,
+        eventUrl,
         venue: setting.events.venue,
+        categoryName: registration.race_categories?.name,
+        gunStartTime: formatEventReminderTime(registration.race_categories?.gun_start_time ?? null)
+          ?? formatEventReminderTime(setting.events.gun_start_time),
+        assemblyTime: formatEventReminderTime(setting.events.assembly_time),
+        organizerName: organizer?.name,
+        instructions: instructionText,
       });
       const body = renderedReminder.text;
       const idempotency = `reminder:${setting.id}:${registration.id}`;
@@ -177,7 +191,14 @@ export async function dispatchDueReminders(pageSize = SETTING_PAGE_SIZE): Promis
           reminder_setting_id: setting.id,
           email_type: 'race_reminder',
           template_version: 2,
-          template_snapshot: { type: 'event_reminder', body: content.body, body_format: 'text', rendered_text: renderedReminder.text, participant_name: `${registration.first_name ?? ''} ${registration.last_name ?? ''}`.trim() || 'Participant', days_before: daysBefore, event_name: setting.events.name, event_date: raceDate, event_time: scheduleTime, venue: setting.events.venue, category_name: registration.race_categories?.name ?? null },
+          template_snapshot: {
+            type: 'event_reminder', body: instructionText, body_format: 'text', rendered_text: renderedReminder.text,
+            participant_name: `${registration.first_name ?? ''} ${registration.last_name ?? ''}`.trim(), days_before: daysBefore,
+            event_name: setting.events.name, event_date: raceDate, event_url: eventUrl, venue: setting.events.venue,
+            category_name: registration.race_categories?.name ?? null,
+            gun_start_time: registration.race_categories?.gun_start_time ?? setting.events.gun_start_time,
+            assembly_time: setting.events.assembly_time, organizer_name: organizer?.name ?? null,
+          },
           subject: renderedReminder.subject,
           status: 'queued',
           idempotency_key: `${idempotency}:email`,

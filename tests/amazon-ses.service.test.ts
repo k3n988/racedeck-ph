@@ -55,15 +55,18 @@ describe('Amazon SESv2 email transport', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('sends reminder content as a native text/plain MIME message without an HTML alternative', async () => {
+  it('sends reminder content from the RaceDeck notification identity as native text/plain MIME', async () => {
     await sendAmazonSesEmail({
       idempotencyKey: 'test-event-reminder-id',
       to: 'preview@example.test',
-      subject: 'Reminder: City Run',
+      fromEmail: 'notifications@racedeck.e-ternalsolutions.com',
+      subject: '7 Days to Go! City Run',
       text: 'Dear Alex Runner,\n\nBring your race packet.',
     });
-    const command = mocks.send.mock.calls[0]?.[0] as { input: { Content: { Raw: { Data: Uint8Array } } } };
+    const command = mocks.send.mock.calls[0]?.[0] as { input: { FromEmailAddress: string; Content: { Raw: { Data: Uint8Array } } } };
+    expect(command.input.FromEmailAddress).toBe('notifications@racedeck.e-ternalsolutions.com');
     const mime = Buffer.from(command.input.Content.Raw.Data).toString('utf8');
+    expect(mime).toContain('From: RaceDeck PH <notifications@racedeck.e-ternalsolutions.com>');
     expect(mime).toContain('Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64');
     expect(mime).not.toContain('multipart/alternative');
     expect(mime).not.toContain('text/html');

@@ -2,11 +2,13 @@ import Link from 'next/link';
 import { ArrowUpRight, CircleHelp, MailCheck } from 'lucide-react';
 import { AdminPage } from '@/components/admin/admin-ui';
 import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
+import { EVENT_REMINDER_FROM_EMAIL, EVENT_REMINDER_FROM_NAME } from '@/lib/email/event-reminder-template';
 import { requireInternalRoles } from '@/lib/auth/rbac';
 
 export const dynamic = 'force-dynamic';
 
 const categories = [
+  ['Event reminders', '7-day, 3-day, and 1-day participant reminders sent as plain text'],
   ['Order confirmation and payment reminders', 'Pending registration emails and scheduled payment reminders'],
   ['Registration confirmation with QR ticket', 'Confirmed registration email with attached ticket'],
   ['Event announcements', 'Organizer announcements queued for event participants'],
@@ -22,8 +24,9 @@ export default async function EmailSettingsPage() {
     <section className="rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5"><div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-lg bg-slate-50 text-slate-600"><MailCheck size={18} aria-hidden="true" /></span><div><h2 className="font-bold text-[#071b41]">Amazon SES</h2><p className="text-xs text-slate-500">Transactional email provider</p></div></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${configured ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}`}>{configured ? 'Configuration present' : 'Not configured'}</span></div>
       <dl className="grid gap-x-5 divide-y divide-slate-100 px-4 sm:grid-cols-2 sm:divide-y-0 sm:px-5">
-        <div className="py-3"><dt className="text-xs font-semibold text-slate-500">Sender display name</dt><dd className="mt-1 text-sm font-medium text-slate-900">RaceDeck PH</dd></div>
+        <div className="py-3"><dt className="text-xs font-semibold text-slate-500">Sender display name</dt><dd className="mt-1 text-sm font-medium text-slate-900">{EVENT_REMINDER_FROM_NAME}</dd></div>
         <div className="py-3"><dt className="text-xs font-semibold text-slate-500">Sender email</dt><dd className="mt-1 break-all text-sm font-medium text-slate-900">{sender || 'Not configured'}</dd></div>
+        <div className="py-3"><dt className="text-xs font-semibold text-slate-500">Event reminder sender</dt><dd className="mt-1 break-all text-sm font-medium text-slate-900">{EVENT_REMINDER_FROM_NAME} &lt;{EVENT_REMINDER_FROM_EMAIL}&gt;</dd></div>
         <div className="py-3"><dt className="text-xs font-semibold text-slate-500">Reply-to</dt><dd className="mt-1 text-sm text-slate-900">Not configured in the SES sender source</dd></div>
         <div className="py-3"><dt className="text-xs font-semibold text-slate-500">AWS region</dt><dd className="mt-1 text-sm font-medium text-slate-900">{region || 'Not configured'}</dd></div>
         <div className="py-3"><dt className="text-xs font-semibold text-slate-500">Sender identity</dt><dd className="mt-1 text-sm text-slate-900">{configured ? 'Credentials and sender format configured; SES identity not verified by this app' : 'Not verified'}</dd></div>
