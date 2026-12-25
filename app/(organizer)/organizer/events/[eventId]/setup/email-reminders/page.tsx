@@ -2,7 +2,7 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import { defaultEventReminderMessage, eventReminderSubject, formatEventReminderDate, hasUnsupportedReminderTemplateTokens, reminderDaysBeforeFromLeadTime } from '@/lib/email/event-reminder-template';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Mail } from 'lucide-react';
 import { DeliveryData, EmailReminderDeliveryPanel } from './delivery-panel';
 

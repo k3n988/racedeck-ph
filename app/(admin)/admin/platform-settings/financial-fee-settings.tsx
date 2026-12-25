@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Check, CircleHelp, LoaderCircle, Save } from 'lucide-react';
 import { onlyPlatformPaymentMethods, PLATFORM_PAYMENT_METHOD_IDS, setPaymentMethodEnabled } from '@/lib/payments/platform-payment-methods';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type MethodFee = { enabled: boolean; percentBps: number; fixedFeeCents: number; vatBps: number; customerPassThroughPermitted: boolean };
 export type FinancialFeeConfiguration = {
@@ -39,6 +40,15 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const hasChanges = JSON.stringify(configuration) !== JSON.stringify(baseline);
 
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: hasChanges,
+    isSaving: saving,
+    saveChanges: () => save(),
+    discardChanges: () => { setConfiguration(structuredClone(baseline)); setFeedback(null); },
+    title: 'Unsaved fee changes',
+    description: 'You have unsaved fee changes. Save them before leaving, or discard them and continue.',
+  });
+
   useEffect(() => {
     if (!hasChanges) return;
     const warnBeforeLeave = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -71,8 +81,8 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
     setFeedback(null);
   };
 
-  const save = async () => {
-    if (!hasChanges || !window.confirm('Apply this fee configuration to eligible new checkouts? Existing transaction pricing will remain unchanged.')) return;
+  const save = async (confirmApply = true): Promise<boolean> => {
+    if (!hasChanges || (confirmApply && !window.confirm('Apply this fee configuration to eligible new checkouts? Existing transaction pricing will remain unchanged.'))) return false;
     setSaving(true);
     setFeedback(null);
     const controller = new AbortController();
@@ -89,11 +99,13 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
       setConfiguration(body.configuration);
       setBaseline(body.configuration);
       setFeedback({ kind: 'success', text: `Settings saved as configuration v${body.configuration.version}. New eligible checkouts will use this version.` });
+      return true;
     } catch (error) {
       const message = controller.signal.aborted
         ? 'The save request timed out. Refresh settings to check whether it saved before trying again.'
         : error instanceof Error ? error.message : 'Financial fee settings could not be saved.';
       setFeedback({ kind: 'error', text: message });
+      return false;
     } finally {
       window.clearTimeout(timeoutId);
       setSaving(false);
@@ -158,5 +170,6 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
         {saving ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> : <Save size={17} aria-hidden="true" />}{saving ? 'Saving settings…' : 'Save fee settings'}
       </button>
     </div>
+    {unsavedGuard.dialog}
   </section>;
 }

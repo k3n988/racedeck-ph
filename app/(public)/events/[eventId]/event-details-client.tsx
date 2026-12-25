@@ -85,7 +85,7 @@ function splitContent(description: string | null) {
 function parseFaqItems(content: string) {
   const items: Array<{ question: string; answer: string }> = [];
   for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim().replace(/^(?:[-*Ã¢â‚¬Â¢]|\d+[.)])\s*/, '');
+    const line = rawLine.trim().replace(/^(?:[-*•]|\d+[.)])\s*/, '');
     if (!line) continue;
     const question = line.match(/^(?:Q:\s*)?(.+\?)$/i);
     if (question) {

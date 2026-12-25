@@ -2,6 +2,7 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { DragEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, ChevronDown, Italic, Lock, Plus, Trash2, Underline, Unlock, Redo2, Undo2, RotateCcw, BringToFront, SendToBack, Upload, ImagePlus, Check, X, MoreHorizontal, Copy, HelpCircle, Maximize2, Minimize2 } from 'lucide-react';
 import { CERTIFICATE_FONT_FAMILIES, CERTIFICATE_LOGO_SIZE, CERTIFICATE_NAME_FONT_SIZE, distributeSignatoryPositions, fitParticipantNameFontSize, getCertificateElementPosition, getDefaultCertificateElementProperty, getCertificateTemplateLabel, readCertificateLayout, writeCertificateLayout, type CertificateComponentId, type CertificateContentOverrides, type CertificateElementProperty, type CertificateSignatory } from '@/lib/certificates/layout';
@@ -10,6 +11,7 @@ import { CertificateTextColorPicker } from './certificate-text-color-picker';
 import { LogoAdjustModal, type LogoCropConfig } from './logo-adjust-modal';
 import { formatCertificateCategoryLabel } from '@/lib/certificates/category-label';
 import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
+import { renderCertificateReadyPlainBody } from '@/lib/email/certificate-email-copy';
 
 type Category = { id: string; name: string; category_group_name?: string | null; distance_km?: number | null };
 type ParticipantOption = { id: string; name: string };
@@ -127,6 +129,7 @@ function CertificateLogoField({ label, reference, pending, disabled, onFile, onA
   </div>;
 }
 export default function CertificateSettingsPage({ params }: { params: { eventId: string } }) {
+  const router = useRouter();
   const [settings, setSettings] = useState<Settings>(empty);
   const [categories, setCategories] = useState<Category[]>([]);
   const [participantOptions, setParticipantOptions] = useState<ParticipantOption[]>([]);
@@ -139,6 +142,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [unsavedCrop, setUnsavedCrop] = useState(false);
+  const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
   const [certificateRefreshToken, setCertificateRefreshToken] = useState(0);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
@@ -245,14 +249,30 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
     return () => observer.disconnect();
   }, [loading, fullscreen]);
   useEffect(() => {
-    if (!unsavedCrop) return;
+    if (!dirty && !unsavedCrop) return;
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
+    const guardOrganizerNavigation = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest<HTMLAnchorElement>('a[href]');
+      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+      const destination = new URL(anchor.href, window.location.href);
+      if (destination.origin !== window.location.origin || (destination.pathname === window.location.pathname && destination.search === window.location.search && destination.hash === window.location.hash)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingNavigation(destination.href);
+    };
     window.addEventListener('beforeunload', warnBeforeUnload);
-    return () => window.removeEventListener('beforeunload', warnBeforeUnload);
-  }, [unsavedCrop]);
+    document.addEventListener('click', guardOrganizerNavigation, true);
+    return () => {
+      window.removeEventListener('beforeunload', warnBeforeUnload);
+      document.removeEventListener('click', guardOrganizerNavigation, true);
+    };
+  }, [dirty, unsavedCrop]);
   useEffect(() => () => {
     const urls = new Set<string>();
     Object.values(signatureUploadsRef.current).forEach((upload) => { if (upload.url.startsWith('blob:')) urls.add(upload.url); });
@@ -809,12 +829,12 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
     };
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (settings.enabled && !settings.template_id) { setError(true); setMessage('Choose an active certificate template before enabling certificates.'); return; }
-    if (settings.enabled && layout.template_mode === 'custom' && !customTemplateUpload && !layout.custom_template_reference) { setError(true); setMessage('Upload a custom certificate template before enabling certificates.'); return; }
-    if (settings.enabled && settings.participant_eligibility === 'manually_selected' && settings.participant_ids.length === 0) { setError(true); setMessage('Select at least one eligible participant.'); return; }
-    if (signatories.some((signatory) => !signatory.name.trim())) { setError(true); setMessage('Enter a name for each signatory or remove the empty signatory row.'); return; }
+  async function save(event?: FormEvent<HTMLFormElement>): Promise<boolean> {
+    event?.preventDefault();
+    if (settings.enabled && !settings.template_id) { setError(true); setMessage('Choose an active certificate template before enabling certificates.'); return false; }
+    if (settings.enabled && layout.template_mode === 'custom' && !customTemplateUpload && !layout.custom_template_reference) { setError(true); setMessage('Upload a custom certificate template before enabling certificates.'); return false; }
+    if (settings.enabled && settings.participant_eligibility === 'manually_selected' && settings.participant_ids.length === 0) { setError(true); setMessage('Select at least one eligible participant.'); return false; }
+    if (signatories.some((signatory) => !signatory.name.trim())) { setError(true); setMessage('Enter a name for each signatory or remove the empty signatory row.'); return false; }
     setBusy(true);
     setError(false);
     setMessage('');
@@ -887,12 +907,32 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
       setDirty(false);
       setUnsavedCrop(false);
       setMessage('Certificate settings saved.');
+      return true;
     } catch (error) {
       setError(true);
       setMessage(error instanceof Error ? error.message : 'Certificate settings could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveAndContinue() {
+    if (!pendingNavigation || busy) return;
+    const didSave = await save();
+    if (!didSave) return;
+    const destination = new URL(pendingNavigation);
+    setPendingNavigation(null);
+    router.push(`${destination.pathname}${destination.search}${destination.hash}`);
+  }
+
+  function discardAndContinue() {
+    if (!pendingNavigation) return;
+    const destination = new URL(pendingNavigation);
+    setPendingNavigation(null);
+    setDirty(false);
+    setUnsavedCrop(false);
+    router.push(`${destination.pathname}${destination.search}${destination.hash}`);
   }
 
   async function uploadCertificateAsset(file: File, kind: 'certificate_asset' | 'certificate_original' = 'certificate_asset'): Promise<string> {
@@ -1018,34 +1058,6 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
       return { ...current, [key]: null, sponsor_logo_config: writeCertificateLayout(current.sponsor_logo_config, { ...currentLayout, logo_original_references: originals, hidden_components: Array.from(new Set<CertificateComponentId>([...currentLayout.hidden_components, layoutKey])) }) };
     });
     setDirty(true);
-  }
-
-  async function issueCertificates() {
-    if (dirty) { setError(true); setMessage('Save certificate settings before issuing participant certificates.'); return; }
-    const eligibilityLabel = settings.certificate_type === 'completion' || settings.participant_eligibility === 'verified_finishers' ? 'verified finishers' : settings.participant_eligibility.replaceAll('_', ' ');
-    setBusy(true);
-    setError(false);
-    setMessage('');
-    try {
-      const previewResponse = await fetch(`/api/organizer/events/${params.eventId}/certificates/issue?preview=1`, { method: 'POST' });
-      const preview = await previewResponse.json().catch(() => ({}));
-      if (!previewResponse.ok) throw new Error(preview.error ?? 'Eligible participants could not be counted.');
-      const eligibleCount = Number(preview.eligible_participants ?? 0);
-      const newCount = Number(preview.new_certificates ?? eligibleCount);
-      if (!eligibleCount) { setMessage(`No ${eligibilityLabel} are currently eligible for a certificate.`); return; }
-      if (!newCount) { setMessage('All currently eligible participants already have certificates.'); return; }
-      if (!window.confirm(`Issue certificates to ${eligibleCount.toLocaleString()} eligible ${eligibilityLabel} for this event? ${newCount.toLocaleString()} new certificates will be issued and emailed. Previously issued certificates will not be duplicated.`)) return;
-      const response = await fetch(`/api/organizer/events/${params.eventId}/certificates/issue`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm_issuance: true }) });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error ?? 'Certificates could not be issued.');
-      setCertificateRefreshToken((current) => current + 1);
-      setMessage(`${data.certificates_issued.toLocaleString()} certificates issued; ${data.emails_queued.toLocaleString()} emails queued${data.missing_email ? `; ${data.missing_email.toLocaleString()} eligible participants had no valid email address` : ''}. Check the delivery table below for email results.${data.audit_recorded === false ? ' The audit entry could not be saved; contact RaceDeck support.' : ''}`);
-    } catch (issueError) {
-      setError(true);
-      setMessage(issueError instanceof Error ? issueError.message : 'Certificates could not be issued.');
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function issueIndividualCertificate(registrationId: string, participantName: string) {
@@ -1238,7 +1250,8 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
         <p className="mt-2 text-sm leading-6 text-slate-600">{message || 'Check your connection and try again.'}</p>
         <button type="button" onClick={() => void load()} disabled={loading} className="mt-5 min-h-11 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-60">Try again</button>
       </div>
-    </section> : <><form onSubmit={(event) => void save(event)} className="grid items-start gap-5 2xl:grid-cols-[minmax(24rem,4fr)_minmax(0,6fr)]">
+      </section> : <><form onSubmit={(event) => void save(event)} className="space-y-5">
+      <div className="grid items-start gap-5 2xl:grid-cols-[minmax(24rem,4fr)_minmax(0,6fr)]">
       <div className="space-y-5">
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <h2 className="text-lg font-bold text-[#071b41]">Certificate details</h2>
@@ -1360,10 +1373,6 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
             <p className="mt-1 text-sm leading-5 text-slate-600">Enable e-certificates to customize and issue digital certificates for this event.</p>
             {issuedCount > 0 && <p className="mt-3 text-sm font-medium text-slate-700">{issuedCount.toLocaleString()} previously issued {issuedCount === 1 ? 'certificate remains' : 'certificates remain'} available to participants.</p>}
           </div>}
-            <div className="flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-4">
-              {settings.enabled && <button type="button" onClick={() => void issueCertificates()} disabled={busy || dirty || !settings.template_id || !eventHasEnded} title={!eventHasEnded ? 'Certificates can be issued after the event ends' : dirty ? 'Save settings before issuing certificates' : undefined} className="min-h-11 rounded-xl border border-orange-300 bg-white px-5 py-2.5 text-sm font-bold text-orange-700 transition hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50">Issue eligible certificates &amp; email</button>}
-              <button disabled={busy} className="min-h-11 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-wait disabled:opacity-60">{busy ? 'Saving…' : 'Save certificate settings'}</button>
-            </div>
           </div>
         </section>
       </div>
@@ -1451,7 +1460,23 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
         </section>}
         {hiddenComponents.length > 0 && <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><p className="text-xs font-semibold text-slate-700">Removed from certificate</p><div className="mt-2 flex flex-wrap gap-2">{hiddenComponents.map((id) => <button key={id} type="button" onClick={() => restoreComponent(id)} disabled={busy} className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-orange-300 hover:text-orange-700 disabled:opacity-50">Restore {componentLabels[id]}</button>)}</div></div>}
       </aside>}
+      </div>
+      <section aria-labelledby="certificate-email-preview-heading" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="border-b border-slate-200 bg-slate-50 px-4 py-3"><h2 id="certificate-email-preview-heading" className="text-sm font-bold text-[#071b41]">Gmail email preview</h2><p className="mt-0.5 text-xs text-slate-600">Plain text message sent with the participant’s certificate PDF attached.</p></div>
+        <pre className="whitespace-pre-wrap break-words px-4 py-4 font-sans text-sm leading-6 text-slate-800">{renderCertificateReadyPlainBody('Sample Participant', event.name)}</pre>
+      </section>
     </form><CertificateHistoryPanel eventId={params.eventId} refreshToken={certificateRefreshToken} /> </>}
+    {pendingNavigation && <div className="fixed inset-0 z-[350] grid place-items-center bg-slate-950/50 p-4">
+      <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-certificate-title" aria-describedby="unsaved-certificate-description" className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
+        <h2 id="unsaved-certificate-title" className="text-lg font-bold text-[#071b41]">Save certificate changes?</h2>
+        <p id="unsaved-certificate-description" className="mt-2 text-sm leading-6 text-slate-600">You have certificate changes that haven’t been saved. Save them before leaving, or discard them and continue.</p>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" disabled={busy} onClick={() => setPendingNavigation(null)} className="min-h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Keep editing</button>
+          <button type="button" disabled={busy} onClick={discardAndContinue} className="min-h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Discard changes</button>
+          <button type="button" disabled={busy} onClick={() => void saveAndContinue()} className="min-h-10 rounded-lg bg-orange-600 px-3.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">{busy ? 'Saving…' : 'Save and continue'}</button>
+        </div>
+      </section>
+    </div>}
     {disableConfirmOpen && <div className="fixed inset-0 z-[300] grid place-items-center bg-slate-950/50 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setDisableConfirmOpen(false); }}>
       <section role="alertdialog" aria-modal="true" aria-labelledby="disable-certificates-title" aria-describedby="disable-certificates-description" className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
         <h2 id="disable-certificates-title" className="text-lg font-bold text-[#071b41]">Disable e-certificates?</h2>

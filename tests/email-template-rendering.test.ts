@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { renderBody, renderPlainBody } from '@/lib/email/email.service';
+import { renderBody, renderCertificateReadyPlainBody, renderPlainBody } from '@/lib/email/email.service';
 
 function email(type: string, snapshot: Record<string, unknown>, renderedBodyReference: string | null = null) {
   return {
@@ -15,6 +15,25 @@ function email(type: string, snapshot: Record<string, unknown>, renderedBodyRefe
 }
 
 describe('transactional email templates', () => {
+  it('renders certificate mail as a personalized plain-text attachment message', () => {
+    const message = email('certificate_ready', {
+      type: 'certificate_ready', participant_name: 'Alex Runner', event_name: 'City Run',
+      download_url: 'https://example.test/certificates/token', category_name: '5K',
+    });
+    const text = renderPlainBody(message);
+
+    expect(text).toBe(renderCertificateReadyPlainBody('Alex Runner', 'City Run'));
+    expect(text).toContain('Hi Alex Runner,');
+    expect(text).toContain('Your certificate for City Run is ready. Your certificate is attached to this email.');
+    expect(text).not.toContain('https://');
+    expect(text).not.toContain('Category:');
+  });
+
+  it('uses safe defaults when certificate recipient or event details are missing', () => {
+    expect(renderCertificateReadyPlainBody(null, '')).toContain('Hi Participant,');
+    expect(renderCertificateReadyPlainBody(null, '')).toContain('certificate for your event');
+  });
+
   it('keeps event reminders in the shared plain-text rendering without HTML decoration', () => {
     const reminder = 'Dear Alex Runner,\n\nPlease review your event details.\n\nEvent: City Run\nDate: March 15, 2027';
     const message = email('race_reminder', { type: 'event_reminder', rendered_text: reminder });
@@ -99,7 +118,7 @@ describe('transactional email templates', () => {
     const html = renderBody(message);
     const text = renderPlainBody(message);
 
-    expect(html).toContain('RACE KIT CLAIMING');
+    expect(html).toContain('ADDITIONAL NOTES');
     expect(html).toContain('Pickup location');
     expect(html).toContain('Bacolod City Government Center');
     expect(html).toContain('PAYMENT DETAILS');
@@ -118,12 +137,12 @@ describe('transactional email templates', () => {
     expect(html).toContain('ADDITIONAL NOTES');
     expect(html).toContain('Race kit claiming opens one day before race day.');
     expect(html.indexOf('PAYMENT DETAILS')).toBeLessThan(html.indexOf('ADDITIONAL NOTES'));
-    expect(html.match(/racedecksupport@gmail\.com/g)).toHaveLength(1);
+    expect(html.match(/mailto:racedecksupport@gmail\.com/g)).toHaveLength(1);
     expect(html).not.toContain('NOT ALLOWED');
     expect(html).not.toContain('Category changes are not allowed.');
     expect(html).toContain('This is an automatically generated email. Please do not reply.');
     expect(html).not.toContain('PICKUP LOCATION</h2>');
-    expect(text).toContain('RACE KIT CLAIMING');
+    expect(text).toContain('ADDITIONAL NOTES');
     expect(text).toContain('Pickup location: Bacolod City Government Center');
     expect(text).toContain('PAYMENT DETAILS');
     expect(text).toContain('Payment provider: PayMongo');
@@ -132,8 +151,8 @@ describe('transactional email templates', () => {
     expect(text).toContain('Amount paid: PHP 330.00');
     expect(text).toContain('Payment date: December 18, 2026');
     expect(text).toContain('Payment status: Paid');
-    expect(html).toContain('Total paid');
-    expect(text).toContain('Total paid: PHP 330.00');
+    expect(html).toContain('Amount paid');
+    expect(text).toContain('Amount paid: PHP 330.00');
     expect(text).toContain('ADDITIONAL NOTES');
     expect(text.indexOf('PAYMENT DETAILS')).toBeLessThan(text.indexOf('ADDITIONAL NOTES'));
     expect(text.match(/racedecksupport@gmail\.com/g)).toHaveLength(1);

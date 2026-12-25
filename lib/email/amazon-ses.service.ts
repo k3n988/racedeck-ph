@@ -9,7 +9,12 @@ const runtimeConfig = z.object({
   SES_FROM_EMAIL: z.string().trim().email(),
 });
 
-type SesAttachment = { filename: string; content: string; content_id?: string };
+type SesAttachment = {
+  filename: string;
+  content: string;
+  content_id?: string;
+  content_type?: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+};
 export type SesEmailInput = {
   idempotencyKey: string;
   to: string;
@@ -98,7 +103,7 @@ function buildRawMime(input: SesEmailInput, sender: string): Uint8Array {
       `--${mixedBoundary}`, mimePart(contentType, body, !hasHtml),
       ...fileAttachments.flatMap((attachment) => [
         `--${mixedBoundary}`,
-        `Content-Type: application/pdf; name="${safeHeader(attachment.filename)}"`,
+        `Content-Type: ${attachment.content_type ?? 'application/pdf'}; name="${safeHeader(attachment.filename)}"`,
         'Content-Transfer-Encoding: base64',
         `Content-Disposition: attachment; filename="${safeHeader(attachment.filename)}"`,
         '',

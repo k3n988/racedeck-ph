@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(), send: vi.fn(), isConfigured: vi.fn(), qr: vi.fn(), pdf: vi.fn(),
@@ -9,7 +10,11 @@ const mocks = vi.hoisted(() => ({
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/auth/rbac', () => ({ requireInternalApiRoles: mocks.auth }));
 vi.mock('@/lib/email/amazon-ses.service', () => ({ isAmazonSesConfigured: mocks.isConfigured, sendAmazonSesEmail: mocks.send }));
-vi.mock('@/lib/email/email.service', () => ({ renderBody: mocks.renderHtml, renderPlainBody: mocks.renderText }));
+vi.mock('@/lib/email/email.service', () => ({
+  renderBody: mocks.renderHtml,
+  renderPlainBody: mocks.renderText,
+  renderCertificateReadyPlainBody: (participantName: unknown, eventName: unknown) => `Hi ${String(participantName)},\n\nCongratulations! Your certificate for ${String(eventName)} is ready. Your certificate is attached to this email.\n\nThank you for being part of the event.\n\nBest regards,\nRaceDeck PH`,
+}));
 vi.mock('@/lib/email/admin-event-reminder-preview', () => ({ loadAdminEventReminderPreview: mocks.reminderPreview }));
 vi.mock('@/lib/invoices/safe-event-banner', () => ({ loadSafeEventBannerDataUrl: mocks.banner }));
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ from: mocks.from }) }));
@@ -63,11 +68,6 @@ async function post(body: Record<string, unknown>) {
   const response = await POST(request({ event_id: event.id, sample_participant_name: 'Alex Runner', confirmation: 'SEND ONE TEST EMAIL', ...body }));
   if (!response) throw new Error('Expected the route to return a response');
   return { response, body: await response.json() };
-}
-
-function certificateData() {
-  const element = mocks.pdf.mock.calls[0]?.[0] as { props?: { data?: Record<string, unknown> } } | undefined;
-  return element?.props?.data;
 }
 
 describe('admin SES test-send route', () => {
@@ -184,25 +184,24 @@ describe('admin SES test-send route', () => {
     expect(mocks.send.mock.calls[0][0].attachments.some((attachment: { filename: string; content_id?: string }) => attachment.filename === 'racedecklogo.png' && attachment.content_id === 'racedeck-logo')).toBe(true);
   });
 
-  it('renders the RaceDeck sample certificate when no saved template exists without issuing a certificate', async () => {
+  it('sends the public certificate sample image with the plain default message without issuing a certificate', async () => {
     const { response } = await post({ kind: 'certificate_default' });
     expect(response.status).toBe(200);
     expect(mocks.send).toHaveBeenCalledTimes(1);
     const sent = mocks.send.mock.calls[0][0];
     expect(sent.attachments).toHaveLength(1);
-    expect(sent.attachments[0].filename).toContain('TEST-certificate');
-    expect(mocks.pdf).toHaveBeenCalledTimes(1);
-    expect(certificateData()).toMatchObject({
-      templateName: 'RaceDeck Sample Certificate',
-      title: 'Certificate of Participation',
-      templateMode: 'default',
-      verification: 'TEST PREVIEW — NOT VALID',
-    });
+    expect(sent.attachments[0]).toMatchObject({ filename: 'RaceDeck-TEST-certificate.png', content_type: 'image/png' });
+    expect(sent.attachments[0].content).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    expect(sent.attachments[0].content.length).toBeGreaterThan(100);
+    expect(sent.text).toBe('Hi RaceDeck Email Preview,\n\nCongratulations! Your certificate for Sample Run is ready. Your certificate is attached to this email.\n\nThank you for being part of the event.\n\nBest regards,\nRaceDeck PH');
+    expect(Buffer.from(sent.attachments[0].content, 'base64')).toEqual(readFileSync('public/Test_certificate.png'));
+    expect(sent.html).toBeUndefined();
+    expect(mocks.pdf).not.toHaveBeenCalled();
     expect(mocks.from).not.toHaveBeenCalledWith('certificates');
     expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('certificate_default');
   });
 
-  it('uses the saved production default template and its background for the default certificate preview', async () => {
+  it('keeps the public sample image and plain body with a saved default template', async () => {
     certificateSettings = {
       template_id: templateId, certificate_title: 'Race Finisher', certificate_type: 'completion',
       event_logo_reference: null, organizer_logo_reference: null, signature_image_reference: null,
@@ -211,13 +210,13 @@ describe('admin SES test-send route', () => {
     };
     const { response } = await post({ kind: 'certificate_default' });
     expect(response.status).toBe(200);
-    expect(certificateData()).toMatchObject({
-      templateName: 'Organizer Certificate', title: 'Race Finisher',
-      templateMode: 'default', backgroundReference: savedTemplate.background_asset_reference,
-    });
+    const sent = mocks.send.mock.calls[0][0];
+    expect(sent.text).toContain('Hi RaceDeck Email Preview,');
+    expect(sent.html).toBeUndefined();
+    expect(sent.attachments[0].filename).toBe('RaceDeck-TEST-certificate.png');
   });
 
-  it('uses the saved custom artwork and custom rendering mode for the custom certificate preview', async () => {
+  it('uses the same plain message and public sample image for a custom certificate preview', async () => {
     certificateSettings = {
       template_id: templateId, certificate_title: null, certificate_type: 'participation',
       event_logo_reference: null, organizer_logo_reference: null, signature_image_reference: null,
@@ -228,11 +227,10 @@ describe('admin SES test-send route', () => {
     expect(response.status).toBe(200);
     expect(mocks.send).toHaveBeenCalledTimes(1);
     expect(mocks.send.mock.calls[0][0].attachments).toHaveLength(1);
-    expect(certificateData()).toMatchObject({
-      templateName: 'Organizer Certificate', templateMode: 'custom',
-      backgroundReference: sampleCustomArt, verification: 'TEST PREVIEW — NOT VALID',
+    expect(mocks.send.mock.calls[0][0].attachments[0]).toMatchObject({
+      filename: 'RaceDeck-TEST-certificate.png', content_type: 'image/png',
     });
-    expect(certificateData()?.hiddenComponents).toContain('certificateTitle');
+    expect(mocks.send.mock.calls[0][0].html).toBeUndefined();
     expect(mocks.auditInsert.mock.calls[0][0].new_values.kind).toBe('certificate_custom');
     expect(mocks.from).not.toHaveBeenCalledWith('certificates');
   });

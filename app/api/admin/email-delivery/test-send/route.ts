@@ -1,14 +1,16 @@
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import React from 'react';
 import QRCode from 'qrcode';
 import { renderToBuffer } from '@react-pdf/renderer';
 import { requireInternalApiRoles } from '@/lib/auth/rbac';
 import { isAmazonSesConfigured, sendAmazonSesEmail } from '@/lib/email/amazon-ses.service';
-import { renderBody, renderPlainBody } from '@/lib/email/email.service';
+import { renderBody, renderPlainBody, renderCertificateReadyPlainBody } from '@/lib/email/email.service';
 import { RegistrationTicketTemplate } from '@/lib/invoices/registration-ticket-template';
 import { loadSafeEventBannerDataUrl } from '@/lib/invoices/safe-event-banner';
-import { CertificateTemplate } from '@/lib/certificates/certificate-template';
+import type { CertificateTemplate } from '@/lib/certificates/certificate-template';
 import { isSafeCertificateAssetUrl } from '@/lib/certificates/asset-url';
 import { readCertificateLayout } from '@/lib/certificates/layout';
 import type { CertificateComponentId } from '@/lib/certificates/layout';
@@ -234,7 +236,12 @@ export async function POST(request: Request) {
       template_snapshot: snapshot,
       rendered_body_reference: null as string | null,
     } as Parameters<typeof renderBody>[0];
-    const attachments: Array<{ filename: string; content: string; content_id?: string }> = [];
+    const attachments: Array<{
+      filename: string;
+      content: string;
+      content_id?: string;
+      content_type?: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+    }> = [];
     if (kind === 'registration_pending' || kind === 'registration_confirmed') {
       attachments.push(getRaceDeckLogoEmailAttachment());
     }
@@ -251,10 +258,14 @@ export async function POST(request: Request) {
       } }) as unknown as React.ReactElement)).toString('base64') });
     }
     if (kind === 'certificate_default' || kind === 'certificate_custom') {
-      stage = 'sample_certificate_generation';
+      stage = 'sample_certificate_load';
       if (!certificateRenderData) throw new Error('Test certificate data was not prepared.');
-      const certificatePdf = await renderToBuffer(React.createElement(CertificateTemplate, { data: certificateRenderData }) as unknown as React.ReactElement);
-      attachments.push({ filename: `RaceDeck-TEST-certificate-${reference}.pdf`, content: Buffer.from(certificatePdf).toString('base64') });
+      const sampleCertificate = await readFile(join(process.cwd(), 'public', 'Test_certificate.png'));
+      attachments.push({
+        filename: 'RaceDeck-TEST-certificate.png',
+        content: sampleCertificate.toString('base64'),
+        content_type: 'image/png',
+      });
     }
 
     stage = 'ses_send';
@@ -263,8 +274,11 @@ export async function POST(request: Request) {
       to: recipient,
       ...(kind === 'reminder' ? { fromEmail: EVENT_REMINDER_FROM_EMAIL } : {}),
       subject,
-      text: kind === 'reminder' ? reminderPreview?.text ?? '' : renderPlainBody(message),
-      html: kind === 'reminder' ? undefined : renderBody(message),
+      text: kind === 'reminder' ? reminderPreview?.text ?? ''
+        : kind === 'certificate_default' || kind === 'certificate_custom'
+          ? renderCertificateReadyPlainBody(participantName, event.name)
+          : renderPlainBody(message),
+      html: kind === 'reminder' || kind === 'certificate_default' || kind === 'certificate_custom' ? undefined : renderBody(message),
       attachments,
     });
 
@@ -342,6 +356,7 @@ export async function POST(request: Request) {
       event_banner_load: 'Could not prepare the selected event banner for the test ticket.',
       sample_ticket_generation: 'Could not generate the sample PDF ticket. Check the local PDF renderer setup.',
       sample_certificate_generation: 'Could not generate the sample e-certificate. Check the local PDF renderer setup.',
+      sample_certificate_load: 'Could not load the public sample certificate image for the test email.',
       certificate_settings_lookup: 'Could not load the event’s saved certificate settings.',
     };
     return NextResponse.json({ error: `${stageMessage[stage] ?? 'The test email could not be prepared.'} (${errorName}${httpStatus ? `, HTTP ${httpStatus}` : ''})` }, { status: 502 });

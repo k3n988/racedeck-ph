@@ -1,8 +1,9 @@
 'use client';
 
 import { ToastFeedback } from '@/components/toast-feedback';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { effectiveRegistrationAvailability, registrationAvailabilityReason } from '@/lib/events/registration-availability';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type EventSettings = {
   name: string;
@@ -62,6 +63,7 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
   const [message, setMessage] = useState('Loading event settings…');
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const changed = Boolean(event && (
     values.registration_availability !== event.registration_availability
@@ -92,35 +94,27 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
 
   useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
-    if (!changed || busy) return;
-    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    const confirmNavigation = (event: MouseEvent) => {
-      if (event.defaultPrevented || !(event.target instanceof Element)) return;
-      const link = event.target.closest('a[href]');
-      if (!link) return;
-      if (!window.confirm('You have unsaved event settings. Leave this page and discard them?')) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
-    };
-    window.addEventListener('beforeunload', warnBeforeLeaving);
-    document.addEventListener('click', confirmNavigation, true);
-    return () => {
-      window.removeEventListener('beforeunload', warnBeforeLeaving);
-      document.removeEventListener('click', confirmNavigation, true);
-    };
-  }, [changed, busy]);
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: changed,
+    isSaving: busy,
+    saveChanges: () => save(),
+    discardChanges: () => {
+      if (event) setValues(formValuesFor(event));
+      setError(false);
+      setMessage('');
+    },
+    title: 'Unsaved event settings',
+    description: 'You have unsaved event settings. Save them before leaving, or discard them and continue.',
+  });
 
-  async function save(formEvent: FormEvent<HTMLFormElement>) {
-    formEvent.preventDefault();
-    if (!event || busy) return;
+  async function save(formEvent?: FormEvent<HTMLFormElement>): Promise<boolean> {
+    formEvent?.preventDefault();
+    if (!event || busy) return false;
     // Read directly from the submitted form so datetime-local's segmented native
     // control cannot leave React state one edit behind when Save is pressed.
-    const formData = new FormData(formEvent.currentTarget);
+    const formElement = formEvent?.currentTarget ?? formRef.current;
+    if (!formElement) return false;
+    const formData = new FormData(formElement);
     const submittedValues: FormValues = {
       registration_availability: String(formData.get('registration_availability') ?? ''),
       registration_opens_at: String(formData.get('registration_opens_at') ?? ''),
@@ -136,13 +130,13 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
       if (Boolean(submittedValues.registration_opens_at) !== Boolean(submittedValues.registration_closes_at)) {
         setError(true);
         setMessage('Enter both the registration opening and closing dates, or leave both blank to manage availability manually.');
-        return;
+        return false;
       }
       const capacity = submittedValues.overall_capacity.trim() ? Number(submittedValues.overall_capacity) : null;
       if (capacity !== null && (!Number.isInteger(capacity) || capacity <= 0)) {
         setError(true);
         setMessage('Overall capacity must be a positive whole number.');
-        return;
+        return false;
       }
       if (submittedValues.registration_opens_at && submittedValues.registration_closes_at) {
         const opensAt = Date.parse(`${submittedValues.registration_opens_at}:00+08:00`);
@@ -151,17 +145,17 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
         if (!Number.isFinite(opensAt) || !Number.isFinite(closesAt)) {
           setError(true);
           setMessage('Enter valid registration opening and closing dates.');
-          return;
+          return false;
         }
         if (opensAt >= closesAt) {
           setError(true);
           setMessage('Registration must close after it opens.');
-          return;
+          return false;
         }
         if (closesAt > eventEnd) {
           setError(true);
           setMessage('Registration must close no later than the end of the event date (Philippine time).');
-          return;
+          return false;
         }
       }
       const payload: Record<string, string | number | null> = {
@@ -181,7 +175,7 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
       if (!response.ok) {
         setError(true);
         setMessage(body.error ?? 'Event settings could not be saved. Please try again.');
-        return;
+        return false;
       }
 
       // Confirm the persisted values with a fresh read; don't show a success
@@ -191,7 +185,7 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
       if (!verifyResponse.ok || !verifiedBody.event) {
         setError(true);
         setMessage(verifiedBody.error ?? 'Settings were submitted, but the saved values could not be verified. Refresh and check again.');
-        return;
+        return false;
       }
       const updatedEvent = verifiedBody.event as EventSettings;
       const savedValues = formValuesFor(updatedEvent);
@@ -203,14 +197,16 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
         setValues(savedValues);
         setError(true);
         setMessage('RaceDeck returned a successful update, but the saved settings do not match your changes. Please try again.');
-        return;
+        return false;
       }
       setEvent(updatedEvent);
       setValues(savedValues);
       setMessage('Settings saved and verified. The event list and public registration status will reflect the schedule and category availability.');
+      return true;
     } catch {
       setError(true);
       setMessage('Could not connect to RaceDeck. Your changes were not confirmed; try again.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -239,7 +235,7 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
         {registrationSummary && <p className="mt-1 text-xs opacity-80">{registrationSummary.categories_with_remaining_capacity} of {registrationSummary.total_categories} categories have remaining capacity · {registrationSummary.available_categories} currently accepting registrations.</p>}
       </section>
 
-      <form onSubmit={save} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <form ref={formRef} onSubmit={save} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <label className="block text-sm font-medium">Event name<input name="name" disabled value={event.name} className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-slate-700" /></label>
         <label className="block text-sm font-medium">Public slug<input name="slug" disabled value={event.slug} className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-slate-700" /></label>
 
@@ -268,6 +264,7 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
           {!busy && changed && !error && <span role="status" className="text-sm font-medium text-amber-800">Unsaved changes</span>}
         </div>
       </form>
+      {unsavedGuard.dialog}
     </main>
   );
 }

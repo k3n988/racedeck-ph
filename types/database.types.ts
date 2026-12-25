@@ -5262,6 +5262,10 @@ export type Database = {
       }
     }
     Functions: {
+      consume_registration_upload_quota: {
+        Args: { p_client_key: string; p_max_uploads: number; p_window_seconds: number }
+        Returns: boolean
+      }
       activate_payment_fee_configuration: {
         Args: {
           p_actor_user_id: string

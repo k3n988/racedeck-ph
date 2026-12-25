@@ -97,7 +97,7 @@ function Section({ title, description, icon: Icon, children }: { title: string; 
 
 export default function EventDetailsSetup({ params }: { params: { eventId: string } }) {
   const [event, setEvent] = useState<Event | null>(null);
-  const [message, setMessage] = useState('Loading event detailsâ€¦');
+  const [message, setMessage] = useState('Loading event details…');
   const [busy, setBusy] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
@@ -118,7 +118,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   const [logoFrame, setLogoFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
 
   const load = useCallback(async () => {
-    setMessage('Loading event detailsâ€¦');
+    setMessage('Loading event details…');
     try {
       const response = await fetch(`/api/organizer/events/${params.eventId}`, { cache: 'no-store' });
       const body = await response.json().catch(() => ({}));
@@ -461,9 +461,9 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
                 field.value = '';
                 if (file) void uploadLogo(file);
               }} className={`${controlClass} h-auto file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-slate-700`} />
-              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP Â· up to 10 MB. Square images work best.</span>
+              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP · up to 10 MB. Square images work best.</span>
             </label>
-            {logoUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading logoâ€¦</p>}
+            {logoUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading logo…</p>}
             {logoUploadError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{logoUploadError}</p>}
             {logoUrl ? <BannerFrameEditor src={logoUrl} value={logoFrame} onChange={setLogoFrame} disabled={!profileEditable || logoUploading} variant="logo" title="Event logo framing" /> : <div className="mt-4 grid h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload an event logo to preview and adjust its crop.</div>}
             {logoUrl && profileEditable && <button type="button" onClick={() => setLogoUrl('')} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50"><Trash2 size={15} aria-hidden="true" />Remove logo</button>}
@@ -477,9 +477,9 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
                 field.value = '';
                 if (file) void uploadBanner(file);
               }} className={`${controlClass} h-auto file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-slate-700`} />
-              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP Â· up to 10 MB. Landscape images work best.</span>
+              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP · up to 10 MB. Landscape images work best.</span>
             </label>
-            {bannerUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading bannerâ€¦</p>}
+            {bannerUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading banner…</p>}
             {bannerUploadError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{bannerUploadError}</p>}
             {!previewUrl ? <div className="mt-4 grid min-h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload a banner to preview and adjust its crop.</div> : <div className="mt-4"><BannerFrameEditor src={previewUrl} value={bannerFrame} onChange={setBannerFrame} disabled={!profileEditable || bannerUploading} /><p className="mt-2 text-xs leading-5 text-slate-500">After applying the crop, select Save event details to update the public banner.</p></div>}
             {previewUrl && profileEditable && <button type="button" onClick={() => setPreviewUrl('')} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50"><Trash2 size={15} aria-hidden="true" />Remove banner</button>}
@@ -491,7 +491,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
     <PartnersManager eventId={event.id} disabled={!profileEditable} />
     <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
       <Link href={`/organizer/events/${event.id}`} className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><ArrowLeft size={16} aria-hidden="true" />Back to workspace</Link>
-      {anyEditable && <button type="submit" form="event-details-form" disabled={busy || bannerUploading || logoUploading} className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-wait disabled:opacity-60"><Save size={16} aria-hidden="true" />{busy ? 'Saving changesâ€¦' : 'Save event details'}</button>}
+      {anyEditable && <button type="submit" form="event-details-form" disabled={busy || bannerUploading || logoUploading} className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-wait disabled:opacity-60"><Save size={16} aria-hidden="true" />{busy ? 'Saving changes…' : 'Save event details'}</button>}
     </div>
   </main>;
 }
