@@ -131,7 +131,6 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
   const [categories, setCategories] = useState<Category[]>([]);
   const [participantOptions, setParticipantOptions] = useState<ParticipantOption[]>([]);
   const [participantSearch, setParticipantSearch] = useState('');
-  const [individualParticipantId, setIndividualParticipantId] = useState('');
   const [issuedCount, setIssuedCount] = useState(0);
   const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -1239,7 +1238,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
         <p className="mt-2 text-sm leading-6 text-slate-600">{message || 'Check your connection and try again.'}</p>
         <button type="button" onClick={() => void load()} disabled={loading} className="mt-5 min-h-11 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-60">Try again</button>
       </div>
-    </section> : <><form onSubmit={(event) => void save(event)} className="grid items-start gap-5 xl:grid-cols-[minmax(22rem,4fr)_minmax(0,6fr)]">
+    </section> : <><form onSubmit={(event) => void save(event)} className="grid items-start gap-5 2xl:grid-cols-[minmax(24rem,4fr)_minmax(0,6fr)]">
       <div className="space-y-5">
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <h2 className="text-lg font-bold text-[#071b41]">Certificate details</h2>
@@ -1253,17 +1252,19 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
           </label>
           <div className="contents" hidden={!settings.enabled}>
           {!templates.length && <p className="mt-3 text-xs text-amber-700">No active certificate template is available, so certificates cannot be issued yet.</p>}
-          <label className="mt-4 block text-sm font-semibold text-slate-800" htmlFor="certificate-template-kind">Certificate template</label>
-          <select id="certificate-template-kind" value={layout.template_mode} disabled={busy || !templates.length} onChange={(event) => {
-            const mode = event.target.value === 'custom' ? 'custom' : 'default';
-            setActivePreviewComponent(null);
-            update({ template_id: mode === 'default' ? defaultTemplate?.id ?? settings.template_id : settings.template_id ?? defaultTemplate?.id ?? null, sponsor_logo_config: writeCertificateLayout(settings.sponsor_logo_config, { ...layout, template_mode: mode }) });
-          }} className={controlClass}>
-            <option value="default">RaceDeck Default</option>
-            <option value="custom">Custom Template</option>
-          </select>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm font-semibold text-slate-800" htmlFor="certificate-type">Certificate type<select id="certificate-type" value={settings.certificate_type} disabled={busy} onChange={(event) => update({ certificate_type: event.target.value as Settings['certificate_type'] })} className={controlClass}><option value="participation">Certificate of Participation</option><option value="completion">Certificate of Completion</option></select></label>
+          <fieldset className="mt-4" disabled={busy}>
+            <legend className="text-sm font-semibold text-slate-800">Certificate design</legend>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              {([{ mode: 'default', title: 'RaceDeck Default', detail: 'Use the editable RaceDeck certificate design.' }, { mode: 'custom', title: 'Custom Template', detail: 'Upload your own landscape certificate artwork.' }] as const).map(({ mode, title, detail }) => <label key={mode} className={`flex min-h-20 cursor-pointer items-start gap-3 rounded-xl border p-3 transition focus-within:ring-2 focus-within:ring-orange-400 ${layout.template_mode === mode ? 'border-orange-400 bg-orange-50/60' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'}`}>
+                <input type="radio" name="certificate-design" value={mode} checked={layout.template_mode === mode} onChange={() => {
+                  setActivePreviewComponent(null);
+                  update({ template_id: mode === 'default' ? defaultTemplate?.id ?? settings.template_id : settings.template_id ?? defaultTemplate?.id ?? null, sponsor_logo_config: writeCertificateLayout(settings.sponsor_logo_config, { ...layout, template_mode: mode }) });
+                }} className="mt-1 h-4 w-4 shrink-0 accent-orange-600" />
+                <span className="min-w-0"><span className="block text-sm font-semibold text-[#071b41]">{title}</span><span className="mt-1 block text-xs leading-5 text-slate-600">{detail}</span></span>
+              </label>)}
+            </div>
+          </fieldset>
+          <div className="mt-4">
             <label className="block text-sm font-semibold text-slate-800" htmlFor="participant-eligibility">Participant eligibility<select id="participant-eligibility" value={settings.participant_eligibility} disabled={busy} onChange={(event) => update({ participant_eligibility: event.target.value as Settings['participant_eligibility'] })} className={controlClass}><option value="confirmed_participants">Confirmed participants</option><option value="race_kit_claimed">Race kit claimed</option><option value="verified_finishers">Verified finishers</option><option value="manually_selected">Manually selected</option></select></label>
           </div>
           {settings.certificate_type === 'completion' && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">Completion certificates require verified race results, regardless of the participant eligibility setting.</p>}
@@ -1272,20 +1273,6 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
             {filteredParticipantOptions.length ? <div className="mt-3 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-100">{filteredParticipantOptions.map((participant) => <div key={participant.id} className="flex min-h-10 items-center justify-between gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"><label className="flex min-w-0 cursor-pointer items-center gap-2"><input type="checkbox" checked={settings.participant_ids.includes(participant.id)} disabled={busy} onChange={(event) => update({ participant_ids: event.target.checked ? [...settings.participant_ids, participant.id] : settings.participant_ids.filter((id) => id !== participant.id) })} className="accent-orange-600" /><span className="truncate">{participant.name}</span></label>{settings.participant_ids.includes(participant.id) && <button type="button" disabled={busy || dirty || !eventHasEnded} onClick={() => void issueIndividualCertificate(participant.id, participant.name)} className="shrink-0 rounded-md border border-orange-200 px-2 py-1 text-xs font-semibold text-orange-700 disabled:opacity-50">Issue individually</button>}</div>)}</div> : <p className="mt-3 rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">No matching eligible participants.</p>}
             {participantOptions.length >= 2000 && <p className="mt-2 text-xs text-amber-700">Showing the first 2,000 confirmed participants. Search and select within this list.</p>}
           </section>}
-          <section aria-labelledby="individual-certificate-heading" className="mt-3 rounded-xl border border-slate-200 p-3">
-            <h3 id="individual-certificate-heading" className="text-sm font-semibold text-slate-800">Issue one certificate</h3>
-            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-              <select aria-label="Choose a participant for individual certificate issuance" value={individualParticipantId} onChange={(event) => setIndividualParticipantId(event.target.value)} disabled={busy || !participantOptions.length} className={`${controlClass} min-w-0 flex-1`}>
-                <option value="">Choose a confirmed participant</option>
-                {participantOptions.filter((participant) => participant.name.toLocaleLowerCase().includes(participantSearch.trim().toLocaleLowerCase())).slice(0, 100).map((participant) => <option key={participant.id} value={participant.id}>{participant.name}</option>)}
-              </select>
-              <button type="button" disabled={busy || dirty || !eventHasEnded || !individualParticipantId} onClick={() => {
-                const participant = participantOptions.find((option) => option.id === individualParticipantId);
-                if (participant) void issueIndividualCertificate(participant.id, participant.name);
-              }} title={!eventHasEnded ? 'Certificates can be issued after the event ends' : dirty ? 'Save settings before issuing certificates' : undefined} className="min-h-10 shrink-0 rounded-lg border border-orange-300 px-4 text-sm font-semibold text-orange-700 hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50">Check eligibility and issue</button>
-            </div>
-            {participantOptions.length >= 2000 && <p className="mt-2 text-xs text-slate-500">Showing the first 2,000 confirmed participants. Search the list to find someone.</p>}
-          </section>
           <div className="mt-5 space-y-5">
             {isCustomTemplate ? <section aria-labelledby="custom-certificate-heading" className="space-y-2">
               <h3 id="custom-certificate-heading" className="text-sm font-semibold text-slate-800">Upload certificate template</h3>
@@ -1381,7 +1368,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
         </section>
       </div>
 
-      {settings.enabled && <aside className={fullscreen ? 'fixed inset-3 z-[100] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:inset-5 sm:p-6' : 'min-w-0 self-start rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 xl:sticky xl:top-6'}>
+      {settings.enabled && <aside className={fullscreen ? 'fixed inset-3 z-[100] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xl sm:inset-5 sm:p-6' : 'min-w-0 self-start rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6 2xl:sticky 2xl:top-6'}>
         <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2"><h2 className="text-lg font-bold text-[#071b41]">Certificate preview</h2><details className="group relative"><summary title="Certificate editor help" aria-label="Certificate editor help" className="grid h-7 w-7 cursor-pointer list-none place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500"><HelpCircle size={17} /></summary><div className="absolute left-0 top-9 z-20 w-64 rounded-lg border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-600 shadow-lg"><p>Select an element to edit it. Drag it to move, or use the arrow keys; hold Shift to move farther.</p><p className="mt-2">Select text to format it. Double-click a logo or press C to adjust the image; move and resize it on the certificate. Use Delete to remove optional elements and Ctrl/Cmd+Z to undo.</p><p className="mt-2">Save before issuing certificates. Each issued certificate gets a unique verification code.</p></div></details></div><div className="flex items-center gap-2"><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${settings.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{settings.enabled ? 'Certificates on' : 'Certificates off'}</span><button type="button" onClick={() => setFullscreen((current) => !current)} title={fullscreen ? 'Exit fullscreen (Esc)' : 'Open fullscreen editor'} aria-label={fullscreen ? 'Exit fullscreen' : 'Open fullscreen editor'} className="grid h-8 w-8 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500">{fullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</button></div></div>
         {!settings.enabled && <p className="mt-1 text-xs leading-5 text-slate-500">You can edit the preview now. Turn certificates on above before issuing them.</p>}
         <fieldset disabled={busy} className="certificate-toolbar mt-3 flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1.5" role="toolbar" aria-label="Certificate formatting toolbar">
@@ -1420,7 +1407,7 @@ export default function CertificateSettingsPage({ params }: { params: { eventId:
           {(imageUploads.organizer_logo_reference?.url ?? settings.organizer_logo_reference) && isComponentVisible('organizerLogo') && <button type="button" {...draggableProps('organizerLogo', 'the organizer logo')} className={`${draggableProps('organizerLogo', 'the organizer logo').className} grid place-items-center overflow-hidden`}><span className={`grid h-full max-w-full place-items-center overflow-hidden ${organizerLogoShape === 'circle' ? 'aspect-square rounded-full' : organizerLogoShape === 'square' ? 'aspect-square' : organizerLogoShape === 'rectangle' ? 'aspect-[4/3]' : 'w-full'}`}><Image src={imageUploads.organizer_logo_reference?.url ?? settings.organizer_logo_reference!} alt="Organizer logo" width={100} height={100} unoptimized className="block size-full object-contain" /></span></button>}
           {isComponentVisible('eventName') && <div tabIndex={0} {...draggableProps<HTMLDivElement>('eventName', 'the event name')} {...inlineTextProps('eventName')} className={`${draggableProps('eventName', 'the event name').className} w-[84%] whitespace-pre-wrap break-words text-[9px] font-bold uppercase tracking-[0.15em] text-orange-700 sm:text-[10px] sm:tracking-[0.2em]`}>{displayEventName}</div>}
           {isComponentVisible('templateName') && <div tabIndex={0} {...draggableProps<HTMLDivElement>('templateName', 'the template label')} {...inlineTextProps('templateName')} className={`${draggableProps('templateName', 'the template label').className} w-[84%] whitespace-pre-wrap break-words text-[9px] uppercase tracking-[0.12em] text-slate-500 sm:text-[10px] sm:tracking-[0.18em]`}>{displayTemplateName}</div>}
-          {isComponentVisible('certificateTitle') && <div tabIndex={0} {...draggableProps<HTMLDivElement>('certificateTitle', 'the certificate title')} {...inlineTextProps('certificateTitle')} className={`${draggableProps('certificateTitle', 'the certificate title').className} w-[84%] whitespace-pre-wrap break-words text-sm font-bold leading-tight text-[#071b41] sm:text-lg`}>{previewCertificateTitle}</div>}
+          {isComponentVisible('certificateTitle') && <div tabIndex={0} {...draggableProps<HTMLDivElement>('certificateTitle', 'the certificate title')} {...inlineTextProps('certificateTitle')} className={`${draggableProps('certificateTitle', 'the certificate title').className} w-[84%] whitespace-pre-wrap break-words text-sm font-bold leading-tight text-[#071b41] sm:text-lg`} style={{ ...draggableProps('certificateTitle', 'the certificate title').style, fontSize: `${fitParticipantNameFontSize(previewCertificateTitle, layout.element_properties.certificateTitle?.fontSize ?? 36, layout.element_properties.certificateTitle?.width ?? 84) * previewScale}px` }}>{previewCertificateTitle}</div>}
           {isComponentVisible('presentation') && <div tabIndex={0} {...draggableProps<HTMLDivElement>('presentation', 'the award description')} {...inlineTextProps('presentation')} className={`${draggableProps('presentation', 'the award description').className} w-[84%] text-[9px] text-slate-600 sm:text-[10px]`}>{displayPresentation}</div>}
           <div tabIndex={0} {...draggableProps<HTMLDivElement>('participantName', 'the dynamic participant name')} {...inlineTextProps('participantName')} className={`${draggableProps('participantName', 'the dynamic participant name').className} max-w-[85%] break-words px-2 py-1 font-bold`} style={{ ...draggableProps('participantName', 'the dynamic participant name').style, fontSize: `${fitParticipantNameFontSize(layout.content_overrides.participantName ?? 'Sample Participant Name', layout.element_properties.participantName?.fontSize ?? CERTIFICATE_NAME_FONT_SIZE, layout.element_properties.participantName?.width ?? 84) * previewScale}px` }}>{layout.content_overrides.participantName ?? 'Sample Participant Name'}</div>
           {!isCustomTemplate && <div aria-hidden="true" className="pointer-events-none absolute left-[20%] top-[63%] w-[60%] border-t border-slate-300" />}

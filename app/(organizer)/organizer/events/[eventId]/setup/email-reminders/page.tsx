@@ -1,10 +1,9 @@
 'use client';
 
 import { ToastFeedback } from '@/components/toast-feedback';
-import { reminderTextToHtml } from '@/lib/email/reminder-content';
-import { defaultEventReminderMessage, eventReminderSubject, formatEventReminderDate, hasUnsupportedReminderTemplateTokens, reminderDaysBeforeFromLeadTime, renderConfiguredEventReminder } from '@/lib/email/event-reminder-template';
+import { defaultEventReminderMessage, eventReminderSubject, formatEventReminderDate, hasUnsupportedReminderTemplateTokens, reminderDaysBeforeFromLeadTime } from '@/lib/email/event-reminder-template';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { CalendarClock, Mail, Users } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import { DeliveryData, EmailReminderDeliveryPanel } from './delivery-panel';
 
 type ReminderSetting = {
@@ -92,7 +91,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       setSubjectEdited(savedSubject !== defaultSubject);
       setMessageEdited(hasTemplateMessage && saved?.email_body !== defaultMessage);
       const savedSendAt = saved ? scheduleDate(eventDateValue, saved.lead_time_minutes) : null;
-      const isScheduled = Boolean(saved?.enabled && eligibleRecipients > 0 && savedSendAt && savedSendAt.getTime() > Date.now());
+      const isScheduled = Boolean(saved?.enabled && savedSendAt && savedSendAt.getTime() > Date.now());
       setEnabled(isScheduled);
       setScheduleEnabled(isScheduled);
       setDispatchedAt(saved?.dispatched_at ?? null);
@@ -150,15 +149,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
   });
   const selectedAt = scheduleDate(eventDate, minutes);
   const isUpcoming = Boolean(selectedAt && selectedAt.getTime() > Date.now());
-  const previewValues = {
-    daysBefore: reminderDaysBeforeFromLeadTime(minutes),
-    participantName: 'Alex Runner',
-    eventName,
-    eventDate: formatEventReminderDate(eventDate),
-    ...previewDetails,
-  };
-  const emailPreview = renderConfiguredEventReminder({ subject: emailSubject, message: emailMessage, values: previewValues });
-  const canSchedule = recipientCount > 0 && activeChoices.length > 0;
+  const canSchedule = activeChoices.length > 0;
   const syncReminderState = useCallback((state: { enabled: boolean; dispatchedAt: string | null }) => {
     setEnabled(state.enabled);
     setScheduleEnabled(state.enabled);
@@ -172,22 +163,11 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
         <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
           <div><h2 className="text-lg font-bold text-[#071b41]">Email reminder</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">The email stays as a draft until you turn the reminder on and save it. Then it is scheduled once for confirmed participants with an email address.</p></div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${locked ? 'bg-emerald-50 text-emerald-700' : enabled ? 'bg-orange-50 text-orange-700' : 'bg-slate-100 text-slate-600'}`}>{locked ? `Queued once · ${manilaDateTime(new Date(dispatchedAt as string))}` : enabled ? 'Scheduled' : 'Draft'}</span>
-            {!locked && <button type="button" role="switch" aria-checked={scheduleEnabled} aria-label="Schedule one-time reminder" disabled={busy || (!scheduleEnabled && !canSchedule)} onClick={() => setScheduleEnabled((current) => !current)} className={`inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-not-allowed disabled:opacity-50 ${scheduleEnabled ? 'border-orange-300 bg-orange-50 text-orange-900' : 'border-slate-300 bg-white text-slate-700'}`}>
+            {!locked && <button type="button" role="switch" aria-checked={scheduleEnabled} aria-label="Schedule one-time reminder" disabled={busy} onClick={() => setScheduleEnabled((current) => !current)} className={`inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-wait disabled:opacity-50 ${scheduleEnabled ? 'border-orange-300 bg-orange-50 text-orange-900' : 'border-slate-300 bg-white text-slate-700'}`}>
               <span aria-hidden="true" className={`relative h-5 w-9 rounded-full transition ${scheduleEnabled ? 'bg-orange-600' : 'bg-slate-300'}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition ${scheduleEnabled ? 'left-[18px]' : 'left-0.5'}`} /></span>
               {scheduleEnabled ? 'Reminder on' : 'Reminder off'}
             </button>}
-          </div>
-        </div>
-
-        <div className="mb-5 grid gap-3 sm:grid-cols-2">
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-[#0b2a59] shadow-sm"><Users size={17} aria-hidden="true" /></span>
-            <span><span className="block text-xs font-medium uppercase tracking-wide text-slate-500">Recipients</span><span className="block text-sm font-semibold text-[#071b41]">{recipientCount.toLocaleString()} confirmed participants with email</span></span>
-          </div>
-          <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white text-[#0b2a59] shadow-sm"><CalendarClock size={17} aria-hidden="true" /></span>
-            <span><span className="block text-xs font-medium uppercase tracking-wide text-slate-500">Event date</span><span className="block text-sm font-semibold text-[#071b41]">{eventDate ? new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeZone: 'Asia/Manila' }).format(new Date(`${eventDate}T00:00:00+08:00`)) : 'Not available'} · Manila time</span></span>
+            <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${locked ? 'bg-emerald-50 text-emerald-700' : enabled ? 'bg-orange-50 text-orange-700' : 'bg-slate-100 text-slate-600'}`}>{locked ? `Queued once · ${manilaDateTime(new Date(dispatchedAt as string))}` : enabled ? 'Scheduled' : 'Draft'}</span>
           </div>
         </div>
 
@@ -204,7 +184,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
               })}
             </div>
             {!activeChoices.length && <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">The event date has passed, so this reminder can no longer be scheduled. You can still save the reminder settings as a draft.</p>}
-            {recipientCount === 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">There are no confirmed participants with an email address yet. You can save the reminder settings as a draft, then schedule it after eligible participants register.</p>}
+            {recipientCount === 0 && <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">There are no confirmed participants with an email address yet. You can still schedule this reminder; eligible participants registered before the send time will receive it.</p>}
             {scheduleEnabled && activeChoices.length > 0 && !isUpcoming && <p role="alert" className="mt-3 text-sm text-amber-700">Choose an upcoming send time before scheduling this reminder.</p>}
           </fieldset>
 
@@ -214,17 +194,6 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
             <label className="block text-sm font-semibold text-slate-800">Message<textarea value={emailMessage} maxLength={4000} rows={16} onChange={(event) => { setEmailMessage(event.target.value); setMessageEdited(true); }} className={`${fieldClass} resize-y leading-6`} /><span className={`mt-1 block text-right text-xs font-normal ${emailMessage.length > 4000 ? 'text-red-700' : 'text-slate-500'}`}>{emailMessage.length}/4,000</span><span className="mt-1 block text-xs font-normal text-slate-500">Use {'{{PARTICIPANT_NAME}}'} where you want the participant’s name to appear.</span></label>
           </div>
 
-          <section aria-label="Email preview" aria-live="polite" className="mt-5 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-200 bg-slate-50 px-4 py-3"><h3 className="text-sm font-bold text-[#071b41]">What participants will receive</h3><p className="mt-1 text-xs leading-5 text-slate-600">Live preview using the same subject and message renderer as the reminder test email and scheduled participant emails.</p></div>
-            <div className="space-y-2 border-b border-slate-100 px-4 py-3 text-xs sm:px-5">
-              <p><span className="mr-2 inline-block w-12 font-semibold text-slate-500">From</span><span className="text-slate-800">RaceDeck PH &lt;notifications@racedeck.e-ternalsolutions.com&gt;</span></p>
-              <p><span className="mr-2 inline-block w-12 font-semibold text-slate-500">To</span><span className="text-slate-800">Participant preview (Alex Runner)</span></p>
-              <p><span className="mr-2 inline-block w-12 font-semibold text-slate-500">Subject</span><span className="font-semibold text-[#071b41]">{emailPreview.subject}</span></p>
-            </div>
-            <div className="max-h-[32rem] overflow-y-auto px-4 py-4 text-sm leading-6 text-slate-800 sm:px-5 sm:py-5">
-              <div className="whitespace-pre-wrap break-words" dangerouslySetInnerHTML={{ __html: reminderTextToHtml(emailPreview.text) }} />
-            </div>
-          </section>
         </>}
 
         <p className="mt-5 flex items-start gap-2 rounded-xl bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600"><Mail size={15} className="mt-0.5 shrink-0" aria-hidden="true" />Sent to confirmed participants with an email address through RaceDeck’s configured email provider. The reminder includes the participant greeting, event details, race-day preparation note, and event link.</p>

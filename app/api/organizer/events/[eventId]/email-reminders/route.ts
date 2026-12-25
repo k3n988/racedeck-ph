@@ -175,14 +175,6 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     if (!isAmazonSesConfigured()) {
       return NextResponse.json({ error: 'Email delivery is not configured yet. Contact RaceDeck support before scheduling reminders.' }, { status: 503 });
     }
-    let count: number;
-    try {
-      count = await countEligibleReminderRecipients(params.eventId);
-    } catch (recipientError) {
-      console.error('Unable to verify reminder recipients', recipientError);
-      return NextResponse.json({ error: 'Eligible participants could not be checked.' }, { status: 500 });
-    }
-    if (!count) return NextResponse.json({ error: 'There are no confirmed participants with an email address to receive this reminder.' }, { status: 409 });
   }
 
   const scheduledAt = new Date(`${result.event.event_date}T00:00:00+08:00`).getTime() - parsed.data.lead_time_minutes * 60_000;
