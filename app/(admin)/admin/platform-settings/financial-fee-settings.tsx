@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Check, CircleHelp, LoaderCircle, Save } from 'lucide-react';
 import { onlyPlatformPaymentMethods, PLATFORM_PAYMENT_METHOD_IDS, setPaymentMethodEnabled } from '@/lib/payments/platform-payment-methods';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
@@ -45,32 +45,7 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
     isSaving: saving,
     saveChanges: () => save(),
     discardChanges: () => { setConfiguration(structuredClone(baseline)); setFeedback(null); },
-    title: 'Unsaved fee changes',
-    description: 'You have unsaved fee changes. Save them before leaving, or discard them and continue.',
   });
-
-  useEffect(() => {
-    if (!hasChanges) return;
-    const warnBeforeLeave = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    const confirmInternalNavigation = (event: MouseEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const link = target.closest<HTMLAnchorElement>('a[href]');
-      if (!link || link.target || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const next = new URL(link.href, window.location.href);
-      if (next.origin !== window.location.origin || next.pathname === window.location.pathname) return;
-      if (!window.confirm('You have unsaved fee changes. Leave this page and discard them?')) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener('beforeunload', warnBeforeLeave);
-    document.addEventListener('click', confirmInternalNavigation, true);
-    return () => {
-      window.removeEventListener('beforeunload', warnBeforeLeave);
-      document.removeEventListener('click', confirmInternalNavigation, true);
-    };
-  }, [hasChanges]);
 
   const updateMethod = (method: string, changes: Partial<MethodFee>) => {
     setConfiguration((current) => {

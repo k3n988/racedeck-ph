@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 type Result = {
   event_id: string;
@@ -26,7 +26,7 @@ export default function ResultsTable({ initial, updateUrl = true }: { initial: R
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
-  async function load(next = filters, nextPage = page) {
+  const load = useCallback(async (next: Record<string, string>, nextPage: number) => {
     setBusy(true);
     setMessage('Loading results…');
     try {
@@ -45,9 +45,9 @@ export default function ResultsTable({ initial, updateUrl = true }: { initial: R
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { void load(initial, 1); }, []);
+  useEffect(() => { void load(initial, 1); }, [initial, load]);
 
   function submit(event: FormEvent) {
     event.preventDefault();

@@ -302,7 +302,7 @@ function FieldInput({
     const otherChoice = options.find((option) => option.value.toLowerCase() === "other" || option.label.toLowerCase().startsWith("other"));
     const otherSelected = Boolean(otherChoice && selected.includes(otherChoice.value));
     const write = (next: string[], nextOther = other) => onChange(JSON.stringify({ selected: next, other: nextOther }));
-    return <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={field.label} aria-required={field.is_required}>
+    return <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={field.label}>
       {options.map((option) => <label key={option.id} className="cursor-pointer">
         <input type="checkbox" checked={selected.includes(option.value)} onChange={(event) => write(event.target.checked ? [...selected, option.value] : selected.filter((item) => item !== option.value))} className="peer sr-only" />
         <span className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:border-orange-400 peer-checked:border-orange-600 peer-checked:bg-orange-50 peer-checked:text-orange-800 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-orange-500">{option.label}</span>

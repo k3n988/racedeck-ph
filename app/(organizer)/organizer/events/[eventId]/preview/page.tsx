@@ -9,6 +9,7 @@ import { ContentEditor } from '@/components/organizer/content-editor';
 import { EventBanner, resolveAppearanceBackground, resolveAppearanceForeground } from '@/components/public/event-banner';
 import { EventDetailsClient } from '@/app/(public)/events/[eventId]/event-details-client';
 import { eventAccentCssVariables, RACEDECK_DEFAULT_ACCENT, resolveEventAccent, type EventTheme } from '@/lib/public/event-theme';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type Event = { id: string; name: string; description: string | null; event_date: string; start_time: string | null; venue: string | null; address: string | null; logo_url: string | null; banner_url: string | null; banner_position_x?: number | null; banner_position_y?: number | null; banner_zoom?: number | null; registration_availability: string; lifecycle_status: string; poster_fallback?: boolean; review_status: string; categories?: Array<{ id: string; name: string; distance_km: number | null }> };
 type Tab = string;
@@ -109,13 +110,12 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
     });
     return () => { active = false; };
   }, [params.eventId]);
-  if (!event) return <main className="p-6"><p role="status">{message}</p><Link href={`/organizer/events/${params.eventId}/setup/details`} className="mt-4 inline-block text-orange-600">Back to edit</Link></main>;
   const posterImages = content?.content_images?.length ? content.content_images : draftImages;
   // Match the main event cards and homepage hero: prefer the event banner, then
   // fall back to the first uploaded poster for events without a dedicated banner.
-  const heroImage = event.banner_url ?? posterImages[0]?.image_url ?? null;
-  const heroUsesPosterFallback = Boolean(event.poster_fallback || !event.banner_url);
-  const text = splitContent(event.description);
+  const heroImage = event?.banner_url ?? posterImages[0]?.image_url ?? null;
+  const heroUsesPosterFallback = Boolean(event?.poster_fallback || !event?.banner_url);
+  const text = splitContent(event?.description ?? null);
   const mechanicsPage = contentPages.find((page) => page.id === 'race-mechanics')?.content ?? '';
   const mechanics = hasRichContent(mechanicsPage) ? mechanicsPage : text.mechanics || content?.description && splitContent(content.description).mechanics;
   const visiblePages = contentPages.filter((page) => page.visible).sort((left, right) => (left.display_order ?? 0) - (right.display_order ?? 0));
@@ -146,7 +146,40 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
     && (['gradientStart', 'gradientEnd'] as const).some(key => draftAppearance.page[key] !== undefined && !isHexColor(draftAppearance.page[key] ?? ''));
   const bannerColorInvalid = draftAppearance.banner.mode === 'solid-matching' && draftAppearance.banner.color !== undefined && !isHexColor(draftAppearance.banner.color);
   const appearanceColorsInvalid = accentColorInvalid || pageColorInvalid || gradientColorInvalid || bannerColorInvalid;
-  const heroLabel = ['published', 'ongoing'].includes(event.lifecycle_status) ? 'Featured Event' : event.lifecycle_status === 'completed' ? 'Featured Event' : 'Draft Event';
+  async function saveAppearance(): Promise<boolean> {
+    if (!appearancePersistenceAvailable || appearanceLoading || savingAppearance || !appearanceHasUnsavedChanges || appearanceColorsInvalid) return false;
+    setSavingAppearance(true);
+    setAppearanceMessage('');
+    try {
+      const response = await fetch(`/api/organizer/events/${params.eventId}/appearance`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settings: draftAppearance }),
+      });
+      const body = await response.json().catch(() => ({})) as { settings?: Appearance; error?: string };
+      if (!response.ok || !body.settings) throw new Error(body.error ?? 'Appearance could not be saved.');
+      setSavedAppearance(body.settings);
+      setDraftAppearance(body.settings);
+      setAppearanceMessage('Appearance saved.');
+      return true;
+    } catch (error) {
+      setAppearanceMessage(error instanceof Error ? error.message : 'Appearance could not be saved.');
+      return false;
+    } finally {
+      setSavingAppearance(false);
+    }
+  }
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: appearanceHasUnsavedChanges,
+    isSaving: savingAppearance,
+    saveChanges: saveAppearance,
+    discardChanges: () => {
+      setDraftAppearance(savedAppearance);
+      setAppearanceMessage('');
+    },
+  });
+  const heroLabel = event && ['published', 'ongoing', 'completed'].includes(event.lifecycle_status) ? 'Featured Event' : 'Draft Event';
+  if (!event) return <main className="p-6"><p role="status">{message}</p><Link href={`/organizer/events/${params.eventId}/setup/details`} className="mt-4 inline-block text-orange-600">Back to edit</Link>{unsavedGuard.dialog}</main>;
   return (
     <main className="fixed inset-0 z-[100] h-dvh w-screen min-h-0 overflow-hidden bg-slate-100 p-0" style={{ color: resolveAppearanceForeground(draftAppearance, bannerTheme) }}>
       <section aria-label="Event preview workspace" className="mx-auto flex h-full w-full flex-col overflow-hidden bg-white">
@@ -199,7 +232,7 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
           {accentColorInvalid && <p className="text-[11px] text-red-700">Enter a valid HEX color such as #EA580C.</p>}
         </div>}
         {bannerTheme?.accentPalette?.length ? <div className="mt-2"><p className="mb-1 text-xs text-slate-600">Suggested accent colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.accentPalette.slice(0, 8).map(color => { const selected = draftAppearance.accent.mode === 'custom' && draftAppearance.accent.color?.toLowerCase() === color.toLowerCase(); return <button type="button" key={`accent-${color}`} title={`Use ${color} as the event accent`} aria-label={`Use suggested accent color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-6 w-6 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, accent: { mode: 'custom', color } }))} />; })}</div></div> : null}
-        <div className="mt-3 space-y-2"><button disabled={savingAppearance || appearanceLoading || !appearancePersistenceAvailable || !appearanceHasUnsavedChanges || appearanceColorsInvalid} title={!appearancePersistenceAvailable ? 'Appearance settings cannot be saved until persistence is available.' : appearanceColorsInvalid ? 'Correct each invalid color value before saving.' : !appearanceHasUnsavedChanges ? 'There are no appearance changes to save.' : undefined} className="w-full rounded-md bg-orange-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-60" onClick={async () => { if (!appearancePersistenceAvailable || appearanceLoading || savingAppearance || !appearanceHasUnsavedChanges || appearanceColorsInvalid) return; setSavingAppearance(true); setAppearanceMessage(''); try { const response = await fetch(`/api/organizer/events/${params.eventId}/appearance`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: draftAppearance }) }); const body = await response.json(); if (!response.ok) throw new Error(body.error ?? 'Save failed'); setSavedAppearance(body.settings); setDraftAppearance(body.settings); setAppearanceMessage('Appearance saved.'); } catch (error) { setAppearanceMessage(error instanceof Error ? error.message : 'Appearance could not be saved.'); } finally { setSavingAppearance(false); } }}>{savingAppearance ? 'Saving...' : appearanceLoading ? 'Loading settings...' : 'Save Appearance'}</button><button type="button" className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50" onClick={() => { setDraftAppearance(AUTO_APPEARANCE); setAppearanceMessage('Reset to Automatic. Save to publish this change.'); }}>Reset to Automatic</button></div>
+        <div className="mt-3 space-y-2"><button disabled={savingAppearance || appearanceLoading || !appearancePersistenceAvailable || !appearanceHasUnsavedChanges || appearanceColorsInvalid} title={!appearancePersistenceAvailable ? 'Appearance settings cannot be saved until persistence is available.' : appearanceColorsInvalid ? 'Correct each invalid color value before saving.' : !appearanceHasUnsavedChanges ? 'There are no appearance changes to save.' : undefined} className="w-full rounded-md bg-orange-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-60" onClick={() => void saveAppearance()}>{savingAppearance ? 'Saving...' : appearanceLoading ? 'Loading settings...' : 'Save Appearance'}</button><button type="button" className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50" onClick={() => { setDraftAppearance(AUTO_APPEARANCE); setAppearanceMessage('Reset to Automatic. Save to publish this change.'); }}>Reset to Automatic</button></div>
         <p role="status" className="mt-2 text-xs leading-4 text-slate-500">{appearanceMessage || (appearanceLoading ? 'Loading saved appearance settings…' : !appearancePersistenceAvailable ? 'Appearance settings are unavailable until the required local migration is applied.' : appearanceHasUnsavedChanges ? 'Unsaved changes apply to this preview only.' : 'Saved appearance')}</p>
       </aside>
 
@@ -268,6 +301,7 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
           {tab === 'faqs' && (faqContent ? <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8"><ContentEditor value={faqContent} onChange={() => undefined} editorLabel="Frequently asked questions preview" editable={false} /></section> : <PreviewEmpty text="Frequently asked questions will appear here after you add them." />)}
           {activeContentPage?.type === 'custom' && <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8"><ContentEditor value={activeContentPage.content} onChange={() => undefined} editorLabel={`${activeContentPage.title} preview`} editable={false} /></section>}
         </div>
+      {unsavedGuard.dialog}
           </section>
         </div>
         </div>

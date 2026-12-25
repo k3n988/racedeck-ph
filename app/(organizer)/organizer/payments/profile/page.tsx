@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Banknote, Building2, CircleAlert, Eye, EyeOff, LockKeyhole, MoreHorizontal, Plus, RefreshCw } from 'lucide-react';
 import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type Profile = {
   id: string; profile_name: string; currency: string; account_holder_name: string; notification_email: string;
@@ -54,6 +55,7 @@ export default function PaymentProfilePage() {
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const updateMenuPosition = useCallback(() => {
     const trigger = menuTriggerRef.current;
@@ -128,6 +130,18 @@ export default function PaymentProfilePage() {
   const setValue = <K extends keyof Form>(key: K, value: Form[K]) => setForm((current) => ({ ...current, [key]: value }));
   const hasChanges = Object.entries(form).some(([key, value]) => value !== initialForm[key as keyof Form]);
 
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: formOpen && hasChanges,
+    isSaving: busy,
+    saveChanges: async () => {
+      if (!formRef.current?.reportValidity()) return false;
+      return submit(undefined, false);
+    },
+    discardChanges: () => {
+      setForm(initialForm); setError(''); setNotice(''); setShowAccountNumber(false);
+    },
+  });
+
   const newProfile = useCallback(() => {
     setEditingId(null); setForm(blankForm); setInitialForm(blankForm); setSavedLast4(''); setShowAccountNumber(false); setError(''); setNotice(''); setFormOpen(true);
   }, []);
@@ -150,22 +164,25 @@ export default function PaymentProfilePage() {
 
   function backToProfiles() {
     if (busy) return;
-    const changed = Object.entries(form).some(([key, value]) => value !== initialForm[key as keyof Form]);
-    if (changed && !window.confirm('Discard these payment profile changes?')) return;
+    unsavedGuard.requestNavigation(closeProfileForm);
+  }
+
+  function closeProfileForm() {
+    if (busy) return;
     setFormOpen(false); setForm(blankForm); setInitialForm(blankForm); setEditingId(null); setSavedLast4(''); setError('');
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (busy) return;
-    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
-    const saveAndExit = submitter?.value !== 'save';
+  async function submit(event?: FormEvent<HTMLFormElement>, saveAndExitOverride?: boolean): Promise<boolean> {
+    event?.preventDefault(); if (busy) return false;
+    const submitter = event ? (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null : null;
+    const saveAndExit = saveAndExitOverride ?? (submitter?.value !== 'save');
     setBusy(true); setError(''); setNotice('');
     try {
       const response = await fetch(editingId ? `/api/organizer/payment-profiles/${editingId}` : '/api/organizer/payment-profiles', {
         method: editingId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, bank_account_number: form.bank_account_number.trim() }),
       });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) { setError(body.error || 'Payment profile could not be saved. Review the details and try again.'); return; }
+      if (!response.ok) { setError(body.error || 'Payment profile could not be saved. Review the details and try again.'); return false; }
       const profileId = editingId ?? (typeof body.id === 'string' ? body.id : null);
       const accountNumber = form.bank_account_number.trim().replace(/[ -]/g, '').toUpperCase();
       const savedLast4Next = accountNumber ? accountNumber.slice(-4) : savedLast4;
@@ -177,7 +194,8 @@ export default function PaymentProfilePage() {
         setForm(savedForm); setInitialForm(savedForm); setEditingId(profileId); setSavedLast4(savedLast4Next); setShowAccountNumber(false);
       }
       setNotice(editingId ? 'Payment profile updated.' : 'Payment profile saved.');
-    } catch { setError('Payment profile could not be saved. Check your connection and try again.'); }
+      return true;
+    } catch { setError('Payment profile could not be saved. Check your connection and try again.'); return false; }
     finally { setBusy(false); }
   }
 
@@ -196,7 +214,7 @@ export default function PaymentProfilePage() {
           <h2 className="text-[22px] font-semibold leading-8 text-slate-950">{editingId ? 'Edit payment profile' : 'Create payment profile'}</h2>
         </header>
         {error && <div role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800"><CircleAlert size={17} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{error}</span></div>}
-        <form onSubmit={submit}>
+        <form ref={formRef} onSubmit={(event) => { void submit(event); }}>
           <section className="rounded-lg border border-slate-300 bg-white p-4 shadow-sm sm:p-5">
             <div className="flex items-start gap-4">
               {organization.logo_url ? <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-md border border-slate-200 bg-white"><Image src={organization.logo_url} alt="" fill sizes="56px" unoptimized className="object-contain p-1" /></div> : <span className="grid h-14 w-14 shrink-0 place-items-center rounded-md bg-orange-50 text-orange-600"><Building2 size={24} aria-hidden="true" /></span>}
@@ -255,5 +273,6 @@ export default function PaymentProfilePage() {
         </form>
       </div>
     </>}
+    {unsavedGuard.dialog}
   </main>;
 }

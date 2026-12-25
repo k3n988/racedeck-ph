@@ -130,7 +130,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
     const timer = window.setInterval(() => void refreshUnreadCount(), 60000);
     window.addEventListener('racedeck:issue-read', refreshUnreadCount);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('racedeck:issue-read', refreshUnreadCount); };
-  }, [organizationId, pathname]);
+  }, [organizationId]);
   useEffect(() => {
     const desktopLayout = window.matchMedia('(min-width: 1024px)');
     const closeDrawerOnDesktop = () => { if (desktopLayout.matches) closeMobileNav(); };

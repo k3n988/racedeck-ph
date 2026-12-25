@@ -95,8 +95,6 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
       setError('');
       setMessage('');
     },
-    title: 'Unsaved profile changes',
-    description: 'You have unsaved profile changes. Save them before leaving, or discard them and continue.',
   });
 
   useEffect(() => {

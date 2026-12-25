@@ -4,6 +4,7 @@ import { ToastFeedback } from '@/components/toast-feedback';
 import { DEFAULT_PARTICIPANT_WAIVER_TITLE } from '@/lib/events/default-participant-waiver';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { History, X } from 'lucide-react';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type Waiver = {
   id: string;
@@ -26,13 +27,14 @@ export default function OrganizerWaiverPage({ params }: { params: { eventId: str
   const [waivers, setWaivers] = useState<Waiver[]>([]);
   const [selected, setSelected] = useState<Waiver | null>(null);
   const [content, setContent] = useState('');
+  const [savedContent, setSavedContent] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyDetail, setHistoryDetail] = useState<Waiver | null>(null);
 
-  const load = useCallback(async (preferredId?: string) => {
+  const load = useCallback(async (preferredId?: string): Promise<boolean> => {
     setLoading(true);
     try {
       const response = await fetch(`/api/organizer/events/${params.eventId}/waiver`, { cache: 'no-store' });
@@ -43,15 +45,25 @@ export default function OrganizerWaiverPage({ params }: { params: { eventId: str
       setWaivers(next);
       setSelected(current);
       setContent(current?.content ?? '');
+      setSavedContent(current?.content ?? '');
       setMessage('');
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Waiver could not be loaded.');
+      return false;
     } finally {
       setLoading(false);
     }
   }, [params.eventId]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: content !== savedContent,
+    isSaving: busy,
+    saveChanges: () => save(),
+    discardChanges: () => { setContent(savedContent); setMessage(''); },
+  });
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -71,8 +83,10 @@ export default function OrganizerWaiverPage({ params }: { params: { eventId: str
     return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('en-PH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila' }).format(date);
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function save(event?: FormEvent<HTMLFormElement>): Promise<boolean> {
+    event?.preventDefault();
+    if (busy) return false;
+    if (!content.trim()) { setMessage('Enter waiver terms before saving.'); return false; }
     setBusy(true);
     setMessage('');
     const updateExistingDraft = selected?.status === 'draft';
@@ -85,16 +99,20 @@ export default function OrganizerWaiverPage({ params }: { params: { eventId: str
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? 'Waiver could not be saved.');
-      await load(data.id);
+      const loaded = await load(data.id);
+      if (!loaded) return false;
       setMessage(updateExistingDraft ? 'Waiver draft updated.' : 'Changes saved as a new waiver draft. Activate it when it is ready for registration.');
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Waiver could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
   async function activate() {
+    if (content !== savedContent) { setMessage('Save or discard your waiver changes before activating this version.'); return; }
     if (!selected || selected.status !== 'draft' || !window.confirm('Activate this waiver version for future registrations?')) return;
     setBusy(true);
     setMessage('');
@@ -116,6 +134,7 @@ export default function OrganizerWaiverPage({ params }: { params: { eventId: str
   }
 
   async function removeFromFutureRegistrations() {
+    if (content !== savedContent) { setMessage('Save or discard your waiver changes before removing this version.'); return; }
     if (!selected || selected.status !== 'published' || !window.confirm('Remove this waiver from future registrations? Existing participant acceptances and version history will be preserved.')) return;
     setBusy(true);
     setMessage('');
@@ -142,7 +161,7 @@ export default function OrganizerWaiverPage({ params }: { params: { eventId: str
     {message && !loading && <ToastFeedback message={String(message)} tone="auto">{isError ? <div className="flex flex-wrap items-center justify-between gap-3"><span>{message}</span><button type="button" onClick={() => void load()} className="shrink-0 font-semibold underline underline-offset-2">Try again</button></div> : undefined}</ToastFeedback>}
 
     {loading ? <div role="status" className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><span className="sr-only">Loading waiver settings…</span><div className="h-5 w-48 animate-pulse rounded bg-slate-200" /><div className="h-32 animate-pulse rounded-xl bg-slate-100" /></div> : !isError && <>
-      <form onSubmit={(event) => void save(event)} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <form onSubmit={(event) => { void save(event); }} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><h2 className="text-lg font-bold text-[#071b41]">{selected ? `Waiver version ${selected.version}` : 'New waiver draft'}</h2><p className="mt-1 text-sm text-slate-600">{selected?.status === 'published' ? 'Edit the fields below. Saving creates a draft; activate it to use the changes for future registrations.' : selected?.status === 'retired' ? 'Edit this version or create a new draft. Saving creates a draft without changing this archived version.' : !selected && waivers.length ? 'Edit the copied terms and save a draft. Activate it when it is ready for registration.' : 'Save a draft first, then activate it when it is ready for registration.'}</p></div>
           <div className="flex flex-wrap items-center gap-2">
@@ -188,5 +207,6 @@ export default function OrganizerWaiverPage({ params }: { params: { eventId: str
         </div>}
       </aside>
     </div>}
+    {unsavedGuard.dialog}
   </main>;
 }

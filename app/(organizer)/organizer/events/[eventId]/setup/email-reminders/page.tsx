@@ -5,6 +5,7 @@ import { defaultEventReminderMessage, eventReminderSubject, formatEventReminderD
 import { useCallback, useEffect, useState } from 'react';
 import { Mail } from 'lucide-react';
 import { DeliveryData, EmailReminderDeliveryPanel } from './delivery-panel';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type ReminderSetting = {
   id: string;
@@ -16,6 +17,7 @@ type ReminderSetting = {
   email_body?: string;
   dispatched_at: string | null;
 };
+type ReminderDraft = { minutes: number; reminderPurpose: 'race_day' | 'race_kit_claiming'; scheduleEnabled: boolean; emailSubject: string; emailMessage: string; subjectEdited: boolean; messageEdited: boolean };
 
 const choices = [
   { minutes: 10080, title: 'One week before', detail: 'Give participants time to plan and prepare.' },
@@ -55,6 +57,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
   const [subjectEdited, setSubjectEdited] = useState(false);
   const [messageEdited, setMessageEdited] = useState(false);
   const [dispatchedAt, setDispatchedAt] = useState<string | null>(null);
+  const [savedDraft, setSavedDraft] = useState<ReminderDraft | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -94,6 +97,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       const isScheduled = Boolean(saved?.enabled && savedSendAt && savedSendAt.getTime() > Date.now());
       setEnabled(isScheduled);
       setScheduleEnabled(isScheduled);
+      setSavedDraft({ minutes: selectedMinutes, reminderPurpose: saved?.reminder_purpose ?? 'race_day', scheduleEnabled: isScheduled, emailSubject: savedSubject, emailMessage: hasTemplateMessage ? saved.email_body as string : defaultMessage, subjectEdited: savedSubject !== defaultSubject, messageEdited: hasTemplateMessage && saved?.email_body !== defaultMessage });
       setDispatchedAt(saved?.dispatched_at ?? null);
       setDeliveryData(data.delivery as DeliveryData);
       setLoadFailed(false);
@@ -110,6 +114,21 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
 
   useEffect(() => { void load(); }, [load]);
 
+  const currentDraft: ReminderDraft = { minutes, reminderPurpose, scheduleEnabled, emailSubject, emailMessage, subjectEdited, messageEdited };
+  const isDirty = savedDraft !== null && JSON.stringify(currentDraft) !== JSON.stringify(savedDraft);
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty,
+    isSaving: busy,
+    saveChanges: () => save(scheduleEnabled),
+    discardChanges: () => {
+      if (!savedDraft) return;
+      setMinutes(savedDraft.minutes); setReminderPurpose(savedDraft.reminderPurpose); setScheduleEnabled(savedDraft.scheduleEnabled);
+      setEmailSubject(savedDraft.emailSubject); setEmailMessage(savedDraft.emailMessage);
+      setSubjectEdited(savedDraft.subjectEdited); setMessageEdited(savedDraft.messageEdited);
+      setError(false); setMessage('');
+    },
+  });
+
   function selectReminderTime(nextMinutes: number) {
     const nextDaysBefore = reminderDaysBeforeFromLeadTime(nextMinutes);
     if (!subjectEdited) setEmailSubject(eventReminderSubject(nextDaysBefore, eventName));
@@ -117,7 +136,19 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
     setMinutes(nextMinutes);
   }
 
-  async function save(scheduleReminder: boolean) {
+  async function save(scheduleReminder: boolean): Promise<boolean> {
+    if (busy) return false;
+    if (!emailSubject.trim() || !emailMessage.trim()) {
+      setError(true);
+      setMessage('Enter an email subject and message before saving.');
+      return false;
+    }
+    const requestedSendAt = scheduleDate(eventDate, minutes);
+    if (scheduleReminder && (!requestedSendAt || requestedSendAt.getTime() <= Date.now())) {
+      setError(true);
+      setMessage('Choose an upcoming send time before scheduling this reminder.');
+      return false;
+    }
     setBusy(true);
     setError(false);
     setMessage('');
@@ -134,9 +165,12 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       setScheduleEnabled(saved.enabled);
       setDispatchedAt(saved.dispatched_at);
       setMessage(scheduleReminder ? 'One-time email reminder scheduled.' : 'Reminder settings saved as a draft.');
+      setSavedDraft({ ...currentDraft, scheduleEnabled: saved.enabled });
+      return true;
     } catch (saveError) {
       setError(true);
       setMessage(saveError instanceof Error ? saveError.message : 'Reminder could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -154,6 +188,7 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
     setEnabled(state.enabled);
     setScheduleEnabled(state.enabled);
     setDispatchedAt(state.dispatchedAt);
+    setSavedDraft((current) => current ? { ...current, scheduleEnabled: state.enabled } : current);
   }, []);
 
   return <main className="mx-auto max-w-5xl space-y-5 bg-[#f5f7fa] p-4 sm:p-6 lg:p-8">
@@ -201,5 +236,6 @@ export default function EmailRemindersPage({ params }: { params: { eventId: stri
       {!locked && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4"><p className="text-xs leading-5 text-slate-500">{scheduleEnabled ? 'Turning this on does not send immediately. Save to keep this email draft and schedule its one-time delivery.' : enabled ? 'Saving with the reminder off will cancel its schedule and keep this draft.' : 'This draft will not be sent unless you turn the reminder on and save it.'}</p><button type="submit" disabled={busy || (scheduleEnabled && (!isUpcoming || !canSchedule))} className="min-h-11 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-not-allowed disabled:opacity-60">{busy ? 'Saving…' : scheduleEnabled ? enabled ? 'Save schedule changes' : 'Save and schedule reminder' : enabled ? 'Turn off and save draft' : 'Save draft'}</button></div>}
     </form> : null}
     {!loading && !loadFailed && <EmailReminderDeliveryPanel eventId={params.eventId} initialData={deliveryData} scheduled={enabled} canSchedule={canSchedule} scheduleDueAt={enabled && selectedAt ? selectedAt.toISOString() : null} dispatchedAt={dispatchedAt} onReminderState={syncReminderState} />}
+    {unsavedGuard.dialog}
   </main>;
 }

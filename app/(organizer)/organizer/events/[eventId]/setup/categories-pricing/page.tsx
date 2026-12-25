@@ -1,9 +1,10 @@
 'use client';
 
 import { ToastFeedback } from '@/components/toast-feedback';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, CalendarClock, Clock3, Pencil, Plus, TicketCheck, Users, X } from 'lucide-react';
 import { isoToManilaDateTime, manilaDateTimeToIso } from '@/lib/events/category-pricing';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type Category = {
   id: string;
@@ -85,11 +86,13 @@ export default function CategoriesPricingPage({ params }: { params: { eventId: s
   const [items, setItems] = useState<Category[]>([]);
   const [categoryMode, setCategoryMode] = useState<CategoryMode | null>(null);
   const [form, setForm] = useState<CategoryFormState>(blankForm);
+  const [savedForm, setSavedForm] = useState<CategoryFormState>(blankForm);
   const [editing, setEditing] = useState<string | null>(null);
   const [modal, setModal] = useState(false);
   const [message, setMessage] = useState('Loading categories…');
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const load = useCallback(async () => {
     setMessage('Loading categories…');
@@ -115,8 +118,7 @@ export default function CategoriesPricingPage({ params }: { params: { eventId: s
   }
 
   function open(category?: Category, groupName = '') {
-    setEditing(category?.id ?? null);
-    setForm(category ? {
+    const nextForm: CategoryFormState = category ? {
       name: category.name,
       category_group_name: category.category_group_name ?? '',
       distance_km: category.distance_km?.toString() ?? '',
@@ -128,25 +130,32 @@ export default function CategoriesPricingPage({ params }: { params: { eventId: s
       gun_start_time: category.gun_start_time?.slice(0, 5) ?? '',
       cutoff_time: category.cutoff_time?.slice(0, 5) ?? '',
       registration_availability: category.registration_availability,
-    } : { ...blankForm, category_group_name: groupName });
+    } : { ...blankForm, category_group_name: groupName };
+    setEditing(category?.id ?? null);
+    setForm(nextForm);
+    setSavedForm(nextForm);
     setFormError('');
     setMessage('');
     setModal(true);
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const modalHasUnsavedChanges = modal && JSON.stringify(form) !== JSON.stringify(savedForm);
+
+  async function save(event?: FormEvent<HTMLFormElement>): Promise<boolean> {
+    event?.preventDefault();
+    if (busy) return false;
+    if (!event && formRef.current && !formRef.current.reportValidity()) return false;
     setBusy(true);
     setFormError('');
     if (!form.distance_km || !Number.isFinite(Number(form.distance_km)) || Number(form.distance_km) <= 0) {
       setFormError('Enter a distance greater than 0 km.');
       setBusy(false);
-      return;
+      return false;
     }
     if (categoryMode === 'groups' && !form.category_group_name.trim()) {
       setFormError('Enter a group name for this race distance.');
       setBusy(false);
-      return;
+      return false;
     }
     const body = {
       ...form,
@@ -170,17 +179,30 @@ export default function CategoriesPricingPage({ params }: { params: { eventId: s
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error ?? 'Category could not be saved.');
+      setSavedForm(form);
       setModal(false);
       setEditing(null);
       setForm(blankForm);
       const loaded = await load();
       if (loaded) setMessage(editing ? 'Category updated.' : 'Category added.');
+      return loaded;
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Category could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
   }
+
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: modalHasUnsavedChanges,
+    isSaving: busy,
+    saveChanges: () => save(),
+    discardChanges: () => {
+      setForm(savedForm);
+      setFormError('');
+    },
+  });
 
   const totalConfirmed = items.reduce((sum, category) => sum + category.confirmed_count, 0);
   const totalHeld = items.reduce((sum, category) => sum + category.held_count, 0);
@@ -240,13 +262,13 @@ export default function CategoriesPricingPage({ params }: { params: { eventId: s
           </section>)}</div>}
     </section>
 
-    {modal && <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4" onKeyDown={(event) => { if (event.key === 'Escape' && !busy) setModal(false); }}>
+    {modal && <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4" onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.preventDefault(); unsavedGuard.requestNavigation(() => setModal(false)); } }}>
       <section role="dialog" aria-modal="true" aria-labelledby="category-dialog-title" className="my-auto w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
           <div><p className="text-xs font-bold uppercase tracking-[0.15em] text-orange-600">Category setup</p><h2 id="category-dialog-title" className="mt-1 text-lg font-bold text-[#071b41]">{editing ? 'Edit category' : 'Add category'}</h2><p className="mt-1 text-sm text-slate-500">Set the category details shown to participants at registration.</p></div>
-          <button type="button" aria-label="Close dialog" disabled={busy} onClick={() => setModal(false)} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"><X size={18} /></button>
+          <button type="button" aria-label="Close dialog" disabled={busy} onClick={() => unsavedGuard.requestNavigation(() => setModal(false))} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50"><X size={18} /></button>
         </div>
-        <form onSubmit={save} className="space-y-5 p-5 sm:p-6">
+        <form ref={formRef} onSubmit={(event) => { void save(event); }} className="space-y-5 p-5 sm:p-6">
           <div className="grid gap-4 sm:grid-cols-2">
             {(categoryMode === 'groups' || categoryMode === null) && <CategoryField label={categoryMode === 'groups' ? 'Group name' : 'Group name (optional)'} name="category_group_name" value={form.category_group_name} required={categoryMode === 'groups'} autoFocus hint={categoryMode === 'groups' ? 'For example Regular, Student, or VIP.' : 'Enter a name to start a grouped event, or leave blank for distances only.'} onChange={changeField} />}
             <CategoryField label="Distance (km)" name="distance_km" value={form.distance_km} type="number" required min={0.01} step={0.01} hint="Enter the race distance, such as 3 or 21.1 km." onChange={changeField} />
@@ -272,12 +294,13 @@ export default function CategoriesPricingPage({ params }: { params: { eventId: s
           {editing && <p className="rounded-lg bg-blue-50 p-3 text-xs leading-5 text-blue-900">Capacity cannot be set below the number of confirmed runners. Race kit products are managed in the Race Kit section.</p>}
           {formError && <ToastFeedback message={String(formError)} tone="auto" />}
           <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
-            <button type="button" disabled={busy} onClick={() => setModal(false)} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+            <button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(() => setModal(false))} className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
             <button type="submit" disabled={busy} className="rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">{busy ? 'Saving…' : editing ? 'Save category' : 'Add category'}</button>
           </div>
         </form>
       </section>
     </div>}
+    {unsavedGuard.dialog}
   </main>;
 }
 

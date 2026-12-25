@@ -103,8 +103,6 @@ export default function OrganizerEventSettingsPage({ params }: { params: { event
       setError(false);
       setMessage('');
     },
-    title: 'Unsaved event settings',
-    description: 'You have unsaved event settings. Save them before leaving, or discard them and continue.',
   });
 
   async function save(formEvent?: FormEvent<HTMLFormElement>): Promise<boolean> {

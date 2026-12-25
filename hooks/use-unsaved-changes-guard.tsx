@@ -9,11 +9,9 @@ type GuardOptions = {
   isSaving: boolean;
   saveChanges: () => Promise<boolean>;
   discardChanges: () => void;
-  title?: string;
-  description?: string;
 };
 
-export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discardChanges, title = 'Unsaved changes', description = 'You have unsaved changes. Would you like to save them before leaving this page?' }: GuardOptions) {
+export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discardChanges }: GuardOptions) {
   const router = useRouter();
   const [continuation, setContinuation] = useState<(() => void) | null>(null);
   const latest = useRef({ isDirty, isSaving, saveChanges, discardChanges });
@@ -85,13 +83,13 @@ export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discard
   }, [continuation]);
 
   const dialog = continuation ? <div className="fixed inset-0 z-[350] grid place-items-center bg-slate-950/50 p-4">
-    <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-changes-title" aria-describedby="unsaved-changes-description" className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
-      <h2 id="unsaved-changes-title" className="text-lg font-bold text-[#071b41]">{title}</h2>
-      <p id="unsaved-changes-description" className="mt-2 text-sm leading-6 text-slate-600">{description}</p>
+    <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-changes-title" aria-describedby="unsaved-changes-description" onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); stay(); return; } if (event.key !== 'Tab') return; const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')); const first = buttons[0]; const last = buttons[buttons.length - 1]; if (!first || !last) return; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); } }} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
+      <h2 id="unsaved-changes-title" className="text-lg font-bold text-[#071b41]">Unsaved changes</h2>
+      <p id="unsaved-changes-description" className="mt-2 text-sm leading-6 text-slate-600">You have unsaved changes. Would you like to save them before leaving this page?</p>
       <div className="mt-5 flex flex-wrap justify-end gap-2">
         <button type="button" autoFocus disabled={isSaving} onClick={stay} className="min-h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Stay on page</button>
         <button type="button" disabled={isSaving} onClick={discardAndContinue} className="min-h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Discard changes</button>
-        <button type="button" disabled={isSaving} onClick={() => void saveAndContinue()} className="min-h-10 rounded-lg bg-orange-600 px-3.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">{isSaving ? 'Saving…' : 'Save and continue'}</button>
+        <button type="button" disabled={isSaving} onClick={() => void saveAndContinue()} className="min-h-10 rounded-lg bg-orange-600 px-3.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">{isSaving ? 'Saving...' : 'Save and continue'}</button>
       </div>
     </section>
   </div> : null;

@@ -2,7 +2,7 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import Link from 'next/link';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CalendarDays, Globe2, ImageIcon, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { ContentEditor } from '@/components/organizer/content-editor';
 import { OptionalEventLinks } from '@/components/organizer/optional-event-links';
@@ -12,6 +12,7 @@ import { PartnersManager } from '../partners-manager';
 import { validateInlineImage } from '@/lib/rich-text-content';
 import { composeEventDescription, splitEventDescription } from '@/lib/events/event-description';
 import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type Event = {
   id: string;
@@ -45,6 +46,7 @@ type Event = {
 
 type EventContentPage = { id: string; title: string; type: 'system' | 'custom'; visible: boolean; content: string };
 type EventPoster = { id: string; image_url: string };
+type EventDraftSnapshot = { inputs: Array<[string, string]>; tagline: string; pages: EventContentPage[]; logoUrl: string; previewUrl: string; bannerFrame: BannerFrame; logoFrame: BannerFrame; optionalLinks: Partial<Record<OptionalEventLinkPlatform, string>> };
 
 function defaultContentPages(description: string): EventContentPage[] {
   return [
@@ -116,6 +118,10 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   const [optionalLinks, setOptionalLinks] = useState<Partial<Record<OptionalEventLinkPlatform, string>>>({});
   const [bannerFrame, setBannerFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [logoFrame, setLogoFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
+  const formRef = useRef<HTMLFormElement>(null);
+  const savedDraftRef = useRef<EventDraftSnapshot | null>(null);
+  const baselineEventRef = useRef<Event | null>(null);
+  const [, setDraftRevision] = useState(0);
 
   const load = useCallback(async () => {
     setMessage('Loading event details…');
@@ -151,6 +157,46 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   }, [params.eventId]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const readDraftSnapshot = useCallback((): EventDraftSnapshot => ({
+    inputs: formRef.current ? Array.from(new FormData(formRef.current).entries()).map(([key, value]) => [key, String(value)]) : [],
+    tagline, pages: eventPages, logoUrl, previewUrl, bannerFrame, logoFrame, optionalLinks,
+  }), [tagline, eventPages, logoUrl, previewUrl, bannerFrame, logoFrame, optionalLinks]);
+  const currentDraftSnapshot = JSON.stringify(readDraftSnapshot());
+  const isDirty = savedDraftRef.current !== null && currentDraftSnapshot !== JSON.stringify(savedDraftRef.current);
+
+  useEffect(() => {
+    if (!event || event === baselineEventRef.current) return;
+    savedDraftRef.current = JSON.parse(currentDraftSnapshot) as EventDraftSnapshot;
+    baselineEventRef.current = event;
+  }, [currentDraftSnapshot, event]);
+
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty,
+    isSaving: busy || logoUploading || bannerUploading,
+    saveChanges: async () => {
+      const form = formRef.current;
+      if (!form?.reportValidity()) return false;
+      return save(form);
+    },
+    discardChanges: () => {
+      const saved = savedDraftRef.current;
+      if (!saved) return;
+      const form = formRef.current;
+      if (form) {
+        const values = new Map(saved.inputs);
+        for (const element of Array.from(form.elements)) {
+          if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
+            if (element.name && element.type !== 'file' && values.has(element.name)) element.value = values.get(element.name) ?? '';
+          }
+        }
+      }
+      setTagline(saved.tagline); setEventPages(saved.pages); setLogoUrl(saved.logoUrl); setPreviewUrl(saved.previewUrl);
+      setBannerFrame(saved.bannerFrame); setLogoFrame(saved.logoFrame); setOptionalLinks(saved.optionalLinks);
+      setMessage(''); setBannerUploadError(''); setLogoUploadError('');
+      setDraftRevision((revision) => revision + 1);
+    },
+  });
 
   const uploadDescriptionImage = useCallback(async (file: File) => {
     const data = new FormData();
@@ -287,7 +333,8 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   const anyEditable = profileEditable || operationsEditable;
   const contentPagesEditable = Boolean(event && profileEditable && !contentPagesUnavailable);
 
-  async function save(form: HTMLFormElement) {
+  async function save(form: HTMLFormElement): Promise<boolean> {
+    if (busy || logoUploading || bannerUploading) return false;
     setBusy(true);
     setMessage('');
     const values: Record<string, unknown> = Object.fromEntries(new FormData(form).entries());
@@ -348,8 +395,10 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
       setBannerUploadError('');
       setLogoUploadError('');
       setMessage('Event details saved.');
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Event changes could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -379,7 +428,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
 
     {message && <ToastFeedback message={String(message)} tone="auto" />}
 
-    <form id="event-details-form" onSubmit={submit} className="space-y-4">
+    <form ref={formRef} id="event-details-form" onChange={() => setDraftRevision((revision) => revision + 1)} onSubmit={submit} className="space-y-4">
       <Section title="Public event information" description="Name, URL, and description displayed on the public event page." icon={ImageIcon}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Event name" name="name" defaultValue={event.name} disabled={!profileEditable} required />
@@ -493,5 +542,6 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
       <Link href={`/organizer/events/${event.id}`} className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><ArrowLeft size={16} aria-hidden="true" />Back to workspace</Link>
       {anyEditable && <button type="submit" form="event-details-form" disabled={busy || bannerUploading || logoUploading} className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-wait disabled:opacity-60"><Save size={16} aria-hidden="true" />{busy ? 'Saving changes…' : 'Save event details'}</button>}
     </div>
+    {unsavedGuard.dialog}
   </main>;
 }
