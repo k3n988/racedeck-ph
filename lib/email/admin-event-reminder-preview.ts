@@ -1,12 +1,13 @@
 import 'server-only';
 
-import { decodeReminderContent, reminderHtmlToPlainText } from '@/lib/email/reminder-content';
+import { decodeReminderContent } from '@/lib/email/reminder-content';
 import {
   EVENT_REMINDER_FROM_EMAIL,
   EVENT_REMINDER_FROM_NAME,
   formatEventReminderDate,
   formatEventReminderTime,
   publicEventDetailsUrl,
+  renderConfiguredEventReminder,
   renderEventReminderEmail,
   type EventReminderDaysBefore,
 } from '@/lib/email/event-reminder-template';
@@ -28,17 +29,13 @@ export async function loadAdminEventReminderPreview(input: {
     admin.from('organizations').select('name').eq('id', event.organization_id).maybeSingle(),
     admin.from('race_categories').select('id,name,gun_start_time').eq('event_id', input.eventId).order('name'),
   ]);
-  if (settingError) throw new Error('The event reminder content could not be loaded.');
+  if (settingError) throw new Error('The saved reminder subject and message could not be loaded.');
   if (organizerError) throw new Error('The event organizer could not be loaded.');
   if (categoryError) throw new Error('The event race categories could not be loaded.');
 
-  const content = decodeReminderContent(setting?.instructions ?? null, event.name);
-  const instructionText = setting?.instructions?.trim()
-    ? content.body_format === 'html' ? reminderHtmlToPlainText(content.body) : content.body
-    : '';
   const category = categories?.[0] ?? null;
   const eventDate = formatEventReminderDate(event.event_date);
-  const rendered = renderEventReminderEmail({
+  const values = {
     daysBefore: input.daysBefore,
     participantName: input.participantName,
     eventName: event.name,
@@ -50,8 +47,10 @@ export async function loadAdminEventReminderPreview(input: {
       ?? formatEventReminderTime(event.gun_start_time),
     assemblyTime: formatEventReminderTime(event.assembly_time),
     organizerName: organizer?.name,
-    instructions: instructionText,
-  });
+  };
+  const rendered = renderEventReminderEmail(values);
+  const content = decodeReminderContent(setting?.instructions ?? null, event.name);
+  const email = renderConfiguredEventReminder({ subject: setting ? content.subject : rendered.subject, message: setting ? content.body : null, values });
 
   return {
     eventId: event.id,
@@ -61,5 +60,7 @@ export async function loadAdminEventReminderPreview(input: {
     participantName: input.participantName,
     from: `${EVENT_REMINDER_FROM_NAME} <${EVENT_REMINDER_FROM_EMAIL}>`,
     ...rendered,
+    subject: email.subject,
+    text: email.text,
   };
 }

@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { hasPermission, loadAuthContext } from '@/lib/auth/permissions';
-import { decodeReminderContent, encodeReminderContent, reminderHtmlToPlainText, sanitizeReminderHtml } from '@/lib/email/reminder-content';
+import { decodeReminderContent, encodeReminderContent } from '@/lib/email/reminder-content';
 import { isAmazonSesConfigured } from '@/lib/email/amazon-ses.service';
+import { countEligibleReminderRecipients } from '@/lib/email/reminder.service';
 import { MANUAL_REMINDER_RETRY_LIMIT } from '@/lib/email/delivery-policy';
-import { eventReminderSubject, reminderDaysBeforeFromLeadTime } from '@/lib/email/event-reminder-template';
+import { defaultEventReminderMessage, eventReminderSubject, formatEventReminderDate, formatEventReminderTime, hasUnsupportedReminderTemplateTokens, publicEventDetailsUrl, reminderDaysBeforeFromLeadTime } from '@/lib/email/event-reminder-template';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 
@@ -17,16 +18,17 @@ const bodySchema = z.object({
   lead_time_minutes: leadTimeSchema,
   reminder_purpose: z.enum(['race_day', 'race_kit_claiming']).default('race_day'),
   enabled: z.boolean(),
-  email_subject: z.string().trim().max(200).optional(),
-  email_body: z.string().trim().min(1).max(12000),
-  email_body_format: z.enum(['text', 'html']),
+  email_subject: z.string().trim().min(1).max(200).refine((value) => !/[\r\n\x00]/.test(value)),
+  email_body: z.string().trim().min(1).max(4000)
+    .refine((value) => value.includes('{{PARTICIPANT_NAME}}'), 'Message must include {{PARTICIPANT_NAME}}.')
+    .refine((value) => !hasUnsupportedReminderTemplateTokens(value), 'Only {{PARTICIPANT_NAME}} is supported as a message placeholder.'),
 });
 
 async function authorize(eventId: string) {
   const context = await loadAuthContext();
   if (!context) return { response: NextResponse.json({ error: 'Authentication required' }, { status: 401 }) } as const;
   const supabase = await createClient();
-  const { data: event } = await supabase.from('events').select('id,organization_id,name,event_date').eq('id', eventId).maybeSingle();
+  const { data: event } = await supabase.from('events').select('id,organization_id,name,event_date,slug,venue,assembly_time,gun_start_time').eq('id', eventId).maybeSingle();
   if (!event) return { response: NextResponse.json({ error: 'Event not found' }, { status: 404 }) } as const;
   const membership = context.memberships.find((item) => item.organization_id === event.organization_id);
   if (!membership) return { response: NextResponse.json({ error: 'Event not found' }, { status: 404 }) } as const;
@@ -42,16 +44,23 @@ export async function GET(request: Request, { params }: { params: { eventId: str
   const admin = createAdminClient();
   const requestedPage = Number.parseInt(new URL(request.url).searchParams.get('page') ?? '1', 10);
   const page = Number.isFinite(requestedPage) ? Math.max(1, requestedPage) : 1;
-  const [{ data: settings, error }, { count: recipientCount, error: recipientError }] = await Promise.all([
+  let recipientCount: number;
+  try {
+    recipientCount = await countEligibleReminderRecipients(params.eventId);
+  } catch (recipientError) {
+    console.error('Unable to count eligible reminder recipients', recipientError);
+    return NextResponse.json({ error: 'Eligible participants could not be checked.' }, { status: 500 });
+  }
+  const [{ data: settings, error }, { data: organizer }, { data: sampleCategory }] = await Promise.all([
     admin.from('event_reminder_settings')
       .select('id,event_id,reminder_key,reminder_type,lead_time_minutes,enabled,instructions,custom_schedule_at,created_at,updated_at')
       .eq('event_id', params.eventId).eq('organization_id', result.event.organization_id)
       .eq('reminder_key', REMINDER_KEY).limit(1),
-    admin.from('registrations').select('id', { count: 'exact', head: true })
-      .eq('event_id', params.eventId).eq('status', 'confirmed').not('email', 'is', null).neq('email', ''),
+    admin.from('organizations').select('name').eq('id', result.event.organization_id).maybeSingle(),
+    admin.from('race_categories').select('name,gun_start_time').eq('event_id', params.eventId).order('name').limit(1).maybeSingle(),
   ]);
-  if (error || recipientError) {
-    console.error('Unable to load reminder settings', error ?? recipientError);
+  if (error) {
+    console.error('Unable to load reminder settings', error);
     return NextResponse.json({ error: 'Reminder settings could not be loaded. Check the Supabase reminder and email migrations.' }, { status: 500 });
   }
 
@@ -112,6 +121,12 @@ export async function GET(request: Request, { params }: { params: { eventId: str
     event_date: result.event.event_date,
     event_name: result.event.name,
     recipient_count: recipientCount ?? 0,
+    event_url: publicEventDetailsUrl(result.event.slug),
+    event_venue: result.event.venue,
+    event_assembly_time: formatEventReminderTime(result.event.assembly_time),
+    event_gun_start_time: formatEventReminderTime(sampleCategory?.gun_start_time ?? null) ?? formatEventReminderTime(result.event.gun_start_time),
+    sample_category_name: sampleCategory?.name ?? '',
+    organizer_name: organizer?.name ?? '',
     delivery,
     setting: saved ? {
       id: saved.id,
@@ -119,9 +134,18 @@ export async function GET(request: Request, { params }: { params: { eventId: str
       lead_time_minutes: saved.lead_time_minutes,
       reminder_purpose: saved.reminder_type === 'race_kit_claiming_deadline' ? 'race_kit_claiming' : 'race_day',
       enabled: saved.enabled,
-      email_subject: eventReminderSubject(reminderDaysBeforeFromLeadTime(saved.lead_time_minutes), result.event.name),
-      email_body: content.body,
-      email_body_format: content.body_format,
+      email_subject: content.subject || eventReminderSubject(reminderDaysBeforeFromLeadTime(saved.lead_time_minutes), result.event.name),
+      email_body: content.body.includes('{{PARTICIPANT_NAME}}') && !hasUnsupportedReminderTemplateTokens(content.body) ? content.body : defaultEventReminderMessage({
+        daysBefore: reminderDaysBeforeFromLeadTime(saved.lead_time_minutes),
+        eventName: result.event.name,
+        eventDate: formatEventReminderDate(result.event.event_date),
+        eventUrl: publicEventDetailsUrl(result.event.slug),
+        venue: result.event.venue,
+        categoryName: sampleCategory?.name,
+        gunStartTime: formatEventReminderTime(sampleCategory?.gun_start_time ?? null) ?? formatEventReminderTime(result.event.gun_start_time),
+        assemblyTime: formatEventReminderTime(result.event.assembly_time),
+        organizerName: organizer?.name,
+      }),
       dispatched_at: dispatchedAt,
     } : null,
   });
@@ -131,7 +155,7 @@ export async function POST(request: Request, { params }: { params: { eventId: st
   const result = await authorize(params.eventId);
   if ('response' in result) return result.response;
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return NextResponse.json({ error: 'Choose a valid reminder date and enter an announcement.' }, { status: 400 });
+  if (!parsed.success) return NextResponse.json({ error: 'Choose a valid reminder date, subject, and message.' }, { status: 400 });
 
   const admin = createAdminClient();
   const { data: existingSetting, error: settingError } = await admin.from('event_reminder_settings').select('id')
@@ -151,9 +175,10 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     if (!isAmazonSesConfigured()) {
       return NextResponse.json({ error: 'Email delivery is not configured yet. Contact RaceDeck support before scheduling reminders.' }, { status: 503 });
     }
-    const { count, error: recipientError } = await admin.from('registrations').select('id', { count: 'exact', head: true })
-      .eq('event_id', params.eventId).eq('status', 'confirmed').not('email', 'is', null).neq('email', '');
-    if (recipientError) {
+    let count: number;
+    try {
+      count = await countEligibleReminderRecipients(params.eventId);
+    } catch (recipientError) {
       console.error('Unable to verify reminder recipients', recipientError);
       return NextResponse.json({ error: 'Eligible participants could not be checked.' }, { status: 500 });
     }
@@ -165,23 +190,19 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     return NextResponse.json({ error: 'That reminder time has already passed. Choose a later reminder time.' }, { status: 400 });
   }
 
-  const sanitizedBody = parsed.data.email_body_format === 'html' ? sanitizeReminderHtml(parsed.data.email_body) : parsed.data.email_body;
-  const plainBody = parsed.data.email_body_format === 'html' ? reminderHtmlToPlainText(sanitizedBody) : sanitizedBody;
-  if (!plainBody.trim() || plainBody.length > 4000) {
-    return NextResponse.json({ error: 'The announcement must contain 1 to 4,000 characters.' }, { status: 400 });
-  }
-
-  const { error: disableError } = await admin.from('event_reminder_settings').update({ enabled: false })
-    .eq('event_id', params.eventId).eq('organization_id', result.event.organization_id)
-    .in('reminder_type', REMINDER_TYPES_TO_DISABLE).neq('reminder_key', REMINDER_KEY);
-  if (disableError) {
-    console.error('Unable to disable older event reminders', disableError);
-    return NextResponse.json({ error: 'Existing reminders could not be replaced' }, { status: 500 });
+  if (parsed.data.enabled) {
+    const { error: disableError } = await admin.from('event_reminder_settings').update({ enabled: false })
+      .eq('event_id', params.eventId).eq('organization_id', result.event.organization_id)
+      .in('reminder_type', REMINDER_TYPES_TO_DISABLE).neq('reminder_key', REMINDER_KEY);
+    if (disableError) {
+      console.error('Unable to disable older event reminders', disableError);
+      return NextResponse.json({ error: 'Existing reminders could not be replaced' }, { status: 500 });
+    }
   }
   const instructions = encodeReminderContent({
-    subject: eventReminderSubject(reminderDaysBeforeFromLeadTime(parsed.data.lead_time_minutes), result.event.name),
-    body: sanitizedBody,
-    body_format: parsed.data.email_body_format,
+    subject: parsed.data.email_subject,
+    body: parsed.data.email_body,
+    body_format: 'text',
     dispatched_at: null,
   });
   const { data, error } = await admin.from('event_reminder_settings').upsert({
@@ -207,9 +228,8 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     lead_time_minutes: data.lead_time_minutes,
     reminder_purpose: data.reminder_type === 'race_kit_claiming_deadline' ? 'race_kit_claiming' : 'race_day',
     enabled: data.enabled,
-    email_subject: eventReminderSubject(reminderDaysBeforeFromLeadTime(data.lead_time_minutes), result.event.name),
-    email_body: sanitizedBody,
-    email_body_format: parsed.data.email_body_format,
+    email_subject: parsed.data.email_subject,
+    email_body: parsed.data.email_body,
     dispatched_at: null,
   } });
 }

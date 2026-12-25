@@ -55,6 +55,55 @@ export function eventReminderSubject(daysBefore: EventReminderDaysBefore, rawEve
   return `${milestone}${eventName ? ` ${eventName}` : ''}`;
 }
 
+export function defaultEventReminderMessage(input: Omit<EventReminderTemplateInput, 'participantName'>): string {
+  return renderEventReminderEmail({
+    ...input,
+    participantName: '{{PARTICIPANT_NAME}}',
+  }).text;
+}
+
+export function hasUnsupportedReminderTemplateTokens(value: string): boolean {
+  return /\{\{(?!PARTICIPANT_NAME\}\})[^{}]+\}\}/.test(value);
+}
+
+export function renderReminderMessageTemplate(template: string, values: EventReminderTemplateInput): string {
+  const replacements: Record<string, string> = {
+    PARTICIPANT_NAME: cleanLine(values.participantName),
+    EVENT_NAME: cleanLine(values.eventName),
+    EVENT_DATE: cleanLine(values.eventDate),
+    VENUE: cleanLine(values.venue),
+    RACE_CATEGORY: cleanLine(values.categoryName),
+    GUN_START_TIME: cleanLine(values.gunStartTime),
+    ASSEMBLY_TIME: cleanLine(values.assemblyTime),
+    EVENT_URL: cleanLine(values.eventUrl),
+    ORGANIZER_NAME: cleanLine(values.organizerName),
+  };
+  return template
+    .replace(/\{\{([A-Z_]+)\}\}/g, (token, key: string) => replacements[key] ?? token)
+    .split('\n')
+    .filter((line) => !/^(Event|Date|Venue|Race Category|Gun Start|Assembly Time):\s*$/.test(line) && line !== '{{EVENT_URL}}' && line !== 'On behalf of')
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Render the organizer's saved reminder exactly as the queue and test preview should send it. */
+export function renderConfiguredEventReminder(input: {
+  subject?: string | null;
+  message?: string | null;
+  values: EventReminderTemplateInput;
+}): { subject: string; text: string } {
+  const defaultMessage = defaultEventReminderMessage(input.values);
+  const messageTemplate = input.message?.includes('{{PARTICIPANT_NAME}}')
+    && !hasUnsupportedReminderTemplateTokens(input.message)
+    ? input.message
+    : defaultMessage;
+  return {
+    subject: renderReminderMessageTemplate(input.subject?.trim() || eventReminderSubject(input.values.daysBefore, input.values.eventName), input.values),
+    text: renderReminderMessageTemplate(messageTemplate, input.values),
+  };
+}
+
 /** Shared text/plain reminder renderer for scheduled delivery, Admin preview, and test sends. */
 export function renderEventReminderEmail(input: EventReminderTemplateInput): RenderedEventReminder {
   const eventName = cleanLine(input.eventName);

@@ -183,7 +183,6 @@ function TextField({
         aria-invalid={Boolean(error)}
         className={`${input} ${error ? "border-red-500 focus:border-red-500 focus:ring-red-100" : ""}`}
       />
-      {error && <ToastFeedback message={String(error)} tone="error"><span role="alert" className="mt-1 block text-xs font-medium text-red-700">{error}</span></ToastFeedback>}
       {hint && <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">{hint}</span>}
     </label>
   );
