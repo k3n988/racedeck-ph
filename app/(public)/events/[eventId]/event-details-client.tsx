@@ -52,7 +52,7 @@ function Countdown({ eventDate, startTime }: { eventDate: string; startTime?: st
   const remainder = monthStart ? Math.max(0, target - monthStart.getTime()) : null;
   const values = totalSeconds === null || remainder === null ? null : [months, Math.floor(remainder / 86_400_000), Math.floor((totalSeconds / 3_600) % 24), Math.floor((totalSeconds / 60) % 60), totalSeconds % 60];
   const labels = ['Months', 'Days', 'Hours', 'Mins.', 'Secs.'];
-  return <div className="mx-auto w-full max-w-[340px]">
+  return <div className="mx-auto w-full max-w-[288px]">
     <p className="text-center text-[10px] font-bold uppercase tracking-[0.12em] text-[#071b41]">Countdown until event starts</p>
     <div className="mt-2 grid grid-cols-5 gap-2" role="timer" aria-label="Time remaining until the event starts">
       {labels.map((unit, index) => <div key={unit} className="min-w-0 text-center">
@@ -227,8 +227,8 @@ export function EventDetailsClient({ event, appearanceOverride, previewDevice, o
     </aside>
     <section className="order-3 min-w-0 overflow-hidden rounded border border-slate-200 bg-white shadow-sm lg:order-none">
       <div className="flex flex-col border-b border-slate-200 xl:flex-row xl:items-center xl:justify-between">
-        {!eventIsPast && <div className={`order-1 border-b border-slate-100 px-3 py-3 ${previewDevice === 'mobile' ? '' : 'xl:order-2 xl:w-[360px] xl:shrink-0 xl:border-b-0 xl:px-4'}`}><Countdown eventDate={event.event_date} startTime={event.start_time} /></div>}
-        <nav className={`order-2 flex min-w-0 overflow-x-auto px-2 sm:px-4 ${previewDevice === 'mobile' ? '' : 'xl:order-1 xl:flex-1'}`} aria-label="Event sections" role="tablist">
+        {!eventIsPast && <div className={`order-1 border-b border-slate-100 px-3 py-3 ${previewDevice === 'mobile' ? '' : 'xl:order-2 xl:w-[320px] xl:shrink-0 xl:border-b-0 xl:px-4'}`}><Countdown eventDate={event.event_date} startTime={event.start_time} /></div>}
+        <nav className={`order-2 flex min-w-0 flex-wrap px-2 sm:px-4 ${previewDevice === 'mobile' ? '' : 'xl:order-1 xl:flex-1'}`} aria-label="Event sections" role="tablist">
           {tabs.map((item, index) => <button key={item.id} id={`event-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls="event-panel" tabIndex={tab === item.id ? 0 : -1} onKeyDown={(event) => handleTabKeyDown(event, index)} onClick={() => setTab(item.id)} className={`whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold ${tab === item.id ? 'border-[var(--event-accent)] text-[#071b41]' : 'border-transparent text-slate-500 hover:text-[#071b41]'}`}>{item.name}</button>)}
         </nav>
       </div>

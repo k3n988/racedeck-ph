@@ -531,7 +531,6 @@ export default function CreateEventPage() {
       if (!form.name.trim()) errors.push("Enter an event name.");
       else if (form.name.trim().length > 160) errors.push("Event name must be 160 characters or fewer.");
       if (!form.slug.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(form.slug) || form.slug.length > 180) errors.push("Public URL slug must use lowercase letters, numbers, and single hyphens (up to 180 characters).");
-      if (!form.tagline.trim()) errors.push("Enter an event tagline.");
       if (!form.facebook.trim()) errors.push("Enter the event Facebook link.");
       else if (!eventPlatformLinkIsValid("facebook", form.facebook)) errors.push("Facebook link must point to Facebook (for example, https://facebook.com/your-page).");
       if (!optionalLinksValid) errors.push("Complete or remove each optional link. The URL must match its selected platform.");
@@ -1209,13 +1208,10 @@ export default function CreateEventPage() {
                   <p className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-lg bg-slate-50 px-3 py-2 font-medium text-slate-700">/register/{organizationSlug || "your-organization"}/{form.slug || "your-event-name"}</p>
                 </div>
                 <TextField
-                  label="Tagline"
+                  label="Tagline (optional)"
                   value={form.tagline}
                   onChange={(value) => update("tagline", value)}
                   maxLength={180}
-                  required
-                  onBlur={() => touchField("tagline")}
-                  error={shouldShowFieldError("tagline", 0) && !form.tagline.trim() ? "Event tagline is required." : undefined}
                 />
                 <TextField
                   label="Facebook link"
