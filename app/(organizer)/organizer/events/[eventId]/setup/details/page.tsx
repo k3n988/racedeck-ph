@@ -51,8 +51,6 @@ type EventDraftSnapshot = { inputs: Array<[string, string]>; tagline: string; pa
 function defaultContentPages(description: string): EventContentPage[] {
   return [
     { id: 'event-details', title: 'Event Details', type: 'system', visible: true, content: description },
-    { id: 'race-mechanics', title: 'Race Mechanics', type: 'system', visible: true, content: '' },
-    { id: 'faqs', title: 'FAQs', type: 'system', visible: true, content: '' },
   ];
 }
 
@@ -440,7 +438,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
           <div className="sm:col-span-2">
             <div className="mb-3">
               <h3 className="font-bold text-[#071b41]">Content &amp; Media</h3>
-              <p className="mt-1 text-sm text-slate-500">New events use Event Details, Race Mechanics, and FAQs. Saved custom tabs remain available here for editing.</p>
+              <p className="mt-1 text-sm text-slate-500">New events start with Event Details. Add custom tabs when you need more sections.</p>
             </div>
             {contentPagesUnavailable && <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Event content tabs are unavailable until the Supabase event-content-pages migration is applied.</p>}
             <div role="tablist" aria-label="Event content tabs" className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-3">

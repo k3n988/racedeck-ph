@@ -121,8 +121,6 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
   const visiblePages = contentPages.filter((page) => page.visible).sort((left, right) => (left.display_order ?? 0) - (right.display_order ?? 0));
   const tabs = visiblePages.length ? visiblePages : [
     { id: 'event-details', title: 'Event Details', type: 'system' as const, content: '', visible: true },
-    { id: 'race-mechanics', title: 'Race Mechanics', type: 'system' as const, content: '', visible: true },
-    { id: 'faqs', title: 'FAQs', type: 'system' as const, content: '', visible: true },
   ];
   const activeContentPage = contentPages.find((page) => page.id === tab);
   const faqContent = activeContentPage?.content && hasRichContent(activeContentPage.content) ? activeContentPage.content : text.faqs;

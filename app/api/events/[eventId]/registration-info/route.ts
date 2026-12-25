@@ -80,28 +80,53 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
   if (!event) return jsonNoStore({ error: 'Event not found' }, { status: 404 });
   const eventId = event.id;
   const readRegistrationFields = async () => {
-    const fields = await admin.from('event_registration_fields')
-      .select('id,label,description,field_type,section_key,is_required,display_order,event_registration_field_options(id,label,value,display_order)')
-      .eq('event_id', eventId)
-      .eq('is_active', true)
-      .order('display_order');
-
-    // Older deployed schemas predate question sections. Keep their existing
-    // questions usable (as Additional Information) while the migration rolls
-    // out; newer schemas preserve the organizer's Health/Additional choice.
-    if (fields.error?.code === '42703' && fields.error.message.includes('section_key')) {
-      const legacyFields = await admin.from('event_registration_fields')
-        .select('id,label,field_type,is_required,display_order,event_registration_field_options(id,label,value,display_order)')
+    let includeDescription = true;
+    let includeSectionKey = true;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const columns = [
+        'id',
+        'label',
+        ...(includeDescription ? ['description'] : []),
+        'field_type',
+        ...(includeSectionKey ? ['section_key'] : []),
+        'is_required',
+        'display_order',
+        'event_registration_field_options(id,label,value,display_order)',
+      ].join(',');
+      const fields = await admin.from('event_registration_fields')
+        .select(columns)
         .eq('event_id', eventId)
         .eq('is_active', true)
         .order('display_order');
+
+      if (fields.error) {
+        const missingColumn = fields.error.code === '42703' || fields.error.code === 'PGRST204';
+        const message = fields.error.message.toLowerCase();
+        if (missingColumn && includeDescription && message.includes('description')) {
+          includeDescription = false;
+          continue;
+        }
+        if (missingColumn && includeSectionKey && message.includes('section_key')) {
+          includeSectionKey = false;
+          continue;
+        }
+        return fields;
+      }
+
+      if (!includeDescription || !includeSectionKey) {
+        console.warn('Loading registration questions with legacy event-registration fields schema.');
+      }
+      const fieldRows = fields.data as unknown as Array<Record<string, unknown>> | null;
       return {
-        ...legacyFields,
-        data: legacyFields.data?.map((field) => ({ ...field, section_key: 'additional' as const })) ?? null,
+        ...fields,
+        data: fieldRows?.map((field) => ({
+          ...field,
+          description: includeDescription && typeof field.description === 'string' ? field.description : null,
+          section_key: includeSectionKey && typeof field.section_key === 'string' ? field.section_key : 'additional',
+        })) ?? null,
       };
     }
-
-    return fields;
+    return { data: null, error: { code: 'PGRST204', message: 'Registration field compatibility fallback could not resolve the current schema.' } };
   };
   const readKits = async () => {
     const configs = await admin.from('race_kit_configs').select('id,event_id,category_id,name,status').eq('event_id', eventId).eq('status', 'active').order('created_at');
