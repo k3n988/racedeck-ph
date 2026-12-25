@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +8,11 @@ import { fileURLToPath } from 'node:url';
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export default async function globalSetup() {
+  const serverMode = process.env.RACEDECK_E2E_SERVER_MODE || 'development';
+  if (!['development', 'production'].includes(serverMode)) throw new Error('RACEDECK_E2E_SERVER_MODE must be development or production.');
+  if (serverMode === 'production' && !existsSync(path.join(projectRoot, '.next-qa', 'BUILD_ID'))) {
+    throw new Error('QA production build is missing. Run npm run qa:build after npm run qa:setup.');
+  }
   const baseUrl = new URL(process.env.TEST_BASE_URL || 'http://127.0.0.1:3001');
   if (baseUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(baseUrl.hostname)) {
     throw new Error('TEST_BASE_URL must be an http URL on localhost or 127.0.0.1.');
@@ -66,7 +72,8 @@ export default async function globalSetup() {
   ]) testEnv[name] = '';
 
   const nextCli = path.join(projectRoot, 'node_modules', 'next', 'dist', 'bin', 'next');
-  const nextServer = spawn(process.execPath, [nextCli, 'dev', '--hostname', '127.0.0.1', '--port', String(appPort)], {
+  const nextCommand = serverMode === 'production' ? 'start' : 'dev';
+  const nextServer = spawn(process.execPath, [nextCli, nextCommand, '--hostname', '127.0.0.1', '--port', String(appPort)], {
     cwd: projectRoot,
     env: testEnv,
     stdio: 'inherit',

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
     "qa:setup": "node scripts/qa-setup.mjs",
+    "qa:build": "node scripts/build-qa-production.mjs",
     "dev:qa": "node scripts/dev-qa.mjs"
   },
   "dependencies": {

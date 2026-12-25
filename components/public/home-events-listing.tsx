@@ -67,14 +67,6 @@ function EventCard({ event }: { event: PublicEventCard }) {
   );
 }
 
-export function HomeEventsSkeleton() {
-  return (
-    <div role="status" aria-label="Loading events" aria-busy="true" className="grid items-stretch gap-6 sm:grid-cols-2 lg:grid-cols-3">
-      {[0, 1, 2].map((item) => <div key={item} className="h-full overflow-hidden rounded border border-slate-200 bg-white"><div className="motion-safe:animate-pulse aspect-[16/9] bg-slate-200" /><div className="space-y-3 p-5"><div className="motion-safe:animate-pulse h-6 w-24 rounded-full bg-slate-200" /><div className="motion-safe:animate-pulse h-12 w-3/4 rounded bg-slate-200" /><div className="motion-safe:animate-pulse h-5 w-1/2 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-10 w-4/5 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-7 w-1/2 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-5 w-1/3 rounded bg-slate-100" /><div className="motion-safe:animate-pulse h-11 rounded bg-slate-100" /></div></div>)}
-    </div>
-  );
-}
-
 export function HomeEventsListing({ homepageData: data }: { homepageData: HomepagePublicEventsResult }) {
   if (data.error) {
     return <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-6 text-center"><p className="text-sm font-semibold text-amber-900">Events couldn’t be loaded right now.</p><p className="mt-1 text-sm text-amber-800">Please try again in a moment.</p><RetryButton /></div>;

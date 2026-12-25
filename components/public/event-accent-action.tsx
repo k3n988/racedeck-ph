@@ -5,11 +5,11 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { analyzeEventBanner, type EventTheme, eventAccentCssVariables, resolveEventAccent } from '@/lib/public/event-theme';
 
-export function useEventAccentStyle(bannerUrl: string | null, appearanceSettings?: unknown) {
+export function useEventAccentStyle(bannerUrl: string | null, appearanceSettings?: unknown, enabled = true) {
   const [theme, setTheme] = useState<EventTheme | null>(null);
   useEffect(() => {
     setTheme(null);
-    if (!bannerUrl) {
+    if (!enabled || !bannerUrl) {
       return;
     }
     let active = true;
@@ -17,7 +17,7 @@ export function useEventAccentStyle(bannerUrl: string | null, appearanceSettings
       if (active) setTheme(result);
     });
     return () => { active = false; };
-  }, [bannerUrl]);
+  }, [bannerUrl, enabled]);
   return eventAccentCssVariables(resolveEventAccent(appearanceSettings, theme)) as CSSProperties;
 }
 
@@ -38,7 +38,7 @@ export function EventAccentAction({
   appearanceSettings?: unknown;
   useRaceDeckOrange?: boolean;
 }) {
-  const style = useEventAccentStyle(bannerUrl, appearanceSettings);
+  const style = useEventAccentStyle(bannerUrl, appearanceSettings, !useRaceDeckOrange);
   return (
     <Link
       href={href}

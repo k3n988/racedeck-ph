@@ -1,21 +1,20 @@
 type CacheEntry = {
   promise: Promise<unknown>;
-  expiresAt: number;
   settled: boolean;
 };
 
 const registrationInfoCache = new Map<string, CacheEntry>();
-const CACHE_TTL_MS = 15_000;
 
 export function getPublicRegistrationInfo<T>(eventId: string): Promise<T> {
   const cached = registrationInfoCache.get(eventId);
-  if (cached && (!cached.settled || cached.expiresAt > Date.now())) {
+  // Reuse only an in-flight prefetch. Settled capacity, pricing, and payment
+  // configuration must be fetched again after navigation.
+  if (cached && !cached.settled) {
     return cached.promise as Promise<T>;
   }
 
   const entry: CacheEntry = {
     promise: Promise.resolve(),
-    expiresAt: Date.now() + CACHE_TTL_MS,
     settled: false,
   };
   const request = fetch(`/api/events/${encodeURIComponent(eventId)}/registration-info`, { cache: 'no-store' })
@@ -23,7 +22,6 @@ export function getPublicRegistrationInfo<T>(eventId: string): Promise<T> {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Registration details could not be loaded');
       entry.settled = true;
-      entry.expiresAt = Date.now() + CACHE_TTL_MS;
       return body;
     })
     .catch((error: unknown) => {

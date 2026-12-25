@@ -135,4 +135,17 @@ test.describe('RaceDeck public experience', () => {
     await expect(page.getByLabel(/Last Name/)).toHaveValue('Runner');
     await expect(page.locator('input[type="radio"][name="category-registrant-1"]').first()).toBeChecked();
   });
+
+  test('keeps the event registration shell visible while live options are delayed', async ({ page }) => {
+    const eventId = '946d2cbd-def4-5074-b18e-33af8111d89c';
+    await page.route(`**/api/events/${eventId}/registration-info`, async (route) => {
+      const response = await route.fetch();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.fulfill({ response });
+    });
+
+    await page.goto(`/events/${eventId}/register`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('heading', { name: 'RaceDeck Local QA Night Run' })).toBeVisible();
+    await expect(page.getByRole('status').getByText('Loading current categories and registration options…')).toBeVisible();
+  });
 });
