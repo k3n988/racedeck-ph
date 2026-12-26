@@ -5262,6 +5262,17 @@ export type Database = {
       }
     }
     Functions: {
+      consume_registration_checkout_quota: {
+        Args: {
+          p_client_key: string
+          p_event_id: string
+          p_event_max: number
+          p_event_window_seconds: number
+          p_client_max: number
+          p_client_window_seconds: number
+        }
+        Returns: number
+      }
       consume_registration_upload_quota: {
         Args: { p_client_key: string; p_max_uploads: number; p_window_seconds: number }
         Returns: boolean

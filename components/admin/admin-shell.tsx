@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -128,8 +129,9 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
       <aside id="admin-sidebar" ref={drawerRef} role={open ? 'dialog' : undefined} aria-modal={open ? true : undefined} aria-label="Platform navigation" className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-64 shrink-0 flex-col bg-[#101827] text-white shadow-xl transition-transform motion-reduce:transition-none lg:static lg:z-auto lg:visible lg:translate-x-0 lg:shadow-none ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
         <div className="flex items-center justify-between border-b border-white/10 px-6 py-6">
           <Link href="/admin/dashboard" onClick={() => setOpen(false)} className="flex items-center gap-3">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-orange-500 font-black">R</span>
-            <span className="font-black tracking-tight">RACE<span className="text-orange-400">DECK</span></span>
+            <span className="relative block h-9 w-40 shrink-0 overflow-hidden rounded-lg bg-white">
+              <Image src="/racedecklogo.png" alt="RaceDeck PH" fill priority sizes="160px" className="object-cover object-center" />
+            </span>
           </Link>
           <button type="button" className="rounded p-1 text-white/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400 lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><X size={20} /></button>
         </div>

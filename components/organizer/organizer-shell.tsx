@@ -199,8 +199,9 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-6 py-5">
           <Link href="/organizer/dashboard" onClick={closeMobileNav} className="flex items-center gap-3 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange-400">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-orange-500 font-black">R</span>
-            <span className="font-black tracking-tight">RACE<span className="text-orange-400">DECK</span></span>
+            <span className="relative block h-9 w-40 shrink-0 overflow-hidden rounded-lg bg-white">
+              <Image src="/racedecklogo.png" alt="RaceDeck PH" fill priority sizes="160px" className="object-cover object-center" />
+            </span>
           </Link>
           <button ref={closeButtonRef} type="button" onClick={closeMobileNav} className="rounded-lg p-2 text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400 lg:hidden" aria-label="Close menu">
             <X aria-hidden="true" size={20} />

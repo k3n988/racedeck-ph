@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { getUnsavedHistoryNavigationTarget, getUnsavedNavigationTarget } from '@/lib/navigation/unsaved-changes';
+import { getUnsavedNavigationTarget } from '@/lib/navigation/unsaved-changes';
 
 type GuardOptions = {
   isDirty: boolean;
@@ -15,15 +15,28 @@ type NavigationContinuation = {
   continue: () => void;
 };
 
+type GuardHistoryState = Record<string, unknown> & { __raceDeckUnsavedGuard?: string };
+type HistorySentinel = { href: string; token: string; active: boolean };
+
+const GUARD_HISTORY_KEY = '__raceDeckUnsavedGuard';
+
+function stateWithGuard(state: unknown, token: string): GuardHistoryState {
+  const current = state && typeof state === 'object' ? state as Record<string, unknown> : {};
+  return { ...current, [GUARD_HISTORY_KEY]: token };
+}
+
+function hasGuardToken(state: unknown, token: string) {
+  return Boolean(state && typeof state === 'object' && (state as GuardHistoryState)[GUARD_HISTORY_KEY] === token);
+}
+
 export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discardChanges }: GuardOptions) {
   const router = useRouter();
   const [continuation, setContinuation] = useState<NavigationContinuation | null>(null);
   const continuationRef = useRef<NavigationContinuation | null>(null);
   continuationRef.current = continuation;
-  const currentHistoryRef = useRef<{ href: string; state: unknown } | null>(null);
-  if (typeof window !== 'undefined') {
-    currentHistoryRef.current = { href: window.location.href, state: window.history.state };
-  }
+  const sentinelRef = useRef<HistorySentinel | null>(null);
+  const releasingSentinelRef = useRef(false);
+  const afterSentinelReleaseRef = useRef<(() => void) | null>(null);
   const latest = useRef({ isDirty, isSaving, saveChanges, discardChanges });
   latest.current = { isDirty, isSaving, saveChanges, discardChanges };
 
@@ -32,10 +45,45 @@ export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discard
     setContinuation(next);
   }, []);
 
-  const requestNavigation = useCallback((action: () => void) => {
-    if (!latest.current.isDirty) { action(); return; }
-    updateContinuation({ continue: action });
-  }, [updateContinuation]);
+  const armHistorySentinel = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const existing = sentinelRef.current;
+    if (existing?.active && hasGuardToken(window.history.state, existing.token)) return;
+
+    const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const href = window.location.href;
+    window.history.pushState(stateWithGuard(window.history.state, token), '', href);
+    sentinelRef.current = { href, token, active: true };
+  }, []);
+
+  const releaseHistorySentinel = useCallback((action?: () => void) => {
+    if (releasingSentinelRef.current) {
+      if (action) afterSentinelReleaseRef.current = action;
+      return;
+    }
+
+    const sentinel = sentinelRef.current;
+    if (!sentinel?.active) {
+      action?.();
+      return;
+    }
+
+    sentinel.active = false;
+    releasingSentinelRef.current = true;
+    afterSentinelReleaseRef.current = action ?? null;
+    window.history.back();
+  }, []);
+
+  // Add a same-URL history entry before the user can press Back. When Back
+  // consumes it, the URL remains on this page and Next can safely restore the
+  // same route while the confirmation dialog is shown.
+  useLayoutEffect(() => {
+    if (isDirty) {
+      armHistorySentinel();
+    } else if (sentinelRef.current?.active) {
+      releaseHistorySentinel();
+    }
+  }, [armHistorySentinel, isDirty, releaseHistorySentinel]);
 
   useEffect(() => {
     const warnBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -43,6 +91,7 @@ export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discard
       event.preventDefault();
       event.returnValue = '';
     };
+
     const interceptLinks = (event: MouseEvent) => {
       if (event.defaultPrevented) return;
       const target = event.target;
@@ -64,64 +113,75 @@ export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discard
       event.stopImmediatePropagation();
       updateContinuation({ continue: () => router.push(destination) });
     };
+
     const interceptHistoryNavigation = (event: PopStateEvent) => {
-      const current = currentHistoryRef.current;
-      if (continuationRef.current) {
-        if (!current) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        window.history.pushState(current.state, '', current.href);
-        currentHistoryRef.current = current;
+      if (releasingSentinelRef.current) {
+        releasingSentinelRef.current = false;
+        sentinelRef.current = null;
+        const action = afterSentinelReleaseRef.current;
+        afterSentinelReleaseRef.current = null;
+        if (action) window.setTimeout(action, 0);
         return;
       }
-      const currentHref = current?.href ?? window.location.href;
-      const destination = getUnsavedHistoryNavigationTarget(currentHref, window.location.href, latest.current.isDirty);
-      currentHistoryRef.current = { href: window.location.href, state: event.state };
-      if (!destination || !current) return;
 
-      // Popstate has already updated the address bar. Stop Next.js from
-      // committing the navigation, then restore the current URL and history
-      // state so the editor stays mounted while the dialog is shown.
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      window.history.pushState(current.state, '', current.href);
-      currentHistoryRef.current = current;
-      updateContinuation({ continue: () => router.push(destination) });
+      if (!latest.current.isDirty) return;
+      const sentinel = sentinelRef.current;
+      if (sentinel?.active) {
+        if (hasGuardToken(event.state, sentinel.token)) return;
+        if (window.location.href === sentinel.href) {
+          // Back consumed our duplicate same-route entry. Keep Next's own
+          // popstate restore, but hold the user on this route until a choice.
+          sentinel.active = false;
+          if (!continuationRef.current) {
+            updateContinuation({ continue: () => window.history.back() });
+          }
+          // Keep a protected same-route entry in front of the prior page for
+          // every Back press while the confirmation is open.
+          armHistorySentinel();
+          return;
+        }
+      }
+
     };
+
     window.addEventListener('beforeunload', warnBeforeUnload);
     document.addEventListener('click', interceptLinks, true);
-    window.addEventListener('popstate', interceptHistoryNavigation, true);
+    window.addEventListener('popstate', interceptHistoryNavigation);
     return () => {
       window.removeEventListener('beforeunload', warnBeforeUnload);
       document.removeEventListener('click', interceptLinks, true);
-      window.removeEventListener('popstate', interceptHistoryNavigation, true);
+      window.removeEventListener('popstate', interceptHistoryNavigation);
     };
-  }, [router, updateContinuation]);
+  }, [armHistorySentinel, router, updateContinuation]);
 
-  const stay = useCallback(() => updateContinuation(null), [updateContinuation]);
+  const stay = useCallback(() => {
+    updateContinuation(null);
+    if (latest.current.isDirty) armHistorySentinel();
+  }, [armHistorySentinel, updateContinuation]);
+
+  const requestNavigation = useCallback((action: () => void) => {
+    if (!latest.current.isDirty) { action(); return; }
+    updateContinuation({ continue: action });
+  }, [updateContinuation]);
+
   const discardAndContinue = useCallback(() => {
     if (!continuation) return;
     latest.current.discardChanges();
     const action = continuation.continue;
     updateContinuation(null);
-    action();
-  }, [continuation, updateContinuation]);
+    releaseHistorySentinel(action);
+  }, [continuation, releaseHistorySentinel, updateContinuation]);
 
   const saveAndContinue = useCallback(async () => {
-    if (!continuation) return;
-    if (latest.current.isSaving) return;
-    if (!latest.current.isDirty) {
-      const action = continuation.continue;
-      updateContinuation(null);
-      action();
-      return;
+    if (!continuation || latest.current.isSaving) return;
+    if (latest.current.isDirty) {
+      const saved = await latest.current.saveChanges();
+      if (!saved) return;
     }
-    const saved = await latest.current.saveChanges();
-    if (!saved) return;
     const action = continuation.continue;
     updateContinuation(null);
-    action();
-  }, [continuation, updateContinuation]);
+    releaseHistorySentinel(action);
+  }, [continuation, releaseHistorySentinel, updateContinuation]);
 
   const dialog = continuation ? <div className="fixed inset-0 z-[350] grid place-items-center bg-slate-950/50 p-4">
     <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-changes-title" aria-describedby="unsaved-changes-description" onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); stay(); return; } if (event.key !== 'Tab') return; const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')); const first = buttons[0]; const last = buttons[buttons.length - 1]; if (!first || !last) return; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); } }} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">

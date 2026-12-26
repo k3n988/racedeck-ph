@@ -83,20 +83,38 @@ test.describe('unsaved changes navigation', () => {
   });
 
   test('browser Back warns before leaving a dirty payment settings page', async ({ superAdminPage: page }) => {
-    // The current client guard does not run before Next App Router's browser
-    // history handler. Keep this as an expected failure until Back is fixed.
-    test.fail(true, 'Known release blocker: dirty browser Back navigation can leave payment settings without a warning.');
     await openPlatformSettings(page);
     await openFeeSettings(page);
     const qrPh = page.getByLabel('QR Ph');
     const originalState = await qrPh.isChecked();
+    const dialog = page.getByRole('alertdialog', { name: 'Unsaved changes' });
+
+    const setQrEnabled = async (enabled: boolean) => {
+      if (await qrPh.isChecked() !== enabled) {
+        if (enabled) await qrPh.check();
+        else await qrPh.uncheck();
+      }
+    };
+
     try {
-      if (originalState) await qrPh.uncheck();
-      else await qrPh.check();
-      await page.goBack();
-      await expect(page.getByRole('alertdialog', { name: 'Unsaved changes' })).toBeVisible();
+      await setQrEnabled(!originalState);
+      await page.goBack({ waitUntil: 'commit' });
+      await expect(dialog).toBeVisible();
+      await expect(page).toHaveURL(/\/admin\/platform-settings\/payments$/);
+      await page.goBack({ waitUntil: 'commit' });
+      await expect(dialog).toBeVisible();
+      await expect(page).toHaveURL(/\/admin\/platform-settings\/payments$/);
+      await dialog.getByRole('button', { name: 'Stay on page' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(qrPh).toBeChecked({ checked: !originalState });
+
+      await page.goBack({ waitUntil: 'commit' });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Discard changes' }).click();
+      await expect(page).toHaveURL(/\/admin\/platform-settings\/general$/);
     } finally {
       await page.goto('/admin/platform-settings/payments');
+      await expect(qrPh).toBeVisible();
       if (await qrPh.isChecked() !== originalState) {
         if (originalState) await qrPh.check();
         else await qrPh.uncheck();
