@@ -10,14 +10,15 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export default async function globalSetup() {
   const serverMode = process.env.RACEDECK_E2E_SERVER_MODE || 'development';
   if (!['development', 'production'].includes(serverMode)) throw new Error('RACEDECK_E2E_SERVER_MODE must be development or production.');
-  if (serverMode === 'production' && !existsSync(path.join(projectRoot, '.next-qa', 'BUILD_ID'))) {
-    throw new Error('QA production build is missing. Run npm run qa:build after npm run qa:setup.');
-  }
   const baseUrl = new URL(process.env.TEST_BASE_URL || 'http://127.0.0.1:3001');
   if (baseUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(baseUrl.hostname)) {
     throw new Error('TEST_BASE_URL must be an http URL on localhost or 127.0.0.1.');
   }
   const appPort = Number(baseUrl.port || 80);
+  const qaDistDir = process.env.RACEDECK_QA_DIST_DIR || '.next-qa-e2e';
+  if (serverMode === 'production' && !existsSync(path.join(projectRoot, qaDistDir, 'BUILD_ID'))) {
+    throw new Error(`QA production build is missing from ${qaDistDir}. Build the isolated QA app before running production-mode browser tests.`);
+  }
   await new Promise((resolve, reject) => {
     const probe = net.createServer();
     probe.once('error', (error) => reject(error.code === 'EADDRINUSE'
@@ -57,6 +58,7 @@ export default async function globalSetup() {
     ...process.env,
     NEXT_TELEMETRY_DISABLED: '1',
     RACEDECK_QA_MODE: '1',
+    RACEDECK_QA_DIST_DIR: qaDistDir,
     NEXT_PUBLIC_SITE_URL: appOrigin,
     NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
     SUPABASE_URL: supabaseUrl,

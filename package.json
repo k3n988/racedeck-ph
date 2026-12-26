@@ -13,7 +13,8 @@
     "test:e2e": "playwright test",
     "qa:setup": "node scripts/qa-setup.mjs",
     "qa:build": "node scripts/build-qa-production.mjs",
-    "dev:qa": "node scripts/dev-qa.mjs"
+    "dev:qa": "node scripts/dev-qa.mjs",
+    "start:qa": "node scripts/start-qa-production.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "^3.1192.0",

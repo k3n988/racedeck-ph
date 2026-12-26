@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getUnsavedNavigationTarget } from '@/lib/navigation/unsaved-changes';
+import { getUnsavedHistoryNavigationTarget, getUnsavedNavigationTarget } from '@/lib/navigation/unsaved-changes';
 
 const current = 'https://racedeck.test/organizer/events/event-1/certificates?view=setup';
 const defaults = { isDirty: true, isSaving: false, button: 0 };
@@ -36,5 +36,20 @@ describe('unsaved changes navigation decision', () => {
 
   it('intercepts navigation while a save is in progress', () => {
     expect(getUnsavedNavigationTarget(current, '/next', { ...defaults, isSaving: true })).toBe('/next');
+  });
+
+  it('blocks a browser Back destination while changes are dirty', () => {
+    expect(getUnsavedHistoryNavigationTarget(current, '/organizer/events/event-1', true))
+      .toBe('/organizer/events/event-1');
+  });
+
+  it('blocks a browser Forward destination while changes are dirty', () => {
+    expect(getUnsavedHistoryNavigationTarget(current, '/organizer/events/event-1/results', true))
+      .toBe('/organizer/events/event-1/results');
+  });
+
+  it('allows clean browser history navigation and same-page hash changes', () => {
+    expect(getUnsavedHistoryNavigationTarget(current, '/organizer/events/event-1/results', false)).toBeNull();
+    expect(getUnsavedHistoryNavigationTarget(current, `${current}#faq`, true)).toBeNull();
   });
 });

@@ -272,7 +272,9 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
         <div ref={accountMenuRef} className="relative shrink-0 border-t border-white/10 p-4 sm:p-5">
           {accountMenuOpen && <div id="organizer-account-menu" role="menu" className="absolute inset-x-4 bottom-[calc(100%-0.25rem)] z-20 overflow-hidden rounded-xl border border-white/10 bg-[#192537] p-1.5 shadow-xl">
             {!setupIncomplete && <Link role="menuitem" href="/organizer/account" onClick={() => { setAccountMenuOpen(false); closeMobileNav(); }} className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-white/85 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400"><UserRound aria-hidden="true" size={16} />My Account</Link>}
-            <Link role="menuitem" href="/auth/logout" onClick={closeMobileNav} className="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-white/65 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">Sign out</Link>
+            <form action="/auth/logout" method="post">
+              <button role="menuitem" type="submit" onClick={closeMobileNav} className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-semibold text-white/65 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">Sign out</button>
+            </form>
           </div>}
           <button type="button" aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-controls="organizer-account-menu" onClick={() => setAccountMenuOpen((value) => !value)} className="flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">
             {avatarUrl ? <Image src={avatarUrl} alt="" width={36} height={36} unoptimized className="h-9 w-9 shrink-0 rounded-full object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700">{initials}</span>}
@@ -303,7 +305,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
             {pathname === '/organizer/dashboard' && dashboardControls}
             {pathname === '/organizer/reports' && <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2" aria-label="Reports toolbar">
               {reportsControls}
-              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex h-16 w-[220px] max-w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
+              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 max-w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 py-2 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
             </div>}
             {headerAction && <div className={`${pathname === '/organizer/organization' ? 'mr-auto min-w-0 flex-1' : 'ml-auto'} flex items-center`}>{headerAction}</div>}
 

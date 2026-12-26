@@ -25,6 +25,7 @@ if (!fileEnv.E2E_SUPABASE_ANON_KEY || !fileEnv.E2E_SUPABASE_SERVICE_ROLE_KEY) {
 const buildEnv = {
   ...process.env,
   RACEDECK_QA_MODE: '1',
+  RACEDECK_QA_DIST_DIR: process.env.RACEDECK_QA_DIST_DIR || '.next-qa-e2e',
   NEXT_TELEMETRY_DISABLED: '1',
   NEXT_PUBLIC_SITE_URL: fileEnv.TEST_BASE_URL ?? 'http://127.0.0.1:3001',
   NEXT_PUBLIC_SUPABASE_URL: fileEnv.E2E_SUPABASE_URL,

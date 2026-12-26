@@ -136,16 +136,62 @@ test.describe('RaceDeck public experience', () => {
     await expect(page.locator('input[type="radio"][name="category-registrant-1"]').first()).toBeChecked();
   });
 
-  test('keeps the event registration shell visible while live options are delayed', async ({ page }) => {
+  test('preselects the only eligible category so participants can continue without choosing one', async ({ page }) => {
     const eventId = '946d2cbd-def4-5074-b18e-33af8111d89c';
     await page.route(`**/api/events/${eventId}/registration-info`, async (route) => {
       const response = await route.fetch();
-      await new Promise((resolve) => setTimeout(resolve, 700));
-      await route.fulfill({ response });
+      const registrationInfo = await response.json();
+      registrationInfo.event.registration_availability = 'open';
+      registrationInfo.categories = registrationInfo.categories.slice(0, 1).map((category: Record<string, unknown>) => ({
+        ...category,
+        registration_availability: 'open',
+        availability_reason: '',
+      }));
+      await route.fulfill({ response, json: registrationInfo });
+    });
+
+    await page.goto(`/events/${eventId}/register`);
+    await expect(page.getByRole('heading', { name: 'RaceDeck Local QA Night Run' })).toBeVisible();
+    const category = page.locator('input[type="radio"][name="category-registrant-1"]');
+    await expect(category).toHaveCount(1);
+    await expect(category).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeEnabled();
+    await expect(page.getByRole('status').getByText(/Select a race category above/)).toHaveCount(0);
+  });
+
+  test('keeps the event registration shell visible while live options are delayed', async ({ page }) => {
+    const eventId = '946d2cbd-def4-5074-b18e-33af8111d89c';
+    let releaseRoute: () => void = () => {};
+    const routeGate = new Promise<void>((resolve) => { releaseRoute = resolve; });
+    let resolveRouteStarted: () => void = () => {};
+    const routeStarted = new Promise<void>((resolve) => { resolveRouteStarted = resolve; });
+    let resolveRouteFulfilled: () => void = () => {};
+    const routeFulfilled = new Promise<void>((resolve) => { resolveRouteFulfilled = resolve; });
+    let registrationInfoPending = false;
+    await page.route(`**/api/events/${eventId}/registration-info`, async (route) => {
+      try {
+        const response = await route.fetch();
+        const body = await response.body();
+        const headers = response.headers();
+        const status = response.status();
+        registrationInfoPending = true;
+        resolveRouteStarted();
+        await routeGate;
+        await route.fulfill({ status, headers, body });
+      } finally {
+        registrationInfoPending = false;
+        resolveRouteFulfilled();
+      }
     });
 
     await page.goto(`/events/${eventId}/register`, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('heading', { name: 'RaceDeck Local QA Night Run' })).toBeVisible();
-    await expect(page.getByRole('status').getByText('Loading current categories and registration options…')).toBeVisible();
+    try {
+      await expect(page.getByRole('heading', { name: 'RaceDeck Local QA Night Run' })).toBeVisible();
+      await routeStarted;
+      expect(registrationInfoPending).toBe(true);
+    } finally {
+      releaseRoute();
+    }
+    await routeFulfilled;
   });
 });

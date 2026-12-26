@@ -4,7 +4,7 @@ import { ToastFeedback } from '@/components/toast-feedback';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Trash2 } from 'lucide-react';
 import Image from 'next/image';
-import { ORGANIZATION_COUNTRY_CODES, ORGANIZATION_TIMEZONES } from '@/lib/organization/countries';
+import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
 import { useRouter } from 'next/navigation';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
@@ -127,7 +127,7 @@ export default function OrganizationPage() {
   };
 
   const missingRequired = useMemo(() => {
-    const required: Array<keyof OrganizationForm> = ['name', 'address', 'country_code', 'city', 'postal_code', 'timezone', 'contact_person', 'contact_phone', 'contact_email'];
+    const required: Array<keyof OrganizationForm> = ['name', 'address', 'country_code', 'city', 'postal_code', 'contact_person', 'contact_phone', 'contact_email'];
     return required.some(key => !String(form[key]).trim());
   }, [form]);
   const hasChanges = useMemo(() => JSON.stringify(form) !== JSON.stringify(savedForm), [form, savedForm]);
@@ -251,7 +251,6 @@ export default function OrganizationPage() {
                 </label>
 
                 <div className="pt-1">
-                  <h2 className="mb-3 text-base font-medium text-slate-900">Address</h2>
                   <div className="space-y-3">
                     <label className={labelClass}>Address <span className="text-red-700">*</span>
                       <span className="mt-0.5 block text-[10px] font-normal text-slate-600">Enter the address or name of the location</span>
@@ -271,10 +270,6 @@ export default function OrganizationPage() {
                         <input required maxLength={32} value={form.postal_code} onChange={e => set('postal_code', e.target.value)} className={controlClass} autoComplete="postal-code" />
                       </label>
                     </div>
-                    <label className={`${labelClass} max-w-[275px]`}>Select time zone <span className="text-red-700">*</span>
-                      <span className="mt-0.5 block text-[10px] font-normal leading-4 text-slate-600">The time zone selected will determine the time zone of all date and timestamps throughout your organization, excluding graphs and dashboards.</span>
-                      <select required value={form.timezone} onChange={e => set('timezone', e.target.value)} className={controlClass}>{!ORGANIZATION_TIMEZONES.includes(form.timezone as typeof ORGANIZATION_TIMEZONES[number]) && form.timezone && <option value={form.timezone}>{form.timezone}</option>}{ORGANIZATION_TIMEZONES.map(zone => <option key={zone} value={zone}>{zone}{zone === 'Asia/Manila' ? ' (UTC+8)' : ''}</option>)}</select>
-                    </label>
                   </div>
                 </div>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, CircleHelp, LoaderCircle, Save } from 'lucide-react';
 import { onlyPlatformPaymentMethods, PLATFORM_PAYMENT_METHOD_IDS, setPaymentMethodEnabled } from '@/lib/payments/platform-payment-methods';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
@@ -39,6 +39,27 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const hasChanges = JSON.stringify(configuration) !== JSON.stringify(baseline);
+  const currentValues = useRef({ configuration, baseline });
+  currentValues.current = { configuration, baseline };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/api/admin/financial-settings', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const body = await response.json().catch(() => null) as { configuration?: FinancialFeeConfiguration } | null;
+        return body?.configuration ? supportedConfiguration(body.configuration) : null;
+      })
+      .then((freshConfiguration) => {
+        if (!freshConfiguration || controller.signal.aborted) return;
+        const latest = currentValues.current;
+        if (JSON.stringify(latest.configuration) !== JSON.stringify(latest.baseline)) return;
+        setConfiguration(freshConfiguration);
+        setBaseline(freshConfiguration);
+      })
+      .catch(() => { /* Keep the server-rendered settings if a background refresh fails. */ });
+    return () => controller.abort();
+  }, []);
 
   const unsavedGuard = useUnsavedChangesGuard({
     isDirty: hasChanges,

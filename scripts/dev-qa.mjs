@@ -31,7 +31,7 @@ const testBaseUrl = new URL(fileEnv.TEST_BASE_URL ?? 'http://127.0.0.1:3001');
 if (testBaseUrl.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(testBaseUrl.hostname)) {
   throw new Error('QA server stopped: TEST_BASE_URL must point to local loopback. Run npm run qa:setup.');
 }
-const port = Number(testBaseUrl.port || 80);
+const port = Number(process.env.RACEDECK_QA_PORT ?? (testBaseUrl.port || 80));
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error('QA server stopped: TEST_BASE_URL has an invalid port. Run npm run qa:setup.');
 }

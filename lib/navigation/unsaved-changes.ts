@@ -20,3 +20,16 @@ export function getUnsavedNavigationTarget(currentHref: string, destinationHref:
     return null;
   }
 }
+
+/** Returns a same-origin history destination that would leave the dirty page. */
+export function getUnsavedHistoryNavigationTarget(
+  currentHref: string,
+  destinationHref: string,
+  isDirty: boolean,
+): string | null {
+  return getUnsavedNavigationTarget(currentHref, destinationHref, {
+    isDirty,
+    isSaving: false,
+    button: 0,
+  });
+}

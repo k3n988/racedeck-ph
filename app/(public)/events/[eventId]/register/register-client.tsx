@@ -494,7 +494,6 @@ function RegistrantFields({
       : [];
   const merchandiseTotal = data.merchandise.reduce((total, item) => total + item.unit_price * (registrant.merchandiseSelections[item.id]?.quantity ?? 0), 0);
   const updateAnswer = (key: string, value: string) => onChange({ answers: { ...registrant.answers, [key]: value } });
-  const categoryFirstHint = `category-first-${registrant.id}`;
   const renderCategoryCard = (category: Category) => {
     const selected = registrant.categoryId === category.id;
     const available = ['open', 'closing_soon'].includes(category.registration_availability);
@@ -507,7 +506,7 @@ function RegistrantFields({
       .sort((a, b) => a.display_order - b.display_order);
     const distanceLabel = category.distance_km === null ? category.name : `${category.distance_km}K`;
     return <label key={category.id} style={selected ? { borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' } : undefined} className={`block rounded-xl border border-transparent p-4 transition focus-within:ring-2 focus-within:ring-[var(--event-accent-focus)] ${available ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'} ${selected ? 'shadow-sm' : 'bg-transparent hover:bg-slate-50'}`}>
-      <input className="sr-only" type="radio" name={`category-${registrant.id}`} value={category.id} checked={selected} disabled={!available} required onChange={() => { onChange({ categoryId: category.id, kitSelections: {}, deliveryDetails: { ...registrant.deliveryDetails, deliveryRateId: "" } }); setCategoryPickerOpen(false); }} />
+      <input className="sr-only" type="radio" name={`category-${registrant.id}`} value={category.id} checked={selected} disabled={!available} required={data.categories.length > 1} onChange={() => { onChange({ categoryId: category.id, kitSelections: {}, deliveryDetails: { ...registrant.deliveryDetails, deliveryRateId: "" } }); setCategoryPickerOpen(false); }} />
       <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(220px,0.8fr)] sm:gap-6">
         <div className="min-w-0">
           <div className="flex items-start gap-3">
@@ -551,10 +550,10 @@ function RegistrantFields({
       </div>
 
       {step === 1 && <section>
-        <fieldset aria-describedby={!registrant.categoryId && data.categories.length > 0 ? categoryFirstHint : undefined}>
-          <legend className="sr-only">Choose your race category (required)</legend>
-          {data.categories.length === 0 ? <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No race distances have been configured for this event yet.</p> : registrant.categoryId && !categoryPickerOpen ? <div className="mt-3 space-y-3">
-            <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold text-slate-700">Selected category</p><button type="button" onClick={() => setCategoryPickerOpen(true)} className="min-h-9 rounded-lg border border-[#0b2b5b] px-3 text-sm font-semibold text-[#0b2b5b] transition hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">Change</button></div>
+        <fieldset>
+          <legend className="sr-only">{data.categories.length === 1 ? "Registration category" : "Choose your race category (required)"}</legend>
+          {data.categories.length === 0 ? <p role="status" className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Registration is not set up for this event yet. Please contact the organizer.</p> : registrant.categoryId && !categoryPickerOpen ? <div className="mt-3 space-y-3">
+            <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold text-slate-700">{data.categories.length === 1 ? "Registration category" : "Selected category"}</p>{data.categories.length > 1 && <button type="button" onClick={() => setCategoryPickerOpen(true)} className="min-h-9 rounded-lg border border-[#0b2b5b] px-3 text-sm font-semibold text-[#0b2b5b] transition hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">Change</button>}</div>
             {data.categories.find((category) => category.id === registrant.categoryId) && renderCategoryCard(data.categories.find((category) => category.id === registrant.categoryId)!)}
           </div> : <div className="mt-3 space-y-3">
             {registrant.categoryId && <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-semibold text-slate-700">Choose a category or distance</p><button type="button" onClick={() => setCategoryPickerOpen(false)} className="min-h-9 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500">Keep current category</button></div>}
@@ -569,8 +568,6 @@ function RegistrantFields({
           </div>}
         </fieldset>
       </section>}
-      {step === 1 && !registrant.categoryId && data.categories.length > 0 && <p id={categoryFirstHint} role="status" className="rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-900">Select a race category above to continue with this participant.</p>}
-
       {registrant.categoryId && <fieldset className="min-w-0 space-y-5">
         {step === 1 && <>
         <section>
@@ -678,6 +675,10 @@ export default function RegisterPage({
         const info = await getPublicRegistrationInfo<RegistrationInfo>(params.eventId);
         if (cancelled) return;
         if (!Array.isArray(info.categories) || !Array.isArray(info.fields)) throw new Error("Registration details are incomplete. Please try again later.");
+        if (info.categories.length === 1 && ['open', 'closing_soon'].includes(info.categories[0].registration_availability)) {
+          const defaultCategoryId = info.categories[0].id;
+          setRegistrants((current) => current.map((registrant) => ({ ...registrant, categoryId: registrant.categoryId || defaultCategoryId })));
+        }
         setData(info);
         setShowLoadingFeedback(false);
         setMessage("");
@@ -838,13 +839,13 @@ export default function RegisterPage({
 
   if (!data)
     return (
-      <main className="min-h-[60vh] bg-slate-100 px-3 pb-8 pt-4 sm:px-6 sm:pt-6">
-        <div className="mx-auto max-w-6xl">
-          <EventBanner bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={event.appearance_settings} onThemeChange={setBannerTheme} topLeftContent={<Link href={`/events/${params.eventId}`} className="inline-flex min-h-9 items-center rounded-md bg-white/95 px-3 text-sm font-semibold text-orange-700 shadow-sm">← Back to event details</Link>} />
-          <section className="mt-4 space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Event registration">
+      <main className="min-h-screen px-4 pb-8 pt-0 transition-colors sm:px-6" style={{ ...eventAccentCssVariables(resolveEventAccent(event.appearance_settings, bannerTheme)), background: resolveAppearanceBackground(event.appearance_settings, bannerTheme), color: resolveAppearanceForeground(event.appearance_settings, bannerTheme) }}>
+        <div className="mx-auto w-full max-w-[1296px]">
+          <EventBanner bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={event.appearance_settings} onThemeChange={setBannerTheme} coverOnMobile forceCover={Boolean(event.banner_url)} topLeftContent={<Link href={`/events/${params.eventId}`} className="inline-flex min-h-9 items-center rounded-md bg-white/95 px-3 text-sm font-semibold text-orange-700 shadow-sm">← Back to event details</Link>} />
+          <section className="mt-4 space-y-5 rounded-none border border-slate-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Event registration">
             <header className="text-center"><h1 className="text-[22px] font-bold leading-7 text-slate-900">{event.name}</h1><p className="mt-1 text-xs text-slate-500">{event.venue ?? event.address ?? 'Venue to be announced'}</p><p className="text-xs text-slate-500">{manilaEventDate(event.event_date)}</p></header>
-            <ol aria-label="Registration progress" className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-600 sm:gap-4">{['Personal Information', 'Waiver Agreement', 'Review', 'Checkout'].map((label, index) => <li key={label} className="inline-flex items-center gap-2"><span className="grid h-5 w-5 place-items-center rounded-full bg-slate-200 text-[11px] font-bold text-slate-700">{index + 1}</span>{label}</li>)}</ol>
-            <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full w-1/4 rounded-full bg-orange-500" /></div>
+            <ol aria-label="Registration progress" className="flex min-w-0 flex-nowrap items-center justify-start gap-x-3 overflow-x-auto overscroll-x-contain whitespace-nowrap pb-1 sm:flex-wrap sm:overflow-visible sm:whitespace-normal sm:pb-0 sm:gap-x-4">{(['Personal Information', 'Waiver Agreement', 'Review', 'Checkout'] as const).map((label, index) => <li key={label} aria-current={index === 0 ? 'step' : undefined} className="flex shrink-0 items-center gap-2 whitespace-nowrap"><span className="inline-flex min-h-8 items-center gap-2"><span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${index === 0 ? 'bg-[var(--event-accent)] text-[var(--event-accent-foreground)]' : 'bg-slate-500 text-white'}`}>{index + 1}</span><span className={`text-xs leading-tight sm:text-sm ${index === 0 ? 'font-semibold text-slate-700' : 'font-normal text-slate-500'}`}>{label}</span></span>{index < 3 && <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />}</li>)}</ol>
+            <div role="progressbar" aria-label="Registration progress" aria-valuemin={1} aria-valuemax={4} aria-valuenow={1} className="relative mt-2 h-3.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full w-1/4 rounded-full bg-[var(--event-accent)]" /><span className="absolute inset-0 flex items-center justify-center text-[10px] font-medium leading-none text-slate-900">Step 1 of 4</span></div>
             {message === 'Loading registration details...' ? <div className="min-h-20 rounded-lg border border-slate-100 bg-slate-50 p-4" aria-busy="true">{showLoadingFeedback && <p role="status" className="text-center text-sm text-slate-500">Loading current categories and registration options…</p>}</div> : <div role="alert" className="rounded-xl border border-slate-200 bg-white p-5"><p className="text-sm text-slate-700">{message}{registrationReference && <> Reference: <strong>{registrationReference}</strong>.</>}</p><button type="button" onClick={() => { setMessage('Loading registration details...'); setLoadAttempt((attempt) => attempt + 1); }} className="mt-3 rounded-lg bg-[#0b2b5b] px-4 py-2 text-sm font-semibold text-white hover:bg-[#123b78]">Try again</button></div>}
           </section>
         </div>
@@ -908,7 +909,7 @@ export default function RegisterPage({
   const canReviewPayment = allWaiversAccepted && acceptPlatformTerms;
   const anyCategoryAvailable = data.categories.some((category) => ['open', 'closing_soon'].includes(category.registration_availability));
   const updateRegistrant = (id: string, changes: Partial<RegistrantDraft>) => setRegistrants((current) => current.map((registrant) => registrant.id === id ? { ...registrant, ...changes } : registrant));
-  const addRegistrant = () => setRegistrants((current) => current.length >= 10 ? current : [...current, blankRegistrant(crypto.randomUUID())]);
+  const addRegistrant = () => setRegistrants((current) => current.length >= 10 ? current : [...current, { ...blankRegistrant(crypto.randomUUID()), categoryId: data && data.categories.length === 1 && ['open', 'closing_soon'].includes(data.categories[0].registration_availability) ? data.categories[0].id : "" }]);
   const participantWaiverSections = [
     { title: "1. Voluntary Participation & Physical Fitness", content: `I voluntarily choose to participate in ${data.event.name}, organized by ${data.event.organizer_name}. I confirm that I am physically able to take part and will seek medical advice if I have concerns about my fitness or health.` },
     { title: "2. Assumption of Risk", content: "I understand that running and event activities involve inherent risks, including falls, collisions, traffic, uneven surfaces, weather, heat, dehydration, illness, and other physical injury. I knowingly accept these inherent risks and will stop if I feel unwell or unsafe." },
@@ -938,6 +939,8 @@ export default function RegisterPage({
           zoom={data.event.banner_zoom}
           appearanceSettings={data.event.appearance_settings}
           onThemeChange={setBannerTheme}
+          coverOnMobile
+          forceCover={Boolean(data.event.banner_url)}
           topLeftContent={
             <Link
               href={`/events/${params.eventId}`}
@@ -1118,7 +1121,7 @@ export default function RegisterPage({
               </div>
 
             </section>}
-            {step === 4 && <section aria-label="Checkout payment and order summary" className="mx-auto grid w-full max-w-5xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(280px,360px)]">
+            {step === 4 && <section aria-label="Checkout payment and order summary" className="mx-auto grid w-full max-w-6xl items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
               <div className="space-y-4">
                 <section aria-labelledby="secure-payment-heading" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                   <h3 id="secure-payment-heading" className="font-bold text-[#071b41]">Choose a payment method</h3>
@@ -1192,14 +1195,18 @@ export default function RegisterPage({
                 })}
                 {registrationSaved && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950"><p className="font-bold">Registration details saved</p><p>{message}</p>{registrationReference && <p className="mt-1">Reference: <strong>{registrationReference}</strong></p>}</div>}
               </div>
-              <aside aria-label="Order summary" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-6">
-                <h3 className="border-b border-slate-200 pb-3 text-xl font-extrabold text-[#071b41]">Order summary</h3>
-                <div className="flex items-center gap-3 border-b border-slate-100 py-3">
-                  {data.event.banner_url && <div className="relative h-14 w-20 shrink-0 overflow-hidden rounded-md bg-slate-100"><Image src={data.event.banner_url} alt="" fill sizes="80px" unoptimized className="object-cover" /></div>}
-                  <div className="min-w-0"><p className="line-clamp-2 text-sm font-bold text-[#071b41]">{data.event.name}</p><p className="mt-1 text-xs text-slate-500">{manilaEventDate(data.event.event_date)}</p></div>
+              <aside aria-label="Order summary" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm lg:sticky lg:top-6">
+                <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-4 sm:px-5">
+                  <h3 className="text-xl font-extrabold text-[#071b41]">Order summary</h3>
+                  <span className="shrink-0 rounded border border-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">{registrants.length} {registrants.length === 1 ? "participant" : "participants"}</span>
                 </div>
-                <div className="space-y-3 py-4 text-sm text-slate-700">
-                  {registrationSummaryLines.map((line) => <div key={`${line.categoryId}-${line.unitPrice}`} className="flex items-start justify-between gap-3">
+                <div className="px-4 pb-2 pt-3 sm:px-5">
+                  <p className="line-clamp-1 text-sm font-semibold text-[#071b41]">{data.event.name}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{manilaEventDate(data.event.event_date)}</p>
+                </div>
+                <div className="space-y-2 px-4 pb-4 pt-2 text-sm text-slate-700 sm:px-5">
+                  {registrationSummaryLines.map((line) => <div key={`${line.categoryId}-${line.unitPrice}`} className="flex items-center gap-3 rounded-lg border border-slate-100 p-2.5">
+                    {data.event.banner_url && <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-md bg-slate-100"><Image src={data.event.banner_url} alt="" fill sizes="56px" unoptimized className="object-cover" /></div>}
                     <div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">{line.name}</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{line.participantCount} {line.participantCount === 1 ? "participant" : "participants"} × {peso(line.unitPrice)}</p></div>
                     <span className="shrink-0 whitespace-nowrap text-right font-semibold tabular-nums text-slate-900">{peso(line.unitPrice * line.participantCount)}</span>
                   </div>)}
@@ -1216,24 +1223,20 @@ export default function RegisterPage({
                       {merchandiseChoices.map((item) => <div key={item.id} className="flex items-start justify-between gap-3"><span className="min-w-0 flex-1">{item.name} × {registrant.merchandiseSelections[item.id].quantity}</span><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(item.unit_price * registrant.merchandiseSelections[item.id].quantity)}</span></div>)}
                     </Fragment>;
                   })}
-                  {serviceFee > 0 && <div className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3"><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">RaceDeck Service Fee</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{peso(serviceFee / paidParticipantCount)} × {paidParticipantCount} {paidParticipantCount === 1 ? "participant" : "participants"}</p></div><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(serviceFee)}</span></div>}
-                  <div className="flex items-start justify-between gap-3 border-t border-slate-100 pt-3"><div className="min-w-0 flex-1"><p className="font-semibold text-slate-800">Payment Processing Fee</p><p className="mt-0.5 text-xs leading-4 text-slate-500">{selectedProcessingFeeEstimate?.includedInParticipantTotal
-                    ? `Estimated ${PAYMENT_METHOD_OPTIONS.find((method) => method.id === activePaymentMethod)?.label} fee, including applicable VAT. Final provider charges may vary slightly.`
-                    : data.available_payment_methods.length === 0
-                      ? "The fee will be shown once online payments are available."
-                      : "No processing fee is added for this method."}</p></div><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(selectedProcessingFeeEstimate?.includedInParticipantTotal ? selectedProcessingFeeCents / 100 : 0)}</span></div>
-                  <p className="-mt-1 text-xs leading-5 text-slate-500">Processing fees may vary depending on the selected payment method.</p>
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3 font-semibold text-slate-800"><span>Registration subtotal</span><span className="shrink-0 whitespace-nowrap tabular-nums">{peso(registrationSubtotal)}</span></div>
+                  {serviceFee > 0 && <div className="flex items-center justify-between gap-3 pt-1"><span className="font-medium text-slate-700">RaceDeck Service Fee</span><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(serviceFee)}</span></div>}
+                  <div className="flex items-center justify-between gap-3 pt-1"><span className="font-medium text-slate-700">Payment Processing Fee</span><span className="shrink-0 whitespace-nowrap text-right font-medium tabular-nums text-slate-900">{peso(selectedProcessingFeeEstimate?.includedInParticipantTotal ? selectedProcessingFeeCents / 100 : 0)}</span></div>
                 </div>
-                <section aria-labelledby="promo-code-heading" className="border-t border-slate-200 py-4">
+                <section aria-labelledby="promo-code-heading" className="border-t border-slate-100 px-4 py-4 sm:px-5">
                   <label id="promo-code-heading" htmlFor="registration-promo-code" className="sr-only">Promo code</label>
                   <div className="flex gap-2"><input id="registration-promo-code" value={promoCode} onChange={(event) => { setPromoCode(event.target.value.toUpperCase()); setPromoStatus(""); }} maxLength={64} autoComplete="off" placeholder="Promo code" className="h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[var(--event-accent)] focus:ring-2 focus:ring-blue-100" /><button type="button" onClick={() => setPromoStatus(promoCode.trim() ? "This code will be checked when secure checkout starts." : "Enter a promo code first.")} className="h-11 shrink-0 rounded-lg border border-[var(--event-accent)] px-4 text-sm font-semibold text-[var(--event-accent-text)] transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)]">Apply</button></div>
                   {promoStatus && <p role="status" className="mt-2 text-xs leading-5 text-slate-500">{promoStatus}</p>}
                 </section>
-                <div className="flex items-center justify-between gap-3 border-t border-slate-200 py-4 text-xl font-extrabold text-[#071b41]"><span>Total payable</span><span className="shrink-0 whitespace-nowrap text-right tabular-nums text-[var(--event-accent-text)]">{peso(selectedTotal)}</span></div>
-                {hasPendingPromo && <p className="-mt-3 text-xs leading-5 text-slate-500">The promo code will be validated in secure checkout; the displayed total is before any verified discount.</p>}
-                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="hidden min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:inline-flex">{busy ? "Preparing secure checkout..." : "Checkout"}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>}
+                <div className="mx-4 mb-3 flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-4 text-lg font-extrabold text-[#071b41] sm:mx-5 sm:px-4"><span>Total payable</span><span className="shrink-0 whitespace-nowrap text-right tabular-nums text-[var(--event-accent-text)]">{peso(selectedTotal)}</span></div>
+                {hasPendingPromo && <p className="mx-4 mb-3 text-xs leading-5 text-slate-500 sm:mx-5">The promo code will be validated in secure checkout; the displayed total is before any verified discount.</p>}
+                {!registrationSaved && <button type="submit" disabled={busy || !selectedCategoriesAvailable || !canReviewPayment || !data.available_payment_methods.includes(activePaymentMethod)} className="hidden mx-4 min-h-12 w-[calc(100%-2rem)] items-center justify-center gap-2 rounded-lg bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)] shadow-sm transition hover:bg-[var(--event-accent-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--event-accent-focus)] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600 sm:inline-flex">{busy ? "Preparing secure checkout..." : "Checkout"}<ChevronRight className="h-5 w-5" aria-hidden="true" /></button>}
                 {data.available_payment_methods.length > 0 && <p className="mt-2 hidden text-center text-xs text-slate-500 sm:block">Secure payment powered by PayMongo</p>}
-                <button type="button" onClick={() => { setStep(3); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} disabled={busy || registrationSaved} className="mt-3 min-h-9 w-full text-center text-sm font-semibold text-[var(--event-accent-text)] transition hover:underline disabled:cursor-not-allowed disabled:opacity-50">← Back to review</button>
+                <button type="button" onClick={() => { setStep(3); setMessage(""); window.scrollTo({ top: 0, behavior: "smooth" }); }} disabled={busy || registrationSaved} className="mx-4 mt-3 min-h-9 w-[calc(100%-2rem)] sm:mx-5 sm:w-[calc(100%-2.5rem)] text-center text-sm font-semibold text-[var(--event-accent-text)] transition hover:underline disabled:cursor-not-allowed disabled:opacity-50">← Back to review</button>
               </aside>
             </section>}
             {step === 4 && !registrationSaved && <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-4 pt-3 shadow-[0_-8px_24px_rgba(15,23,42,0.12)] backdrop-blur sm:hidden" style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))" }}>

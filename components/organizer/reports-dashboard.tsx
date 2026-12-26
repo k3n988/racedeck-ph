@@ -238,10 +238,10 @@ export default function ReportsDashboard({ initialEventId, initialFrom, initialT
   }, [exportCsv, exporting, loading, payload, refreshReports, setActions]);
 
   useEffect(() => {
-    const fieldClass = 'block h-16 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium normal-case tracking-normal text-slate-800 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100';
+    const fieldClass = 'block h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium normal-case tracking-normal text-slate-800 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-100';
     setReportsControls(<div className="flex min-w-0 flex-wrap items-center justify-end gap-2" aria-label="Report filters">
-      <select aria-label="Event filter" value={eventId} onChange={(event) => setEventId(event.target.value)} className={`h-16 w-[220px] max-w-full ${fieldClass}`}><option value="">All events</option>{(payload?.events ?? []).map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select>
-      <div className="flex h-16 w-[220px] min-w-0 max-w-full flex-wrap items-center gap-2 rounded-lg border border-slate-300 bg-white p-1">
+      <select aria-label="Event filter" value={eventId} onChange={(event) => setEventId(event.target.value)} className={`w-[220px] max-w-full ${fieldClass}`}><option value="">All events</option>{(payload?.events ?? []).map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select>
+      <div className="flex h-10 w-[220px] min-w-0 max-w-full flex-wrap items-center gap-2 rounded-lg border border-slate-300 bg-white p-1">
         <CalendarDays aria-hidden="true" size={16} className="ml-2 shrink-0 text-slate-500" />
         <select aria-label="Reporting period" value={period} onChange={(event) => selectPeriod(event.target.value)} className="h-full min-w-[142px] bg-transparent px-2 text-sm font-medium text-slate-800 outline-none focus-visible:ring-2 focus-visible:ring-orange-200">
           <option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="month">This month</option><option value="3m">Last 3 months</option><option value="12m">Last 12 months</option><option value="all">All time</option><option value="custom">Custom range</option>

@@ -250,6 +250,7 @@ await upsert(supabase, 'QA event', 'events', [{
   created_by: accountUsers.ORGANIZER.id,
   name: 'RaceDeck Local QA Night Run',
   slug: 'racedeck-local-qa-night-run',
+  banner_url: null,
   description: 'A synthetic completed event for local browser QA. No real registrations, payments, or mail are used.',
   event_date: '2026-11-28',
   start_time: '06:00:00',
