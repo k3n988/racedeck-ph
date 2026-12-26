@@ -25,7 +25,7 @@ create or replace function public.consume_registration_checkout_quota(
 )
 returns integer
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
@@ -40,10 +40,10 @@ declare
 begin
   if p_client_key is null or p_client_key !~ '^[0-9a-f]{64}$'
      or p_event_id is null
-     or p_event_max < 1 or p_event_max > 1000
-     or p_event_window_seconds < 1 or p_event_window_seconds > 86400
-     or p_client_max < 1 or p_client_max > 5000
-     or p_client_window_seconds < 1 or p_client_window_seconds > 86400 then
+     or p_event_max is null or p_event_max < 1 or p_event_max > 1000
+     or p_event_window_seconds is null or p_event_window_seconds < 1 or p_event_window_seconds > 86400
+     or p_client_max is null or p_client_max < 1 or p_client_max > 5000
+     or p_client_window_seconds is null or p_client_window_seconds < 1 or p_client_window_seconds > 86400 then
     raise exception 'Invalid registration checkout quota request';
   end if;
 

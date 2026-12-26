@@ -123,7 +123,7 @@ test.describe('organizer event publishing', () => {
       await expect(adminPage.getByRole('region', { name: 'Automatic approval validation' })).toContainText('7/7 complete');
       await adminPage.getByRole('button', { name: 'Approve event' }).click();
       await adminPage.getByRole('button', { name: 'Confirm decision' }).click();
-      await expect(adminPage.getByText('Decision saved: approved. The organizer can see this result.')).toBeVisible();
+      await expect(adminPage.getByText('Approved. The organizer can now publish this event; approval alone does not make it public.')).toBeVisible();
 
       await page.goto(`/organizer/events/${createdEventId}`);
       await expect(page.getByRole('button', { name: 'Publish event' })).toBeEnabled({ timeout: 30_000 });

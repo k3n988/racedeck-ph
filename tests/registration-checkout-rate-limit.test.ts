@@ -6,8 +6,23 @@ describe('registration checkout request guards', () => {
 
   it('uses the platform supplied client IP in production and ignores client forwarding headers', () => {
     vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('RACEDECK_QA_MODE', '');
     expect(getTrustedCheckoutClientIp(new Request('https://racedeck.test', { headers: { 'x-forwarded-for': 'spoofed' } }))).toBeNull();
     expect(getTrustedCheckoutClientIp(new Request('https://racedeck.test', { headers: { 'x-vercel-forwarded-for': '198.51.100.8' } }))).toBe('198.51.100.8');
+  });
+
+  it('uses a deterministic local client key in isolated production-mode QA without Vercel headers', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('RACEDECK_QA_MODE', '1');
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://127.0.0.1:3101');
+    expect(getTrustedCheckoutClientIp(new Request('http://127.0.0.1:3101'))).toBe('local-development-client');
+  });
+
+  it('keeps production fail-closed when the QA flag is set outside a loopback runtime', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('RACEDECK_QA_MODE', '1');
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://racedeck.example');
+    expect(getTrustedCheckoutClientIp(new Request('https://racedeck.example', { headers: { 'x-forwarded-for': 'spoofed' } }))).toBeNull();
   });
 
   it('hashes client IP values before storing rate-limit keys', () => {

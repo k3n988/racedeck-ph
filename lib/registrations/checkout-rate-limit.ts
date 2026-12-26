@@ -9,7 +9,22 @@ export const REGISTRATION_CHECKOUT_LIMITS = {
 export function getTrustedCheckoutClientIp(request: Request): string | null {
   const vercelIp = request.headers.get('x-vercel-forwarded-for')?.trim();
   if (vercelIp && vercelIp.length <= 128) return vercelIp;
-  if (process.env.NODE_ENV !== 'production') {
+  // Isolated QA runs use a production Next.js build but never sit behind
+  // Vercel's edge proxy, so they need the same deterministic local fallback
+  // as development. Require both configured and incoming URLs to be loopback
+  // so a mis-set QA flag cannot trust spoofable forwarding headers in prod.
+  const isLoopback = (hostname: string) => ['127.0.0.1', 'localhost', '[::1]'].includes(hostname);
+  let isLoopbackQaRuntime = false;
+  if (process.env.RACEDECK_QA_MODE === '1') {
+    try {
+      const configuredSite = new URL(process.env.NEXT_PUBLIC_SITE_URL ?? '');
+      const requestUrl = new URL(request.url);
+      isLoopbackQaRuntime = configuredSite.protocol === 'http:' && isLoopback(configuredSite.hostname) && requestUrl.protocol === 'http:' && isLoopback(requestUrl.hostname);
+    } catch {
+      isLoopbackQaRuntime = false;
+    }
+  }
+  if (process.env.NODE_ENV !== 'production' || isLoopbackQaRuntime) {
     const localIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip')?.trim();
     if (localIp && localIp.length <= 128) return localIp;
     return 'local-development-client';
