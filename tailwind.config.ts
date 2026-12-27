@@ -8,6 +8,9 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      borderRadius: {
+        control: "var(--radius-control)",
+      },
       colors: {
         background: "var(--background)",
         foreground: "var(--foreground)",

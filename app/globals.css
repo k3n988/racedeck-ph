@@ -21,6 +21,7 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --radius-control: 4px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -37,6 +38,15 @@ body {
 }
 
 @layer utilities {
+  /* Shared shape for native text-like form controls. The selector specificity
+     keeps the form token consistent even where a field has legacy rounded-* classes. */
+  input:not([type="checkbox" i]):not([type="radio" i]):not([type="range" i]):not([type="color" i]):not([type="hidden" i]):not([type="button" i]):not([type="submit" i]):not([type="reset" i]):not([type="image" i]),
+  select,
+  textarea,
+  [role="combobox"] {
+    border-radius: var(--radius-control);
+  }
+
   .text-balance {
     text-wrap: balance;
   }
