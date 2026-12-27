@@ -9,6 +9,7 @@ import { ContentEditor } from '@/components/organizer/content-editor';
 import { bannerFrameStyle } from '@/lib/events/banner-frame';
 import { splitEventDescription } from '@/lib/events/event-description';
 import { EventBanner, resolveAppearanceBackground, resolveAppearanceForeground } from '@/components/public/event-banner';
+import { PublicSiteHeader } from '@/components/public/public-site-header';
 import { prefetchPublicRegistrationInfo } from '@/lib/public/registration-info-cache';
 import { eventAccentCssVariables, resolveEventAccent, type EventTheme } from '@/lib/public/event-theme';
 
@@ -137,30 +138,34 @@ function XIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true" className=
 function safeSocialUrl(value: string | undefined) { if (!value) return null; try { const url = new URL(value); return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null; } catch { return null; } }
 function safePhoneHref(value: string | undefined) { const phone = value?.trim(); return phone && /^\+?[\d\s().-]{7,20}$/.test(phone) ? `tel:${phone.replace(/[^\d+]/g, '')}` : null; }
 
-export function EventDetailsClient({ event, appearanceOverride, previewDevice, onThemeChange }: { event: PublicEventDetails; appearanceOverride?: unknown; previewDevice?: 'desktop' | 'mobile'; onThemeChange?: (theme: EventTheme | null) => void }) {
+export function EventDetailsClient({ event, appearanceOverride, previewDevice, showPublicHeader = false, onThemeChange }: { event: PublicEventDetails; appearanceOverride?: unknown; previewDevice?: 'desktop' | 'mobile'; showPublicHeader?: boolean; onThemeChange?: (theme: EventTheme | null) => void }) {
   const [bannerTheme, setBannerTheme] = useState<EventTheme | null>(null);
   const handleBannerThemeChange = useCallback((theme: EventTheme | null) => {
     setBannerTheme(theme);
     onThemeChange?.(theme);
   }, [onThemeChange]);
-  const [tab, setTab] = useState<Tab>(() => {
-    const pages = event.content_pages ?? [];
-    const firstVisible = [...pages].filter((page) => page.visible && page.type === 'system').sort((left, right) => left.display_order - right.display_order)[0]
-      ?? [...pages].filter((page) => page.visible).sort((left, right) => left.display_order - right.display_order)[0];
-    if (!firstVisible) return 'details';
-    return firstVisible.id === 'event-details' ? 'details' : firstVisible.id === 'race-mechanics' ? 'mechanics' : firstVisible.id;
-  });
+  const [tab, setTab] = useState<Tab>('details');
   const tabs = useMemo(() => {
     const pages = event.content_pages ?? [];
     const pageById = new Map(pages.map((page) => [page.id, page]));
+    const legacySections = splitContent(event.description);
     const system = [
-      { id: 'details', name: 'Event Details', pageId: 'event-details' },
-      { id: 'mechanics', name: 'Race Mechanics', pageId: 'race-mechanics' },
-      { id: 'faqs', name: 'FAQs', pageId: 'faqs' },
-    ].filter((item) => pageById.get(item.pageId)?.visible !== false);
+      { id: 'details', name: 'Event Details', pageId: 'event-details', legacyContent: '' },
+      { id: 'mechanics', name: 'Race Mechanics', pageId: 'race-mechanics', legacyContent: legacySections.mechanics },
+      { id: 'faqs', name: 'FAQs', pageId: 'faqs', legacyContent: legacySections.faqs },
+    ].filter((item) => {
+      if (item.id === 'details') return pageById.get(item.pageId)?.visible !== false;
+      const page = pageById.get(item.pageId);
+      return page
+        ? page.visible && hasRichContent(page.content)
+        : hasRichContent(item.legacyContent ?? '');
+    });
     const custom = pages.filter((page) => page.type === 'custom' && page.visible).map((page) => ({ id: page.id, name: page.title }));
     return [...system, ...custom];
-  }, [event.content_pages]);
+  }, [event.content_pages, event.description]);
+  useEffect(() => {
+    if (!tabs.some((item) => item.id === tab)) setTab(tabs[0]?.id ?? 'details');
+  }, [tab, tabs]);
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, currentIndex: number) {
     let nextIndex: number | null = null;
     if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
@@ -190,11 +195,12 @@ export function EventDetailsClient({ event, appearanceOverride, previewDevice, o
   const accent = resolveEventAccent(activeAppearance, bannerTheme);
   const previewColumns = previewDevice === 'mobile' ? 'grid-cols-1' : previewDevice === 'desktop' ? 'grid-cols-[330px_minmax(0,1fr)]' : 'lg:grid-cols-[330px_minmax(0,1fr)]';
   return <main className={`${previewDevice ? 'min-h-full' : 'min-h-screen'} px-0 py-0 transition-colors`} style={{ ...eventAccentCssVariables(accent), background: resolveAppearanceBackground(activeAppearance, bannerTheme), color: resolveAppearanceForeground(activeAppearance, bannerTheme) }}>
+    {showPublicHeader && <PublicSiteHeader />}
     <EventBanner variant={previewDevice ? 'contained' : 'full'} bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={activeAppearance} onThemeChange={handleBannerThemeChange} coverOnMobile={!previewDevice} forceCover={previewDevice === 'mobile' || Boolean(event.banner_url)} />
     <div className="mx-auto w-full max-w-screen-xl px-4 py-3 sm:px-6 sm:py-4 lg:px-8"><div className={`grid items-start gap-3 xl:gap-5 ${previewColumns}`}>
     <aside className="contents lg:sticky lg:top-6 lg:block lg:space-y-3"><div className="order-1 overflow-hidden rounded border border-slate-200 bg-white shadow-sm">
       <section className="overflow-hidden bg-white"><div className="relative mx-auto mt-3 h-24 w-24 overflow-hidden rounded-full bg-slate-50"><EventLogo event={event} /></div><div className="space-y-2 p-4"><h1 style={{ color: 'var(--event-accent-text)' }} className="text-xl font-bold leading-tight">{event.name}</h1>{event.tagline && event.tagline !== event.name && <p className="line-clamp-3 text-sm leading-5 italic text-slate-600">{event.tagline}</p>}<p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><CalendarDays aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span>{dateFormat(event.event_date)}</span></p><p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span className="line-clamp-2 min-w-0 break-words">{event.venue ?? event.address ?? 'Location to be announced'}</span></p><div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Race Categories</p><div className="mt-2 flex flex-wrap gap-1.5">{event.categories.map((category) => <span key={category.id} style={{ borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' }} className="rounded-full border px-2.5 py-1 text-xs font-bold text-[#071b41]">{category.distance_km !== null ? `${category.distance_km}K` : category.name}</span>)}</div></div>{socialLinks.length > 0 && <div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Contact &amp; Follow</p><div className="mt-2 flex flex-wrap items-center gap-2">{socialLinks.map((item) => <a key={item.key} href={item.href} target={item.key === 'phone' ? undefined : '_blank'} rel={item.key === 'phone' ? undefined : 'noopener noreferrer'} className={`grid h-9 w-9 place-items-center rounded-full text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 ${item.className}`} aria-label={item.label}>{item.icon}</a>)}</div></div>}</div></section>
-      <section className="border-t border-slate-100 bg-white p-2">{eventIsPast ? <Link href={resultsHref} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)]">View Results</Link> : canRegister ? <Link href={registerHref} prefetch onPointerEnter={() => prefetchPublicRegistrationInfo(event.slug)} onFocus={() => prefetchPublicRegistrationInfo(event.slug)} onTouchStart={() => prefetchPublicRegistrationInfo(event.slug)} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--event-accent-focus)]">Register Now</Link> : <><span className="block rounded-lg bg-slate-200 px-4 py-2.5 text-center text-sm font-bold text-slate-500">Registration unavailable</span><p className="mt-2 text-center text-xs leading-5 text-slate-600">{registrationMessage(event)}</p></>}</section>
+      <section className="border-t border-slate-100 bg-white p-2">{eventIsPast ? (previewDevice ? <span className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)]">View Results</span> : <Link href={resultsHref} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)]">View Results</Link>) : canRegister ? (previewDevice ? <span className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)]">Register Now</span> : <Link href={registerHref} prefetch onPointerEnter={() => prefetchPublicRegistrationInfo(event.slug)} onFocus={() => prefetchPublicRegistrationInfo(event.slug)} onTouchStart={() => prefetchPublicRegistrationInfo(event.slug)} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--event-accent-focus)]">Register Now</Link>) : <><span className="block rounded-lg bg-slate-200 px-4 py-2.5 text-center text-sm font-bold text-slate-500">Registration unavailable</span><p className="mt-2 text-center text-xs leading-5 text-slate-600">{registrationMessage(event)}</p></>}</section>
       </div>
       {event.e_certificates_available && <section className="order-2 rounded-xl border border-orange-100 bg-white p-4 shadow-sm"><h2 className="text-xs font-bold uppercase tracking-wider text-[#071b41]">E-certificates</h2><p className="mt-1 text-xs leading-5 text-slate-600">Eligible participants may receive a digital certificate after the event. Certificates are not guaranteed for every registration.</p></section>}
       <section aria-labelledby="event-partners-title" className="order-4 rounded border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:order-none">

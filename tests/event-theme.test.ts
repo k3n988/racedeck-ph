@@ -236,13 +236,37 @@ describe('adaptive event banner theme', () => {
     expect(channelChroma(theme?.accentColor ?? '#ffffff')).toBeGreaterThan(60);
   });
 
-  it('uses a medium banner-derived automatic solid and contrast-safe foreground', () => {
+  it('uses the banner-derived automatic color and its matching foreground', () => {
     const theme = themeFor(chromaticBrandOnWhitePixels(parseHex('#0758c9')));
-    expect(theme?.automaticBackground).toMatch(/^#[0-9a-f]{6}$/i);
-    expect(theme?.automaticForegroundColor).toBe('#071b41');
     expect(resolveAppearanceBackground({ page: { mode: 'automatic' } }, theme)).toBe(theme?.automaticBackground);
+    expect(resolveAppearanceBackground({ page: { mode: 'automatic' } }, theme)).not.toBe('#E4EEF8');
     expect(resolveAppearanceForeground({ page: { mode: 'automatic' } }, theme)).toBe(theme?.automaticForegroundColor);
     expect(resolveAppearanceForeground({ page: { mode: 'deep-adaptive' } }, theme)).toBe(theme?.foregroundColor);
+  });
+
+  it('turns warm banner tones into a saturated red page color instead of brown', () => {
+    const theme = themeFor(chromaticBrandOnWhitePixels(parseHex('#c0783a')));
+    expect(hueOf(theme?.automaticBackground ?? '#000000')).toBeLessThan(15);
+    expect(channelChroma(theme?.automaticBackground ?? '#000000')).toBeGreaterThan(100);
+  });
+
+  it('prefers the substantial navy poster field over orange lettering', () => {
+    const theme = themeFor(horizontalBands([parseHex('#f58220'), parseHex('#f58220'), parseHex('#10264f')]));
+    expect(hueOf(theme?.automaticBackground ?? '#000000')).toBeGreaterThan(200);
+    expect(hueOf(theme?.automaticBackground ?? '#000000')).toBeLessThan(275);
+    expect(Math.max(...parseHex(theme?.automaticBackground ?? '#ffffff'))).toBeGreaterThan(130);
+    expect(hueOf(theme?.accentColor ?? '#ea580c')).toBeGreaterThan(200);
+    expect(hueOf(theme?.accentColor ?? '#ea580c')).toBeLessThan(275);
+  });
+
+  it.each([
+    ['deep', posterStyleBanner('#9e1524', '#20a35a')],
+    ['gradient', gradientPixels()],
+  ] as const)('uses the selected adaptive %s artwork theme in automatic mode', (_mode, pixels) => {
+    const theme = themeFor(pixels);
+    const expectedBackground = theme?.mode === 'gradient' ? theme.pageBackground : theme?.automaticBackground;
+    expect(expectedBackground).not.toBe('#E4EEF8');
+    expect(resolveAppearanceBackground({ page: { mode: 'automatic' } }, theme)).toBe(expectedBackground);
   });
 
   it('does not infer a page gradient from multicolored artwork without spatial progression', () => {

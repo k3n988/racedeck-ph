@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireOrganizerPermission } from '@/lib/auth/organizer-access';
+import { membershipHasPermission } from '@/lib/auth/permissions';
 import type { Database } from '@/types/database.types';
 
 export const dynamic = 'force-dynamic';
@@ -45,7 +46,10 @@ export async function GET(_request: Request, { params }: { params: { eventId: st
     }, { status: 500 });
   }
   if (!data) return NextResponse.json({ error: 'Event not found.' }, { status: 404 });
-  return NextResponse.json({ settings: data.appearance_settings ?? {} }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({
+    settings: data.appearance_settings ?? {},
+    can_manage: membershipHasPermission(access.membership, 'manage_events', params.eventId),
+  }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function PUT(request: Request, { params }: { params: { eventId: string } }) {

@@ -32,7 +32,7 @@ export function bannerForegroundFitClass(posterFallback: boolean) {
     : 'h-full max-h-full w-auto max-w-full object-contain';
 }
 
-/** Automatic landscape banners use the full fixed-height hero; manual extension choices keep the contained foreground. */
+/** Keep the full banner artwork visible in automatic mode; manual modes already use the contained foreground. */
 export function shouldCoverAutomaticBanner(settings: unknown, posterFallback: boolean) {
   const mode = settings && typeof settings === 'object'
     ? (settings as { banner?: { mode?: string } }).banner?.mode
@@ -98,15 +98,19 @@ export function resolveAppearanceBackground(settings: unknown, theme: EventTheme
     return `linear-gradient(135deg, ${adaptiveSolid}, ${adaptiveDeep})`;
   }
   if (page?.mode === 'solid-adaptive') return adaptiveSolid;
+  // Automatic uses the strongest banner color; coherent banner gradients
+  // keep their full palette instead of collapsing to a single stop.
+  if (theme?.mode === 'gradient' && theme.pageBackground.startsWith('linear-gradient(')) return theme.pageBackground;
   return theme?.automaticBackground ?? fallbackBackground;
 }
 
-/** Keep the automatic solid surface readable without changing manual themes. */
+/** Keep the automatic page text readable against the extracted banner color. */
 export function resolveAppearanceForeground(settings: unknown, theme: EventTheme | null) {
   const page = settings && typeof settings === 'object'
     ? (settings as { page?: { mode?: string } }).page
     : undefined;
   const isAutomatic = !page?.mode || page.mode === 'automatic';
+  if (isAutomatic && theme?.mode === 'gradient') return theme.foregroundColor;
   return (isAutomatic ? theme?.automaticForegroundColor : theme?.foregroundColor) ?? '#071b41';
 }
 
@@ -130,6 +134,7 @@ export function EventBanner({
   // are applied in the effect below before starting any new image analysis.
   const [theme, setTheme] = useState<EventTheme | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number | null>(null);
   const [fillsViewport, setFillsViewport] = useState(false);
   const [failedBannerUrl, setFailedBannerUrl] = useState<string | null>(null);
   const [loadedBannerUrl, setLoadedBannerUrl] = useState<string | null>(null);
@@ -170,7 +175,12 @@ export function EventBanner({
 
   useEffect(() => {
     const syncViewportWidth = () => setViewportWidth(document.documentElement.clientWidth);
+    const syncContainerWidth = () => {
+      const width = sectionRef.current?.getBoundingClientRect().width;
+      if (width && width > 0) setContainerWidth(Math.round(width));
+    };
     syncViewportWidth();
+    syncContainerWidth();
     window.addEventListener('resize', syncViewportWidth);
     const cachedThemeResult = bannerUrl ? getCachedEventBannerTheme(bannerUrl) : undefined;
     const hasResolvedTheme = cachedThemeResult !== undefined;
@@ -207,7 +217,10 @@ export function EventBanner({
         onAccentChange?.(result?.accentColor ?? null);
       });
     }
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateImageFit);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      if (variant === 'contained') syncContainerWidth();
+      updateImageFit();
+    });
     if (sectionRef.current) observer?.observe(sectionRef.current);
     if (imageRef.current) observer?.observe(imageRef.current);
     updateImageFit();
@@ -236,10 +249,13 @@ export function EventBanner({
   const sectionClass = variant === 'full'
     ? 'relative isolate left-1/2 w-screen max-w-[100vw] -translate-x-1/2 overflow-hidden'
     : 'relative isolate w-full overflow-hidden';
-  const heroWidth = viewportWidth ?? 1280;
-  const heroAspectRatio = eventBannerAspectRatioForWidth(heroWidth);
+  const heroWidth = (variant === 'contained' ? containerWidth : viewportWidth) ?? viewportWidth ?? 1280;
+  const publicHeroAspectRatio = eventBannerAspectRatioForWidth(EVENT_BANNER_MAX_WIDTH);
+  const publicHeroHeight = eventBannerHeightForWidth(EVENT_BANNER_MAX_WIDTH);
+  const containedHeroWidth = Math.min(heroWidth, EVENT_BANNER_MAX_WIDTH);
+  const containedHeroHeight = Math.max(144, Math.min(publicHeroHeight, containedHeroWidth / publicHeroAspectRatio));
   const frameAspectStyle = variant === 'contained'
-    ? { aspectRatio: String(heroAspectRatio) }
+    ? { height: `${containedHeroHeight}px` }
     : { height: `${eventBannerHeightForWidth(heroWidth)}px` };
 
   return (

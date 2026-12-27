@@ -1,42 +1,201 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Monitor, Smartphone } from 'lucide-react';
-import type { PublicEventDetails } from '@/lib/public/events';
-import { ContentEditor } from '@/components/organizer/content-editor';
-import { EventBanner, resolveAppearanceBackground, resolveAppearanceForeground } from '@/components/public/event-banner';
+import type { PublicEventDetails, PublicRegistrationEventShell } from '@/lib/public/events';
+import { parseEventSocialLinks } from '@/lib/events/event-social-links';
+import { resolveAppearanceBackground, resolveAppearanceForeground } from '@/components/public/event-banner';
 import { EventDetailsClient } from '@/app/(public)/events/[eventId]/event-details-client';
-import { eventAccentCssVariables, RACEDECK_DEFAULT_ACCENT, resolveEventAccent, type EventTheme } from '@/lib/public/event-theme';
+import RegisterClient, { type RegistrationPreviewData } from '@/app/(public)/events/[eventId]/register/register-client';
+import { RACEDECK_DEFAULT_ACCENT, resolveEventAccent, type EventTheme } from '@/lib/public/event-theme';
+import { DEFAULT_PERSONAL_INFORMATION_FIELDS } from '@/lib/registration-form/personal-information-fields';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
-type Event = { id: string; name: string; description: string | null; event_date: string; start_time: string | null; venue: string | null; address: string | null; logo_url: string | null; banner_url: string | null; banner_position_x?: number | null; banner_position_y?: number | null; banner_zoom?: number | null; registration_availability: string; lifecycle_status: string; poster_fallback?: boolean; review_status: string; categories?: Array<{ id: string; name: string; distance_km: number | null }> };
-type Tab = string;
+type PreviewCategory = { id: string; name: string; distance_km: number | null; category_group_name?: string | null; registration_fee?: number; regular_registration_fee?: number; early_bird_fee?: number | null; early_bird_deadline?: string | null; registration_opens_at?: string | null; registration_closes_at?: string | null; registration_availability?: string; availability_reason?: string; max_slots?: number | null; confirmed_count?: number; gun_start_time?: string | null; cutoff_time?: string | null };
+type Event = { id: string; slug?: string; name: string; description: string | null; event_date: string; start_time: string | null; venue: string | null; address: string | null; logo_url: string | null; banner_url: string | null; banner_position_x?: number | null; banner_position_y?: number | null; banner_zoom?: number | null; registration_availability: string; registration_opens_at?: string | null; registration_closes_at?: string | null; assembly_time?: string | null; registration_personal_fields?: string[] | null; lifecycle_status: string; poster_fallback?: boolean; appearance_settings?: unknown; review_status: string; categories?: PreviewCategory[] };
 type PreviewPage = { id: string; title: string; type: 'system' | 'custom'; content: string; visible: boolean; display_order?: number };
 type Appearance = { version: 1; page: { mode: 'automatic'|'solid-adaptive'|'deep-adaptive'|'custom-solid'|'adaptive-gradient'|'custom-gradient'; color?: string; gradientStart?: string; gradientEnd?: string }; banner: { mode: 'automatic'|'blurred-image'|'solid-matching'|'deep-adaptive'|'adaptive-gradient'; color?: string }; accent: { mode: 'automatic'|'racedeck-default'|'custom'; color?: string } };
 const AUTO_APPEARANCE: Appearance = { version: 1, page: { mode: 'automatic' }, banner: { mode: 'automatic' }, accent: { mode: 'automatic' } };
-function splitContent(description: string | null) {
-  const source = description ?? '';
-  const markers = [
-    { key: 'mechanics' as const, pattern: /(?:^|\n)\s*Race Mechanics\s*\n/i },
-    { key: 'faqs' as const, pattern: /(?:^|\n)\s*(?:Frequently Asked Questions(?:\s*\(FAQs\))?|FAQs)\s*:?\s*\n/i },
-  ].map((marker) => ({ ...marker, match: marker.pattern.exec(source) }))
-    .filter((marker): marker is typeof marker & { match: RegExpExecArray } => marker.match !== null)
-    .sort((left, right) => left.match.index - right.match.index);
-  const sections: Record<'description' | 'mechanics' | 'faqs', string> = { description: '', mechanics: '', faqs: '' };
-  if (!markers.length) return { description: source.trim(), mechanics: '', faqs: '' };
-  sections.description = source.slice(0, markers[0].match.index).trim();
-  markers.forEach((marker, index) => {
-    const start = marker.match.index + marker.match[0].length;
-    sections[marker.key] = source.slice(start, markers[index + 1]?.match.index ?? source.length).trim();
+function buildDraftPublicEvent(
+  source: Record<string, unknown>,
+  categories: Array<Record<string, unknown>>,
+  contentPages: PreviewPage[],
+  contentImages: Array<{ id: string; image_url: string; display_order?: number }>,
+): PublicEventDetails {
+  const eventDate = typeof source.event_date === 'string' ? source.event_date : '';
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+  const lifecycleStatus = typeof source.lifecycle_status === 'string' ? source.lifecycle_status : null;
+  const eventPeriod = lifecycleStatus === 'completed' || (eventDate && eventDate < today)
+    ? 'past'
+    : lifecycleStatus === 'ongoing' ? 'ongoing' : 'upcoming';
+  const previewCategories = categories.map((category) => {
+    const registrationFee = Number(category.registration_fee ?? 0);
+    const maxSlots = category.max_slots == null ? null : Number(category.max_slots);
+    const confirmedCount = Number(category.confirmed_count ?? 0);
+    return {
+      id: String(category.id ?? ''),
+      name: String(category.name ?? ''),
+      distance_km: category.distance_km == null ? null : Number(category.distance_km),
+      registration_fee: registrationFee,
+      regular_registration_fee: registrationFee,
+      early_bird_fee: category.early_bird_fee == null ? null : Number(category.early_bird_fee),
+      early_bird_deadline: typeof category.early_bird_deadline === 'string' ? category.early_bird_deadline : null,
+      max_slots: maxSlots,
+      confirmed_count: confirmedCount,
+      available_slots: maxSlots == null ? null : Math.max(0, maxSlots - confirmedCount),
+      registration_availability: String(category.registration_availability ?? source.registration_availability ?? 'open'),
+      gun_start_time: typeof category.gun_start_time === 'string' ? category.gun_start_time : typeof source.gun_start_time === 'string' ? source.gun_start_time : null,
+      cutoff_time: typeof category.cutoff_time === 'string' ? category.cutoff_time : typeof source.cutoff_time === 'string' ? source.cutoff_time : null,
+    };
   });
-  return sections;
+  const registrationAvailability = typeof source.registration_availability === 'string' ? source.registration_availability : 'open';
+  return {
+    id: String(source.id ?? ''),
+    slug: String(source.slug ?? ''),
+    name: String(source.name ?? ''),
+    banner_url: typeof source.banner_url === 'string' ? source.banner_url : null,
+    banner_position_x: Number(source.banner_position_x ?? 50),
+    banner_position_y: Number(source.banner_position_y ?? 50),
+    banner_zoom: Number(source.banner_zoom ?? 1),
+    appearance_settings: source.appearance_settings,
+    event_date: eventDate,
+    venue: typeof source.venue === 'string' ? source.venue : null,
+    address: typeof source.address === 'string' ? source.address : null,
+    organizer: null,
+    social_links: parseEventSocialLinks(source.social_links).links,
+    distances: previewCategories.map((category) => category.distance_km).filter((distance): distance is number => distance !== null),
+    category_labels: previewCategories.map(({ name, distance_km }) => ({ name, distance_km })),
+    registration_availability: registrationAvailability,
+    registration_closes_at: typeof source.registration_closes_at === 'string' ? source.registration_closes_at : null,
+    starting_registration_fee: previewCategories.length ? Math.min(...previewCategories.map((category) => category.registration_fee)) : null,
+    registration_enabled: eventPeriod !== 'past' && !['closed', 'sold_out', 'not_yet_open'].includes(registrationAvailability),
+    event_status: lifecycleStatus,
+    results_available: false,
+    poster_fallback: Boolean(source.poster_fallback),
+    event_period: eventPeriod,
+    admin_fee_per_registration_cents: 3000,
+    e_certificates_available: Boolean(source.e_certificates_available),
+    description: typeof source.description === 'string' ? source.description : null,
+    tagline: typeof source.tagline === 'string' ? source.tagline : null,
+    logo_url: typeof source.logo_url === 'string' ? source.logo_url : null,
+    logo_position_x: Number(source.logo_position_x ?? 50),
+    logo_position_y: Number(source.logo_position_y ?? 50),
+    logo_zoom: Number(source.logo_zoom ?? 1),
+    start_time: typeof source.start_time === 'string' ? source.start_time : null,
+    registration_opens_at: typeof source.registration_opens_at === 'string' ? source.registration_opens_at : null,
+    assembly_time: typeof source.assembly_time === 'string' ? source.assembly_time : null,
+    gun_start_time: typeof source.gun_start_time === 'string' ? source.gun_start_time : null,
+    cutoff_time: typeof source.cutoff_time === 'string' ? source.cutoff_time : null,
+    overall_capacity: source.overall_capacity == null ? null : Number(source.overall_capacity),
+    categories: previewCategories,
+    schedules: [],
+    routes: [],
+    content_images: contentImages.map((image) => ({ id: image.id, image_url: image.image_url, display_order: image.display_order ?? 0 })),
+    content_pages: contentPages.map((page, index) => ({ id: page.id, title: page.title, type: page.type, content: page.content, visible: page.visible, display_order: page.display_order ?? index })),
+    kits: [],
+    partners: [],
+    partners_load_error: false,
+    organizer_details: null,
+  };
 }
-const hasRichContent = (value: string) => Boolean(value.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim() || /<(img|table)\b/i.test(value));
+
+type RegistrationFormPreview = {
+  registration_personal_fields?: string[];
+  fields?: Array<{
+    id: string;
+    label: string;
+    description?: string | null;
+    field_type: RegistrationPreviewData['fields'][number]['field_type'];
+    section_key?: 'additional' | 'health';
+    is_required: boolean;
+    is_active: boolean;
+    display_order: number;
+    options?: Array<{ id: string; label: string; value: string; display_order: number }>;
+  }>;
+};
+
+function buildRegistrationPreviewData(event: Event, registrationForm?: RegistrationFormPreview | null): RegistrationPreviewData {
+  return {
+    service_fee_per_paid_participant_cents: 3000,
+    available_payment_methods: [],
+    payment_method_preview: [],
+    payment_fee_config: null,
+    event: {
+      id: event.id,
+      name: event.name,
+      banner_url: event.banner_url,
+      banner_position_x: event.banner_position_x ?? 50,
+      banner_position_y: event.banner_position_y ?? 50,
+      banner_zoom: event.banner_zoom ?? 1,
+      appearance_settings: event.appearance_settings,
+      poster_fallback: Boolean(event.poster_fallback),
+      event_date: event.event_date,
+      assembly_time: event.assembly_time ?? null,
+      venue: event.venue,
+      address: event.address,
+      organizer_name: 'the event organizer',
+      registration_availability: event.registration_availability,
+      registration_personal_fields: registrationForm?.registration_personal_fields ?? event.registration_personal_fields ?? DEFAULT_PERSONAL_INFORMATION_FIELDS,
+      registration_opens_at: event.registration_opens_at ?? null,
+      registration_closes_at: event.registration_closes_at ?? null,
+    },
+    categories: (event.categories ?? []).map((category) => {
+      const fee = Number(category.regular_registration_fee ?? category.registration_fee ?? 0);
+      return {
+        id: category.id,
+        name: category.name,
+        category_group_name: category.category_group_name ?? null,
+        distance_km: category.distance_km,
+        registration_fee: Number(category.registration_fee ?? fee),
+        regular_registration_fee: fee,
+        early_bird_fee: category.early_bird_fee ?? null,
+        early_bird_deadline: category.early_bird_deadline ?? null,
+        registration_opens_at: category.registration_opens_at ?? null,
+        registration_closes_at: category.registration_closes_at ?? null,
+        registration_availability: category.registration_availability ?? event.registration_availability,
+        availability_reason: category.availability_reason ?? '',
+        max_slots: category.max_slots ?? null,
+        confirmed_count: category.confirmed_count ?? 0,
+      };
+    }),
+    fields: (registrationForm?.fields ?? []).filter((field) => field.is_active).map((field) => ({
+      id: field.id,
+      label: field.label,
+      description: field.description ?? undefined,
+      field_type: field.field_type,
+      section_key: field.section_key ?? 'additional',
+      is_required: field.is_required,
+      event_registration_field_options: (field.options ?? []).map((option) => ({ ...option })),
+    })),
+    kits: [],
+    merchandise: [],
+    waiver: null,
+  };
+}
+
+function buildRegistrationPreviewShell(event: Event): PublicRegistrationEventShell {
+  return {
+    id: event.id,
+    slug: event.slug ?? event.id,
+    name: event.name,
+    banner_url: event.banner_url,
+    banner_position_x: event.banner_position_x ?? 50,
+    banner_position_y: event.banner_position_y ?? 50,
+    banner_zoom: event.banner_zoom ?? 1,
+    appearance_settings: event.appearance_settings,
+    event_date: event.event_date,
+    venue: event.venue,
+    address: event.address,
+    poster_fallback: Boolean(event.poster_fallback),
+    assembly_time: event.assembly_time ?? null,
+    registration_opens_at: event.registration_opens_at ?? null,
+    registration_closes_at: event.registration_closes_at ?? null,
+  };
+}
 
 export default function OrganizerEventPreview({ params }: { params: { eventId: string } }) {
-  const [event, setEvent] = useState<Event | null>(null); const [content, setContent] = useState<PublicEventDetails | null>(null); const [draftImages, setDraftImages] = useState<Array<{ id: string; image_url: string }>>([]); const [contentPages, setContentPages] = useState<PreviewPage[]>([]); const [contentStorageAvailable, setContentStorageAvailable] = useState(true); const [message, setMessage] = useState('Loading preview...'); const [tab, setTab] = useState<Tab>('event-details');
+  const [event, setEvent] = useState<Event | null>(null); const [content, setContent] = useState<PublicEventDetails | null>(null); const [registrationForm, setRegistrationForm] = useState<RegistrationFormPreview | null>(null); const [contentStorageAvailable, setContentStorageAvailable] = useState(true); const [message, setMessage] = useState('Loading preview...');
   const [bannerTheme, setBannerTheme] = useState<EventTheme | null>(null);
   const [savedAppearance, setSavedAppearance] = useState<Appearance>(AUTO_APPEARANCE);
   const [draftAppearance, setDraftAppearance] = useState<Appearance>(AUTO_APPEARANCE);
@@ -46,32 +205,37 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
   const [savingAppearance, setSavingAppearance] = useState(false);
   const [appearanceLoading, setAppearanceLoading] = useState(true);
   const [appearancePersistenceAvailable, setAppearancePersistenceAvailable] = useState(false);
+  const [appearanceCanSave, setAppearanceCanSave] = useState(false);
   useEffect(() => {
     Promise.all([
       fetch(`/api/organizer/events/${params.eventId}`),
       fetch(`/api/public/events/${params.eventId}`).catch(() => null),
-    ]).then(async ([eventResponse, contentResponse]) => {
+      fetch(`/api/organizer/events/${params.eventId}/registration-form`, { cache: 'no-store' }),
+    ]).then(async ([eventResponse, contentResponse, registrationFormResponse]) => {
       const eventBody = await eventResponse.json();
       if (!eventResponse.ok) throw new Error(eventBody.error ?? 'Preview could not be loaded.');
+      const registrationFormBody = await registrationFormResponse.json().catch(() => null) as (RegistrationFormPreview & { error?: string }) | null;
+      if (!registrationFormResponse.ok || !registrationFormBody || !Array.isArray(registrationFormBody.fields)) {
+        throw new Error(registrationFormBody?.error || 'Registration form settings could not be loaded for this preview.');
+      }
       const draftEvent = { ...eventBody.event, categories: eventBody.categories ?? [] } as Event;
-      setDraftImages(eventBody.content_images ?? []);
+      setRegistrationForm(registrationFormBody);
       setContentStorageAvailable(eventBody.content_pages_available !== false);
       const draftPages = (eventBody.content_pages ?? []) as PreviewPage[];
-      setContentPages(draftPages);
-      const firstVisiblePage = draftPages.filter((page) => page.visible).sort((left, right) => (left.display_order ?? 0) - (right.display_order ?? 0))[0];
-      setTab(firstVisiblePage?.id ?? 'event-details');
       const publicBody = contentResponse?.ok ? await contentResponse.json() : null;
       const publicEvent = publicBody?.event as PublicEventDetails | undefined;
+      const draftPublicEvent = buildDraftPublicEvent(
+        eventBody.event as Record<string, unknown>,
+        (eventBody.categories ?? []) as Array<Record<string, unknown>>,
+        draftPages,
+        (eventBody.content_images ?? []) as Array<{ id: string; image_url: string; display_order?: number }>,
+      );
       if (publicEvent && publicEvent.id === eventBody.event.id) {
         setContent(publicEvent);
-        const publicPages = publicEvent.content_pages ?? [];
-        setContentPages(publicPages);
-        const firstPublicPage = publicPages[0];
-        setTab(firstPublicPage?.id ?? 'event-details');
         setEvent({ ...draftEvent, ...publicEvent, lifecycle_status: publicEvent.event_status ?? draftEvent.lifecycle_status });
       } else {
         setEvent(draftEvent);
-        setContent(null);
+        setContent(draftPublicEvent);
       }
       setMessage('');
     }).catch((error) => setMessage(error instanceof Error ? error.message : 'Preview could not be loaded.'));
@@ -80,9 +244,10 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
     let active = true;
     setAppearanceLoading(true);
     setAppearancePersistenceAvailable(false);
+    setAppearanceCanSave(false);
     setAppearanceMessage('');
     void fetch(`/api/organizer/events/${params.eventId}/appearance`).then(async response => {
-      const body = await response.json().catch(() => null) as { settings?: unknown; error?: string; code?: string } | null;
+      const body = await response.json().catch(() => null) as { settings?: unknown; can_manage?: boolean; error?: string; code?: string } | null;
       if (!active) return;
       if (!response.ok) {
         if (body?.code === 'APPEARANCE_SCHEMA_MISSING') {
@@ -103,6 +268,7 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
       setSavedAppearance(value);
       setDraftAppearance(value);
       setAppearancePersistenceAvailable(true);
+      setAppearanceCanSave(body?.can_manage === true);
     }).catch(() => {
       if (active) setAppearanceMessage('Could not connect to load appearance settings. Check your connection and try again.');
     }).finally(() => {
@@ -110,20 +276,6 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
     });
     return () => { active = false; };
   }, [params.eventId]);
-  const posterImages = content?.content_images?.length ? content.content_images : draftImages;
-  // Match the main event cards and homepage hero: prefer the event banner, then
-  // fall back to the first uploaded poster for events without a dedicated banner.
-  const heroImage = event?.banner_url ?? posterImages[0]?.image_url ?? null;
-  const heroUsesPosterFallback = Boolean(event?.poster_fallback || !event?.banner_url);
-  const text = splitContent(event?.description ?? null);
-  const mechanicsPage = contentPages.find((page) => page.id === 'race-mechanics')?.content ?? '';
-  const mechanics = hasRichContent(mechanicsPage) ? mechanicsPage : text.mechanics || content?.description && splitContent(content.description).mechanics;
-  const visiblePages = contentPages.filter((page) => page.visible).sort((left, right) => (left.display_order ?? 0) - (right.display_order ?? 0));
-  const tabs = visiblePages.length ? visiblePages : [
-    { id: 'event-details', title: 'Event Details', type: 'system' as const, content: '', visible: true },
-  ];
-  const activeContentPage = contentPages.find((page) => page.id === tab);
-  const faqContent = activeContentPage?.content && hasRichContent(activeContentPage.content) ? activeContentPage.content : text.faqs;
   const appearanceHasUnsavedChanges = JSON.stringify(draftAppearance) !== JSON.stringify(savedAppearance);
   const eventAccent = resolveEventAccent(draftAppearance, bannerTheme);
   const accentColorInput = draftAppearance.accent.color ?? eventAccent.color;
@@ -144,8 +296,10 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
     && (['gradientStart', 'gradientEnd'] as const).some(key => draftAppearance.page[key] !== undefined && !isHexColor(draftAppearance.page[key] ?? ''));
   const bannerColorInvalid = draftAppearance.banner.mode === 'solid-matching' && draftAppearance.banner.color !== undefined && !isHexColor(draftAppearance.banner.color);
   const appearanceColorsInvalid = accentColorInvalid || pageColorInvalid || gradientColorInvalid || bannerColorInvalid;
+  const registrationPreviewData = useMemo(() => event ? buildRegistrationPreviewData(event, registrationForm) : null, [event, registrationForm]);
+  const registrationPreviewEvent = useMemo(() => event ? buildRegistrationPreviewShell(event) : null, [event]);
   async function saveAppearance(): Promise<boolean> {
-    if (!appearancePersistenceAvailable || appearanceLoading || savingAppearance || !appearanceHasUnsavedChanges || appearanceColorsInvalid) return false;
+    if (!appearancePersistenceAvailable || !appearanceCanSave || appearanceLoading || savingAppearance || !appearanceHasUnsavedChanges || appearanceColorsInvalid) return false;
     setSavingAppearance(true);
     setAppearanceMessage('');
     try {
@@ -186,52 +340,61 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
         <span className="hidden text-xs font-medium text-slate-500 sm:inline">{heroLabel}</span>
       </header>
       <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-2 bg-slate-100 p-2 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-1">
-      <aside aria-label="Appearance controls" className="min-h-0 overflow-y-auto rounded-lg border border-slate-200 bg-white p-3">
+      <aside aria-label="Appearance controls" className="min-h-0 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2.5">
         <h2 className="text-sm font-bold text-[#071b41]">Appearance</h2>
-        <fieldset className="mt-3 space-y-2">
-          <legend className="mb-2 text-xs font-medium text-slate-700">Page background</legend>
+        <fieldset disabled={appearanceLoading || savingAppearance || !appearanceCanSave} className="m-0 min-w-0 border-0 p-0">
+        <fieldset className="mt-2 rounded-md border border-slate-200 p-2">
+          <legend className="px-1 text-xs font-semibold text-slate-700">Page background</legend>
+          <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
           {([
             { label: 'Automatic', mode: 'automatic' as const },
-            { label: 'Solid color', mode: 'solid-adaptive' as const },
+            { label: 'Adaptive solid', mode: 'solid-adaptive' as const },
             { label: 'Adaptive Gradient', mode: 'adaptive-gradient' as const },
             { label: 'Deep adaptive', mode: 'deep-adaptive' as const },
+            { label: 'Custom color', mode: 'custom-solid' as const },
             { label: 'Custom gradient', mode: 'custom-gradient' as const },
-          ]).map(option => <label key={option.mode} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"><input type="radio" name="page-background" checked={draftAppearance.page.mode === option.mode || (option.mode === 'solid-adaptive' && draftAppearance.page.mode === 'custom-solid')} onChange={() => setDraftAppearance(value => ({ ...value, page: option.mode === 'custom-gradient' ? { ...value.page, mode: option.mode, gradientStart: value.page.gradientStart ?? bannerTheme?.backgroundPalette[0] ?? '#f1f5f9', gradientEnd: value.page.gradientEnd ?? bannerTheme?.backgroundPalette[1] ?? '#071b41' } : { ...value.page, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+          ]).map(option => <label key={option.mode} className="flex min-h-7 cursor-pointer items-center gap-1.5 rounded px-1 text-[11px] text-slate-700 hover:bg-slate-50"><input type="radio" name="page-background" checked={draftAppearance.page.mode === option.mode} onChange={() => setDraftAppearance(value => ({ ...value, page: option.mode === 'custom-gradient' ? { ...value.page, mode: option.mode, gradientStart: value.page.gradientStart ?? bannerTheme?.backgroundPalette[0] ?? '#f1f5f9', gradientEnd: value.page.gradientEnd ?? bannerTheme?.backgroundPalette[1] ?? '#071b41' } : option.mode === 'custom-solid' ? { mode: option.mode, color: isHexColor(value.page.color ?? '') ? value.page.color : pageColorInput } : { ...value.page, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+          </div>
         </fieldset>
-        <p className="mt-1 break-words text-[10px] text-slate-500">Resolved: <output aria-label="Resolved page background color" className="font-mono uppercase">{pageBackgroundValue}</output></p>
+        <p className="mt-1 break-words px-1 text-[10px] text-slate-500">Resolved: <output aria-label="Resolved page background color" className="font-mono uppercase">{pageBackgroundValue}</output></p>
         {(draftAppearance.page.mode === 'custom-solid' || draftAppearance.page.mode === 'solid-adaptive') && <div className="mt-2">{draftAppearance.page.mode === 'custom-solid' ? <div className="flex items-center justify-between gap-2 text-xs text-slate-600"><label htmlFor="page-background-hex">Custom page color</label><div className="flex items-center gap-2"><input id="page-background-hex" type="text" aria-label="Page background HEX value" maxLength={7} spellCheck={false} value={draftAppearance.page.color ?? pageColorInput} aria-invalid={pageColorInvalid} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color: e.target.value } }))} onBlur={() => setDraftAppearance(value => value.page.color === undefined ? value : ({ ...value, page: { ...value.page, color: normalizeHex(value.page.color) } }))} className="w-24 rounded border border-slate-300 px-2 py-1 font-mono uppercase text-slate-800" placeholder="#RRGGBB" /><input type="color" aria-label="Page background color picker" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={isHexColor(pageColorInput) ? pageColorInput : '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color: e.target.value } }))} /></div></div> : <div className="flex justify-between gap-2 text-xs text-slate-600">Resolved solid color <output className="font-mono text-[11px] uppercase">{pageColorInput.toUpperCase()}</output></div>}{pageColorInvalid && <p role="alert" className="mt-1 text-[11px] text-red-700">Enter a valid page color HEX such as #1A64B7.</p>}</div>}
         {draftAppearance.page.mode === 'custom-gradient' && <div className="mt-2 space-y-2 text-xs text-slate-600">{(['gradientStart', 'gradientEnd'] as const).map(key => { const color = draftAppearance.page[key] ?? '#f1f5f9'; const invalid = draftAppearance.page[key] !== undefined && !isHexColor(color); return <div key={key}><div className="flex items-center justify-between gap-2"><label htmlFor={`${key}-hex`}>{key === 'gradientStart' ? 'Gradient start' : 'Gradient end'}</label><span className="flex items-center gap-2"><input id={`${key}-hex`} type="text" aria-label={`${key === 'gradientStart' ? 'Gradient start' : 'Gradient end'} HEX value`} maxLength={7} spellCheck={false} value={color} aria-invalid={invalid} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, [key]: e.target.value } }))} onBlur={() => setDraftAppearance(value => ({ ...value, page: { ...value.page, [key]: normalizeHex(value.page[key] ?? '') } }))} className="w-24 rounded border border-slate-300 px-2 py-1 font-mono uppercase text-slate-800" placeholder="#RRGGBB" /><input aria-label={`${key === 'gradientStart' ? 'Gradient start' : 'Gradient end'} color picker`} type="color" className="h-6 w-8 cursor-pointer rounded border border-slate-200" value={isHexColor(color) ? color : '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, page: { ...value.page, [key]: e.target.value } }))} /></span></div>{invalid && <p role="alert" className="mt-1 text-[11px] text-red-700">Enter a valid HEX color such as #1A64B7.</p>}</div>; })}</div>}
-        <fieldset className="mt-4 space-y-2 border-t border-slate-200 pt-3">
-          <legend className="mb-2 text-xs font-medium text-slate-700">Banner extension</legend>
+        <fieldset className="mt-3 rounded-md border border-slate-200 p-2">
+          <legend className="px-1 text-xs font-semibold text-slate-700">Banner extension</legend>
+          <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
           {([
             { label: 'Automatic', mode: 'automatic' as const },
             { label: 'Blurred image', mode: 'blurred-image' as const },
             { label: 'Solid matching', mode: 'solid-matching' as const },
             { label: 'Deep adaptive', mode: 'deep-adaptive' as const },
             { label: 'Adaptive gradient', mode: 'adaptive-gradient' as const },
-          ]).map(option => <label key={option.mode} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"><input type="radio" name="banner-extension" checked={draftAppearance.banner.mode === option.mode} onChange={() => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+          ]).map(option => <label key={option.mode} className="flex min-h-7 cursor-pointer items-center gap-1.5 rounded px-1 text-[11px] text-slate-700 hover:bg-slate-50"><input type="radio" name="banner-extension" checked={draftAppearance.banner.mode === option.mode} onChange={() => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+          </div>
         </fieldset>
-        {bannerTheme?.backgroundPalette.length ? <div className="mt-3"><p className="mb-1 text-xs text-slate-600">Suggested page colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.backgroundPalette.slice(0, 8).map(color => { const selected = draftAppearance.page.mode === 'custom-solid' && draftAppearance.page.color?.toLowerCase() === color.toLowerCase(); return <button type="button" key={`page-${color}`} title={`Use ${color} as the page background`} aria-label={`Use suggested page color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-6 w-6 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color } }))} />; })}</div></div> : null}
+        {bannerTheme?.backgroundPalette.length ? <div className="mt-2 px-1"><p className="mb-1 text-[11px] text-slate-600">Suggested page colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.backgroundPalette.slice(0, 8).map(color => { const selected = draftAppearance.page.mode === 'custom-solid' && draftAppearance.page.color?.toLowerCase() === color.toLowerCase(); return <button type="button" key={`page-${color}`} title={`Use ${color} as the page background`} aria-label={`Use suggested page color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-5 w-5 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, page: { ...value.page, mode: 'custom-solid', color } }))} />; })}</div></div> : null}
         {draftAppearance.banner.mode === 'solid-matching' && <>
           <div className="mt-2"><div className="flex items-center justify-between gap-2 text-xs text-slate-600"><label htmlFor="banner-extension-hex">Banner extension color</label><span className="flex items-center gap-2"><input id="banner-extension-hex" type="text" aria-label="Banner extension HEX value" maxLength={7} spellCheck={false} value={draftAppearance.banner.color ?? bannerColorInput} aria-invalid={bannerColorInvalid} onChange={e => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, color: e.target.value } }))} onBlur={() => setDraftAppearance(value => value.banner.color === undefined ? value : ({ ...value, banner: { ...value.banner, color: normalizeHex(value.banner.color) } }))} className="w-24 rounded border border-slate-300 px-2 py-1 font-mono uppercase text-slate-800" placeholder="#RRGGBB" /><input type="color" aria-label="Banner extension color picker" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={isHexColor(bannerColorInput) ? bannerColorInput : '#f1f5f9'} onChange={e => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, color: e.target.value } }))} /></span></div>{bannerColorInvalid && <p role="alert" className="mt-1 text-[11px] text-red-700">Enter a valid banner HEX color such as #1A64B7.</p>}</div>
           {bannerTheme?.palette.length ? <div className="mt-2"><p className="mb-1 text-xs text-slate-600">Suggested banner colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.palette.slice(0, 8).map(color => { const selected = bannerColorInput.toLowerCase() === color.toLowerCase(); return <button type="button" key={`banner-${color}`} title={`Use ${color} for banner extension`} aria-label={`Use suggested banner color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-6 w-6 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, banner: { ...value.banner, color } }))} />; })}</div></div> : null}
         </>}
-        <fieldset className="mt-4 space-y-2 border-t border-slate-200 pt-3">
-          <legend className="mb-2 flex w-full items-center justify-between gap-2 text-xs font-medium text-slate-700">Accent color <output aria-label="Resolved accent HEX" className="font-mono text-[11px] uppercase">{eventAccent.color}</output></legend>
+        <fieldset className="mt-3 rounded-md border border-slate-200 p-2">
+          <legend className="flex w-full items-center justify-between gap-2 px-1 text-xs font-semibold text-slate-700">Accent color <output aria-label="Resolved accent HEX" className="font-mono text-[10px] uppercase">{eventAccent.color}</output></legend>
+          <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
           {([
             { label: 'Automatic', mode: 'automatic' as const },
             { label: 'RaceDeck Default', mode: 'racedeck-default' as const },
             { label: 'Custom color', mode: 'custom' as const },
-          ]).map(option => <label key={option.mode} className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"><input type="radio" name="event-accent" checked={draftAppearance.accent.mode === option.mode} onChange={() => setDraftAppearance(value => ({ ...value, accent: option.mode === 'custom' ? { mode: 'custom', color: value.accent.color ?? eventAccent.color } : { ...value.accent, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+          ]).map(option => <label key={option.mode} className="flex min-h-7 cursor-pointer items-center gap-1.5 rounded px-1 text-[11px] text-slate-700 hover:bg-slate-50"><input type="radio" name="event-accent" checked={draftAppearance.accent.mode === option.mode} onChange={() => setDraftAppearance(value => ({ ...value, accent: option.mode === 'custom' ? { mode: 'custom', color: value.accent.color ?? eventAccent.color } : { ...value.accent, mode: option.mode } }))} className="accent-orange-600" />{option.label}</label>)}
+          </div>
         </fieldset>
         {draftAppearance.accent.mode === 'custom' && <div className="mt-2 space-y-2">
           <label className="flex items-center justify-between gap-2 text-xs text-slate-600">Custom accent <input type="color" aria-label="Custom event accent color" className="h-7 w-10 cursor-pointer rounded border border-slate-200" value={/^#[\da-f]{6}$/i.test(accentColorInput) ? accentColorInput : RACEDECK_DEFAULT_ACCENT} onChange={event => setDraftAppearance(value => ({ ...value, accent: { ...value.accent, mode: 'custom', color: event.target.value } }))} /></label>
           <label className="block text-xs text-slate-600">HEX value<input type="text" aria-label="Event accent HEX value" value={accentColorInput.toUpperCase()} maxLength={7} spellCheck={false} aria-invalid={accentColorInvalid} onChange={event => setDraftAppearance(value => ({ ...value, accent: { ...value.accent, mode: 'custom', color: event.target.value } }))} onBlur={() => setDraftAppearance(value => ({ ...value, accent: { ...value.accent, color: normalizeHex(value.accent.color ?? '') } }))} className="mt-1 w-full rounded border border-slate-300 px-2 py-1.5 font-mono uppercase text-slate-800" placeholder="#EA580C" /></label>
           {accentColorInvalid && <p className="text-[11px] text-red-700">Enter a valid HEX color such as #EA580C.</p>}
         </div>}
-        {bannerTheme?.accentPalette?.length ? <div className="mt-2"><p className="mb-1 text-xs text-slate-600">Suggested accent colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.accentPalette.slice(0, 8).map(color => { const selected = draftAppearance.accent.mode === 'custom' && draftAppearance.accent.color?.toLowerCase() === color.toLowerCase(); return <button type="button" key={`accent-${color}`} title={`Use ${color} as the event accent`} aria-label={`Use suggested accent color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-6 w-6 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, accent: { mode: 'custom', color } }))} />; })}</div></div> : null}
-        <div className="mt-3 space-y-2"><button disabled={savingAppearance || appearanceLoading || !appearancePersistenceAvailable || !appearanceHasUnsavedChanges || appearanceColorsInvalid} title={!appearancePersistenceAvailable ? 'Appearance settings cannot be saved until persistence is available.' : appearanceColorsInvalid ? 'Correct each invalid color value before saving.' : !appearanceHasUnsavedChanges ? 'There are no appearance changes to save.' : undefined} className="w-full rounded-md bg-orange-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-60" onClick={() => void saveAppearance()}>{savingAppearance ? 'Saving...' : appearanceLoading ? 'Loading settings...' : 'Save Appearance'}</button><button type="button" className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50" onClick={() => { setDraftAppearance(AUTO_APPEARANCE); setAppearanceMessage('Reset to Automatic. Save to publish this change.'); }}>Reset to Automatic</button></div>
-        <p role="status" className="mt-2 text-xs leading-4 text-slate-500">{appearanceMessage || (appearanceLoading ? 'Loading saved appearance settings…' : !appearancePersistenceAvailable ? 'Appearance settings are unavailable until the required local migration is applied.' : appearanceHasUnsavedChanges ? 'Unsaved changes apply to this preview only.' : 'Saved appearance')}</p>
+        {bannerTheme?.accentPalette?.length ? <div className="mt-2 px-1"><p className="mb-1 text-[11px] text-slate-600">Suggested accent colors</p><div className="flex flex-wrap items-center gap-1.5">{bannerTheme.accentPalette.slice(0, 8).map(color => { const selected = draftAppearance.accent.mode === 'custom' && draftAppearance.accent.color?.toLowerCase() === color.toLowerCase(); return <button type="button" key={`accent-${color}`} title={`Use ${color} as the event accent`} aria-label={`Use suggested accent color ${color}`} aria-pressed={selected} style={{ backgroundColor: color }} className={`h-5 w-5 rounded-full border border-slate-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${selected ? 'ring-2 ring-orange-600 ring-offset-1' : ''}`} onClick={() => setDraftAppearance(value => ({ ...value, accent: { mode: 'custom', color } }))} />; })}</div></div> : null}
+        </fieldset>
+        <div className="sticky bottom-0 mt-3 grid grid-cols-[1fr_auto] gap-2 border-t border-slate-200 bg-white pt-2"><button type="button" disabled={savingAppearance || appearanceLoading || !appearancePersistenceAvailable || !appearanceCanSave || !appearanceHasUnsavedChanges || appearanceColorsInvalid} title={!appearancePersistenceAvailable ? 'Appearance settings cannot be saved until persistence is available.' : !appearanceCanSave ? 'Event management permission is required to save appearance settings.' : appearanceColorsInvalid ? 'Correct each invalid color value before saving.' : !appearanceHasUnsavedChanges ? 'There are no appearance changes to save.' : undefined} className="rounded-md bg-orange-600 px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-60" onClick={() => void saveAppearance()}>{savingAppearance ? 'Saving...' : appearanceLoading ? 'Loading...' : 'Save changes'}</button><button type="button" disabled={appearanceLoading || savingAppearance || !appearanceCanSave} className="rounded-md border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60" onClick={() => { setDraftAppearance(AUTO_APPEARANCE); setAppearanceMessage('Reset to Automatic. Save to apply this change.'); }}>Reset to automatic</button></div>
+        <p role="status" className="mt-2 text-xs leading-4 text-slate-500">{appearanceMessage || (appearanceLoading ? 'Loading saved appearance settings…' : !appearancePersistenceAvailable ? 'Appearance settings are unavailable until the required migration is applied.' : !appearanceCanSave ? 'You can preview appearance settings, but event management permission is required to save them.' : appearanceHasUnsavedChanges ? 'Unsaved changes apply to this preview only.' : 'Saved appearance')}</p>
       </aside>
 
       <div className="flex min-h-0 min-w-0 flex-col rounded-lg bg-slate-200 p-2">
@@ -246,128 +409,12 @@ export default function OrganizerEventPreview({ params }: { params: { eventId: s
         </div>
         </div>
         {!contentStorageAvailable && <p role="status" className="mb-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Custom event content is unavailable until its Supabase migration is applied.</p>}
-        <div className="min-h-0 flex-1 overflow-auto rounded-md border border-slate-300 bg-white">
-        {previewMode === 'registration' ? <RegistrationAppearancePreview event={event} appearance={draftAppearance} theme={bannerTheme} previewSize={previewSize} /> : content ? <EventDetailsClient event={content} appearanceOverride={draftAppearance} previewDevice={previewSize} onThemeChange={setBannerTheme} /> : <>
-      <article className={`mx-auto min-h-full overflow-hidden bg-white shadow-sm transition-[width] duration-200 ${previewSize === 'mobile' ? 'w-[390px] max-w-full' : 'w-full'}`}>
-        <EventBanner
-          variant="contained"
-          bannerUrl={heroImage}
-          alt={`${event.name} event banner`}
-          fallbackText={event.name}
-          posterFallback={heroUsesPosterFallback}
-          positionX={event.banner_position_x}
-          positionY={event.banner_position_y}
-          zoom={event.banner_zoom}
-          onThemeChange={setBannerTheme}
-          appearanceSettings={draftAppearance}
-        />
-
-        <div className="min-h-[420px] p-2 sm:p-3" style={{ background: resolveAppearanceBackground(draftAppearance, bannerTheme) }}>
-        <div className={`mx-auto grid items-start gap-2 ${previewSize === 'mobile' ? 'grid-cols-1' : 'grid-cols-[minmax(160px,0.34fr)_minmax(0,1fr)]'}`}>
-          <aside className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-            <div className="p-3">
-              <div className="mx-auto mb-2 grid h-14 w-14 place-items-center overflow-hidden rounded-full bg-slate-100">{event.logo_url ? <img src={event.logo_url} alt={`${event.name} logo`} className="h-full w-full object-contain" /> : <span className="text-lg font-bold text-orange-600">R</span>}</div>
-              <h2 className="text-xs font-bold leading-4 text-[#071b41]">{event.name}</h2>
-              <p className="mt-1 text-[9px] text-slate-500">{new Intl.DateTimeFormat('en-PH', { month: 'long', day: 'numeric', year: 'numeric' }).format(new Date(`${event.event_date}T00:00:00`))}</p>
-              <p className="mt-1 line-clamp-2 text-[9px] text-slate-500">{event.venue ?? event.address ?? 'Location to be announced'}</p>
-              {!!event.categories?.length && <div className="mt-2 border-t border-slate-100 pt-2"><p className="text-[8px] font-bold uppercase text-slate-500">Race categories</p><div className="mt-1 flex flex-wrap gap-1">{event.categories.slice(0, 4).map(category => <span key={category.id} className="rounded-full border border-orange-200 px-1.5 py-0.5 text-[8px] text-orange-700">{category.distance_km == null ? category.name : `${category.distance_km}K`}</span>)}</div></div>}
-            </div>
-            <div className="border-t border-slate-100 p-2"><button type="button" className="w-full rounded bg-orange-600 px-2 py-1.5 text-[9px] font-bold text-white">Register Now</button></div>
-          </aside>
-          <section className="min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-2.5 py-2">
-        <nav className={`mx-auto flex gap-6 overflow-x-auto border-b border-slate-200 px-5 sm:px-10 ${previewSize==='mobile'?'max-w-[390px]':''}`} aria-label="Event content preview">
-          {tabs.map((item) => (
-            <button key={item.id} onClick={() => setTab(item.id)} className={`whitespace-nowrap border-b-2 px-1 py-4 text-sm font-bold ${tab === item.id ? 'border-orange-600 text-[#071b41]' : 'border-transparent text-slate-500 hover:text-[#071b41]'}`}>{item.title}</button>
-          ))}
-        </nav>
-          <div className="w-[155px] shrink-0"><PreviewCountdown eventDate={event.event_date} startTime={event.start_time} /></div>
-          </div>
-
-        <div className="p-5 sm:p-8">
-          {(tab === 'event-details' || (visiblePages.length === 0 && tab === 'Event Details')) && (
-            <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8">
-              {hasRichContent(contentPages.find((page) => page.id === 'event-details')?.content ?? '') || text.description ? <div className="text-base leading-8 text-slate-600"><ContentEditor value={hasRichContent(contentPages.find((page) => page.id === 'event-details')?.content ?? '') ? contentPages.find((page) => page.id === 'event-details')!.content : text.description} onChange={() => undefined} editorLabel="Event description preview" editable={false} /></div> : <p className="text-base leading-8 text-slate-500">Your event description will appear here after you add it in the Event Content section.</p>}
-              {posterImages.length > 0 && <div className="mt-8 space-y-5">{posterImages.map((image) => <img key={image.id} src={image.image_url} alt={`${event.name} poster`} className="h-auto w-full rounded-lg object-contain" />)}</div>}
-            </section>
-          )}
-          {tab === 'race-mechanics' && (
-            <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8">
-              {mechanics ? <div className="text-base leading-8 text-slate-600"><ContentEditor value={mechanics} onChange={() => undefined} editorLabel="Race mechanics preview" editable={false} /></div> : <p className="text-base leading-8 text-slate-500">Race mechanics will appear here after you add them in Content &amp; Media.</p>}
-            </section>
-          )}
-          {tab === 'faqs' && (faqContent ? <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8"><ContentEditor value={faqContent} onChange={() => undefined} editorLabel="Frequently asked questions preview" editable={false} /></section> : <PreviewEmpty text="Frequently asked questions will appear here after you add them." />)}
-          {activeContentPage?.type === 'custom' && <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-8"><ContentEditor value={activeContentPage.content} onChange={() => undefined} editorLabel={`${activeContentPage.title} preview`} editable={false} /></section>}
-        </div>
-      {unsavedGuard.dialog}
-          </section>
-        </div>
-        </div>
-      </article>
-        </>}
+        <div className="min-h-0 flex-1 overflow-auto bg-white">
+        {previewMode === 'registration' ? registrationPreviewData && registrationPreviewEvent ? <RegisterClient params={{ eventId: event.id }} event={registrationPreviewEvent} previewData={registrationPreviewData} previewDevice={previewSize} appearanceOverride={draftAppearance} /> : <p role="status" className="grid min-h-64 place-items-center text-sm text-slate-600">Loading registration preview...</p> : content ? <EventDetailsClient event={content} appearanceOverride={draftAppearance} previewDevice={previewSize} onThemeChange={setBannerTheme} /> : <p role="status" className="grid min-h-64 place-items-center text-sm text-slate-600">Loading event details preview...</p>}
         </div>
       </div>
       </div>
       </section>
     </main>
   );
-}
-
-function RegistrationAppearancePreview({ event, appearance, theme, previewSize }: { event: Event; appearance: Appearance; theme: EventTheme | null; previewSize: 'desktop'|'mobile' }) {
-  const accent = resolveEventAccent(appearance, theme);
-  const accentStyle = eventAccentCssVariables(accent) as CSSProperties;
-  const eventDate = new Intl.DateTimeFormat('en-PH', { timeZone: 'Asia/Manila', month: 'long', day: 'numeric', year: 'numeric' }).format(new Date(`${event.event_date.slice(0, 10)}T12:00:00+08:00`));
-  return <article className={`mx-auto min-h-full overflow-hidden bg-white shadow-sm ${previewSize === 'mobile' ? 'w-[390px] max-w-full' : 'w-full'}`} style={{ ...accentStyle, color: resolveAppearanceForeground(appearance, theme) }}>
-    <EventBanner variant="contained" bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={appearance} />
-    <div className="min-h-full px-4 py-6 sm:px-6" style={{ background: resolveAppearanceBackground(appearance, theme) }}>
-      <header className="text-center">
-        <h1 style={{ color: 'var(--event-accent-text)' }} className="text-xl font-extrabold sm:text-2xl">{event.name}</h1>
-        <p className="mt-1 text-xs text-slate-500">{event.venue ?? event.address ?? 'Location to be announced'}</p>
-        <p className="text-xs text-slate-500">{eventDate}</p>
-      </header>
-      <div className="mx-auto mt-5 max-w-5xl">
-        <ol aria-label="Registration progress preview" className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs sm:gap-x-4 sm:text-sm">
-          {['Personal Information', 'Waiver Agreement', 'Review', 'Checkout'].map((label, index) => <li key={label} className="flex items-center gap-2">
-            <span className={`grid h-5 w-5 place-items-center rounded-full text-[11px] font-bold ${index === 0 ? 'bg-[var(--event-accent)] text-[var(--event-accent-foreground)]' : 'bg-slate-500 text-white'}`}>{index + 1}</span>
-            <span className={index === 0 ? 'font-semibold text-slate-700' : 'text-slate-500'}>{label}</span>
-            {index < 3 && <span aria-hidden="true" className="text-slate-400">›</span>}
-          </li>)}
-        </ol>
-        <div className="relative mt-2 h-3 overflow-hidden rounded-full bg-slate-200"><div className="h-full w-1/4 bg-[var(--event-accent)]" /><span className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-900">Step 1 of 4</span></div>
-        <section className="mt-4 space-y-5 bg-white p-4 sm:p-6">
-          <div className="flex items-center justify-between gap-3 border-l-4 bg-[var(--event-accent)] px-4 py-3 text-sm font-bold text-[var(--event-accent-foreground)]" style={{ borderColor: 'var(--event-accent-active)' }}><span>Registrant No. 1</span><span className="text-xs font-medium">Choose a category to begin</span></div>
-          <div className="rounded border border-[var(--event-accent)] bg-[var(--event-accent-muted)] p-4">
-            <p className="font-bold text-slate-800">{event.categories?.[0]?.distance_km ? `${event.categories[0].distance_km}K` : event.categories?.[0]?.name ?? 'Race category'}</p>
-            <p className="mt-1 text-sm text-slate-600">Select a category and enter participant information.</p>
-          </div>
-          <button type="button" className="rounded px-5 py-2.5 text-sm font-bold" style={{ backgroundColor: 'var(--event-accent)', color: 'var(--event-accent-foreground)' }}>Continue</button>
-        </section>
-      </div>
-    </div>
-  </article>;
-}
-
-function PreviewEmpty({ text }: { text: string }) { return <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-8 text-sm text-slate-600">{text}</div>; }
-
-function PreviewCountdown({ eventDate, startTime }: { eventDate: string; startTime?: string | null }) {
-  const [now, setNow] = useState(0);
-  useEffect(() => {
-    const update = () => setNow(Date.now());
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const time = startTime?.match(/^\d{2}:\d{2}(?::\d{2})?/)?.[0] ?? '00:00:00';
-  const target = new Date(`${eventDate}T${time}+08:00`).getTime();
-  const remaining = now ? Math.max(0, target - now) : null;
-  const totalSeconds = remaining === null ? null : Math.floor(remaining / 1000);
-  const values = totalSeconds === null ? ['--', '--', '--', '--'] : [
-    String(Math.floor(totalSeconds / 86_400)).padStart(2, '0'),
-    String(Math.floor((totalSeconds / 3_600) % 24)).padStart(2, '0'),
-    String(Math.floor((totalSeconds / 60) % 60)).padStart(2, '0'),
-    String(totalSeconds % 60).padStart(2, '0'),
-  ];
-  return <div className="grid grid-cols-4 gap-1.5" aria-label="Countdown until the event starts">
-    {['Days', 'Hours', 'Mins.', 'Secs.'].map((label, index) => <div key={label} className="text-center"><span className="grid h-7 place-items-center rounded bg-orange-600 text-xs font-bold text-white">{values[index]}</span><span className="mt-0.5 block text-[9px] text-slate-500">{label}</span></div>)}
-  </div>;
 }

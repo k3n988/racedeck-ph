@@ -123,6 +123,7 @@ type RegistrationInfo = {
     content: string | null;
   } | null;
 };
+export type RegistrationPreviewData = RegistrationInfo;
 type RegistrantDraft = {
   id: string;
   categoryId: string;
@@ -637,11 +638,17 @@ function RegistrantFields({
 export default function RegisterPage({
   params,
   event,
+  previewData,
+  previewDevice,
+  appearanceOverride,
 }: {
   params: { eventId: string };
   event: PublicRegistrationEventShell;
+  previewData?: RegistrationPreviewData;
+  previewDevice?: 'desktop' | 'mobile';
+  appearanceOverride?: unknown;
 }) {
-  const [data, setData] = useState<RegistrationInfo | null>(null);
+  const [data, setData] = useState<RegistrationInfo | null>(previewData ?? null);
   const [bannerTheme, setBannerTheme] = useState<EventTheme | null>(null);
   const [registrants, setRegistrants] = useState<RegistrantDraft[]>(() => [blankRegistrant("registrant-1")]);
   const [promoCode, setPromoCode] = useState("");
@@ -659,6 +666,7 @@ export default function RegisterPage({
   const [registrationSaved, setRegistrationSaved] = useState(false);
   const idempotencyKey = useRef<string>("");
   const formRef = useRef<HTMLFormElement>(null);
+  const activeAppearance = appearanceOverride ?? data?.event.appearance_settings ?? event.appearance_settings;
 
   useEffect(() => {
     const interval = window.setInterval(() => setPricingNow(Date.now()), 30_000);
@@ -666,6 +674,15 @@ export default function RegisterPage({
   }, []);
 
   useEffect(() => {
+    if (previewData) {
+      setData(previewData);
+      if (previewData.categories.length === 1 && ['open', 'closing_soon'].includes(previewData.categories[0].registration_availability)) {
+        const defaultCategoryId = previewData.categories[0].id;
+        setRegistrants((current) => current.map((registrant) => ({ ...registrant, categoryId: registrant.categoryId || defaultCategoryId })));
+      }
+      setMessage("");
+      return;
+    }
     idempotencyKey.current = crypto.randomUUID();
     let cancelled = false;
     setShowLoadingFeedback(false);
@@ -691,7 +708,7 @@ export default function RegisterPage({
       }
     })();
     return () => { cancelled = true; window.clearTimeout(feedbackTimer); };
-  }, [params.eventId, loadAttempt]);
+  }, [params.eventId, loadAttempt, previewData]);
 
   useEffect(() => {
     const availableMethods = data?.available_payment_methods ?? [];
@@ -702,6 +719,7 @@ export default function RegisterPage({
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (previewData) return;
     if (!data || busy) return;
     if (step === 1) {
       if (!formRef.current?.reportValidity()) return;
@@ -839,9 +857,9 @@ export default function RegisterPage({
 
   if (!data)
     return (
-      <main className="min-h-screen px-4 pb-8 pt-0 transition-colors sm:px-6" style={{ ...eventAccentCssVariables(resolveEventAccent(event.appearance_settings, bannerTheme)), background: resolveAppearanceBackground(event.appearance_settings, bannerTheme), color: resolveAppearanceForeground(event.appearance_settings, bannerTheme) }}>
+      <main className={`${previewDevice ? 'min-h-full' : 'min-h-screen'} px-4 pb-8 pt-0 transition-colors sm:px-6`} style={{ ...eventAccentCssVariables(resolveEventAccent(activeAppearance, bannerTheme)), background: resolveAppearanceBackground(activeAppearance, bannerTheme), color: resolveAppearanceForeground(activeAppearance, bannerTheme) }}>
         <div className="mx-auto w-full max-w-[1296px]">
-          <EventBanner bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={event.appearance_settings} onThemeChange={setBannerTheme} coverOnMobile forceCover={Boolean(event.banner_url)} topLeftContent={<Link href={`/events/${params.eventId}`} className="inline-flex min-h-9 items-center rounded-md bg-white/95 px-3 text-sm font-semibold text-orange-700 shadow-sm">← Back to event details</Link>} />
+          <EventBanner variant={previewDevice ? 'contained' : 'full'} bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={activeAppearance} onThemeChange={setBannerTheme} coverOnMobile={!previewDevice} forceCover={Boolean(event.banner_url)} topLeftContent={<Link href={`/events/${params.eventId}`} className="inline-flex min-h-9 items-center rounded-md bg-white/95 px-3 text-sm font-semibold text-orange-700 shadow-sm">← Back to event details</Link>} />
           <section className="mt-4 space-y-5 rounded-none border border-slate-200 bg-white p-4 shadow-sm sm:p-6" aria-label="Event registration">
             <header className="text-center"><h1 className="text-[22px] font-bold leading-7 text-slate-900">{event.name}</h1><p className="mt-1 text-xs text-slate-500">{event.venue ?? event.address ?? 'Venue to be announced'}</p><p className="text-xs text-slate-500">{manilaEventDate(event.event_date)}</p></header>
             <ol aria-label="Registration progress" className="flex min-w-0 flex-nowrap items-center justify-start gap-x-3 overflow-x-auto overscroll-x-contain whitespace-nowrap pb-1 sm:flex-wrap sm:overflow-visible sm:whitespace-normal sm:pb-0 sm:gap-x-4">{(['Personal Information', 'Waiver Agreement', 'Review', 'Checkout'] as const).map((label, index) => <li key={label} aria-current={index === 0 ? 'step' : undefined} className="flex shrink-0 items-center gap-2 whitespace-nowrap"><span className="inline-flex min-h-8 items-center gap-2"><span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${index === 0 ? 'bg-[var(--event-accent)] text-[var(--event-accent-foreground)]' : 'bg-slate-500 text-white'}`}>{index + 1}</span><span className={`text-xs leading-tight sm:text-sm ${index === 0 ? 'font-semibold text-slate-700' : 'font-normal text-slate-500'}`}>{label}</span></span>{index < 3 && <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400" />}</li>)}</ol>
@@ -902,7 +920,8 @@ export default function RegisterPage({
       unitPrice,
     });
   }
-  const eventAccent = resolveEventAccent(data.event.appearance_settings, bannerTheme);
+  const registrationAppearance = appearanceOverride ?? data.event.appearance_settings;
+  const eventAccent = resolveEventAccent(registrationAppearance, bannerTheme);
   const selectedCategories = registrants.map((registrant) => data.categories.find((category) => category.id === registrant.categoryId));
   const selectedCategoriesAvailable = selectedCategories.length > 0 && selectedCategories.every((category) => category && ['open', 'closing_soon'].includes(category.registration_availability));
   const allWaiversAccepted = registrants.length > 0 && registrants.every((registrant) => registrant.acceptWaiver);
@@ -926,10 +945,9 @@ export default function RegisterPage({
     { title: "13. Electronic Agreement", content: "By selecting “I Agree,” I confirm that I have read and understood this Participant Waiver and agree to it electronically for the participant(s) listed in this registration. The acceptance is recorded with this event registration." },
   ];
   return (
-    <main className="min-h-screen bg-slate-100 px-4 pb-5 pt-0 transition-colors sm:px-6 sm:pb-8 sm:pt-0" style={{ ...eventAccentCssVariables(eventAccent), background: resolveAppearanceBackground(data.event.appearance_settings, bannerTheme), color: resolveAppearanceForeground(data.event.appearance_settings, bannerTheme) }}>
-      <div className="mx-auto max-w-[1296px]">
-      <div>
-        <EventBanner
+    <main className={`${previewDevice ? 'min-h-full px-0' : 'min-h-screen px-4 sm:px-6'} bg-slate-100 pb-5 pt-0 transition-colors sm:pb-8 sm:pt-0`} style={{ ...eventAccentCssVariables(eventAccent), background: resolveAppearanceBackground(registrationAppearance, bannerTheme), color: resolveAppearanceForeground(registrationAppearance, bannerTheme) }}>
+      <EventBanner
+          variant={previewDevice ? 'contained' : 'full'}
           bannerUrl={data.event.banner_url}
           alt={`${data.event.name} banner`}
           fallbackText={data.event.name}
@@ -937,9 +955,9 @@ export default function RegisterPage({
           positionX={data.event.banner_position_x}
           positionY={data.event.banner_position_y}
           zoom={data.event.banner_zoom}
-          appearanceSettings={data.event.appearance_settings}
+          appearanceSettings={registrationAppearance}
           onThemeChange={setBannerTheme}
-          coverOnMobile
+          coverOnMobile={!previewDevice}
           forceCover={Boolean(data.event.banner_url)}
           topLeftContent={
             <Link
@@ -950,7 +968,7 @@ export default function RegisterPage({
             </Link>
           }
         />
-      </div>
+      <div className="mx-auto w-full max-w-[1296px] px-4 sm:px-6">
       <div className="mt-5">
         <section className="min-w-0">
           {!anyCategoryAvailable && data.categories.length > 0 && <div role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950"><p className="font-bold">Registration is unavailable</p><p>{data.categories[0]?.availability_reason || registrationAvailabilityMessage(data.event)}</p></div>}
