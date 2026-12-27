@@ -2,20 +2,36 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Check, ChevronLeft, ChevronRight, MailPlus, MoreHorizontal, Search, Shield, UsersRound, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, MailPlus, MoreHorizontal, Search, Shield, Trash2, UsersRound, X } from 'lucide-react';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
 
 export type TeamMemberView = { id: string; userId: string; name: string; avatarUrl: string | null; email: string | null; role: string; roleLabel: string; isActive: boolean; invitePending: boolean; allEvents: boolean; restrictedEventIds: string[] };
 export type TeamRoleView = { role: string; displayName: string };
 export type TeamEventView = { id: string; name: string };
-type Props = { members: TeamMemberView[]; roles: TeamRoleView[]; events: TeamEventView[]; canManage: boolean; currentUserId: string; organizationId: string };
+type Props = { members: TeamMemberView[]; roles: TeamRoleView[]; events: TeamEventView[]; canManage: boolean; canDeleteMembers: boolean; currentUserId: string; organizationId: string };
 type Mode = 'invite' | 'edit' | null;
+type ActionMenuPosition = { top: number; left: number };
 
 const fieldClass = 'mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-100';
+const actionMenuWidth = 192;
+const actionMenuHeight = 132;
 
-export default function TeamMembersClient({ members, roles, events, canManage, currentUserId, organizationId }: Props) {
+function getActionMenuPosition(button: HTMLButtonElement): ActionMenuPosition {
+  const rect = button.getBoundingClientRect();
+  const edge = 8;
+  const openAbove = window.innerHeight - rect.bottom < actionMenuHeight + edge && rect.top > actionMenuHeight + edge;
+  return {
+    top: openAbove
+      ? Math.max(edge, rect.top - actionMenuHeight - edge)
+      : Math.max(edge, Math.min(rect.bottom + edge, window.innerHeight - actionMenuHeight - edge)),
+    left: Math.max(edge, Math.min(rect.right - actionMenuWidth, window.innerWidth - actionMenuWidth - edge)),
+  };
+}
+
+export default function TeamMembersClient({ members, roles, events, canManage, canDeleteMembers, currentUserId, organizationId }: Props) {
   const router = useRouter();
   const { setHeaderAction } = useRegistrationsHeader();
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -36,6 +52,8 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
   const [busy, setBusy] = useState(false);
   const [openActionId, setOpenActionId] = useState<string | null>(null);
   const actionMenuRef = useRef<HTMLDivElement | null>(null);
+  const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [actionMenuPosition, setActionMenuPosition] = useState<ActionMenuPosition | null>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
@@ -50,6 +68,7 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
   const pageSize = 10;
   const pageCount = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
   const visibleMembers = filteredMembers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const openActionMember = visibleMembers.find(member => member.id === openActionId) ?? null;
   useEffect(() => {
     let active = true;
     let consecutiveFailures = 0;
@@ -87,13 +106,49 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
   useEffect(() => {
     if (!openActionId) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (event.target instanceof Node && !actionMenuRef.current?.contains(event.target)) setOpenActionId(null);
+      if (event.target instanceof Node && !actionMenuRef.current?.contains(event.target) && !actionTriggerRef.current?.contains(event.target)) {
+        setOpenActionId(null);
+        setActionMenuPosition(null);
+      }
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpenActionId(null); };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenActionId(null);
+        setActionMenuPosition(null);
+        actionTriggerRef.current?.focus();
+      }
+    };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown); };
   }, [openActionId]);
+  useEffect(() => {
+    if (!openActionId) return;
+    const updatePosition = () => {
+      if (actionTriggerRef.current) setActionMenuPosition(getActionMenuPosition(actionTriggerRef.current));
+      else {
+        setOpenActionId(null);
+        setActionMenuPosition(null);
+      }
+    };
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [openActionId]);
+
+  function toggleActionMenu(memberId: string, button: HTMLButtonElement) {
+    if (openActionId === memberId) {
+      setOpenActionId(null);
+      setActionMenuPosition(null);
+      return;
+    }
+    actionTriggerRef.current = button;
+    setActionMenuPosition(getActionMenuPosition(button));
+    setOpenActionId(memberId);
+  }
 
   const openInvite = useCallback(() => {
     setTarget(null); setEmail(''); setRole(staffRoles[0]?.role ?? ''); setAllEvents(true); setAccess([]); setActive(true);
@@ -101,6 +156,7 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
   }, [staffRoles]);
   function openEdit(member: TeamMemberView) {
     setOpenActionId(null);
+    setActionMenuPosition(null);
     setTarget(member); setEmail(''); setRole(member.role); setAllEvents(member.allEvents); setAccess(member.restrictedEventIds); setActive(member.isActive);
     setError(''); setMessage(''); setMode('edit');
   }
@@ -169,9 +225,27 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
       const response = await fetch(`/api/organizer/team-members/${member.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_active: nextActive }) });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? `The staff member could not be ${nextActive ? 'reactivated' : 'deactivated'}.`);
-      setOpenActionId(null); setMessage(`${member.name} has been ${nextActive ? 'reactivated' : 'deactivated'}.`); router.refresh();
+      setOpenActionId(null); setActionMenuPosition(null); setMessage(`${member.name} has been ${nextActive ? 'reactivated' : 'deactivated'}.`); router.refresh();
     } catch (deactivateError) { setError(deactivateError instanceof Error ? deactivateError.message : `The staff member could not be ${nextActive ? 'reactivated' : 'deactivated'}.`); }
     finally { setBusy(false); }
+  }
+
+  async function deleteMember(member: TeamMemberView) {
+    if (!canDeleteMembers || member.role === 'owner' || member.userId === currentUserId) return;
+    const confirmed = window.confirm(`Permanently delete ${member.name}'s RaceDeck account? This removes their login and profile and cannot be undone. Accounts with access to another organization or protected event records cannot be deleted here.`);
+    if (!confirmed) return;
+    setBusy(true); setError(''); setMessage(''); setOpenActionId(null); setActionMenuPosition(null);
+    try {
+      const response = await fetch(`/api/organizer/team-members/${member.id}`, { method: 'DELETE' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error ?? 'The staff member could not be removed.');
+      setMessage(data.auditWarning
+        ? `${member.name}'s RaceDeck account was deleted, but the audit entry could not be saved.`
+        : `${member.name}'s RaceDeck account was permanently deleted.`);
+      router.refresh();
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : 'The staff member could not be removed.');
+    } finally { setBusy(false); }
   }
 
   return <div className="space-y-6">
@@ -190,8 +264,8 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
               <td className="px-5 py-4"><div className="flex items-center gap-3"><ProfileAvatar src={member.avatarUrl} name={member.name} size={40} className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover" fallbackClassName="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-orange-50 text-sm font-extrabold text-orange-700" /><div className="min-w-0"><p className="font-bold text-[#0b2348]">{member.name}</p><p className="max-w-[280px] truncate text-xs text-slate-500">{member.email ?? 'Email unavailable'}</p></div></div></td>
               <td className="px-5 py-4"><span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700"><Shield size={13} aria-hidden="true"/>{member.roleLabel}</span></td>
               <td className="px-5 py-4 text-slate-600">{member.allEvents ? 'All events' : `${member.restrictedEventIds.length} selected event${member.restrictedEventIds.length === 1 ? '' : 's'}`}</td>
-              <td className="px-5 py-4"><div className="flex flex-col items-start gap-1.5"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${!member.isActive ? 'bg-slate-100 text-slate-600' : member.invitePending ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}><span className={`h-1.5 w-1.5 rounded-full ${!member.isActive ? 'bg-slate-400' : member.invitePending ? 'bg-amber-500' : 'bg-emerald-500'}`}/>{!member.isActive ? 'Inactive' : member.invitePending ? 'Invitation pending' : 'Active'}</span>{member.isActive && !member.invitePending && <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${!presenceAvailable ? 'text-slate-400' : onlineUserIds.has(member.userId) ? 'text-emerald-700' : 'text-slate-500'}`} title={!presenceAvailable ? 'Online presence is unavailable until the database migration is applied.' : undefined}><span className={`h-1.5 w-1.5 rounded-full ${!presenceAvailable ? 'bg-slate-300' : onlineUserIds.has(member.userId) ? 'bg-emerald-500' : 'bg-slate-300'}`}/>{!presenceAvailable ? 'Presence unavailable' : onlineUserIds.has(member.userId) ? 'Online now' : 'Offline'}</span>}</div></td>
-              {showActions && <td className="px-5 py-4 text-right">{member.role !== 'owner' && member.userId !== currentUserId ? <div ref={openActionId === member.id ? actionMenuRef : undefined} className="relative inline-block text-left"><button type="button" disabled={busy} aria-label={`Actions for ${member.name}`} aria-haspopup="menu" aria-expanded={openActionId === member.id} onClick={() => setOpenActionId(current => current === member.id ? null : member.id)} className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-orange-300 hover:bg-orange-50 hover:text-[#0b2348] disabled:opacity-50"><MoreHorizontal size={20} aria-hidden="true"/></button>{openActionId === member.id && <div role="menu" className="absolute right-0 top-10 z-30 min-w-40 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"><button type="button" role="menuitem" onClick={() => openEdit(member)} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50">Edit access</button><button type="button" role="menuitem" onClick={() => void setMemberActive(member, !member.isActive)} className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${member.isActive ? 'text-red-700 hover:bg-red-50' : 'text-emerald-700 hover:bg-emerald-50'}`}>{member.isActive ? 'Deactivate' : 'Reactivate'}</button></div>}</div> : <span aria-label="No actions available" className="text-slate-400">—</span>}</td>}
+              <td className="px-5 py-4"><span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold ${!member.isActive ? 'bg-slate-100 text-slate-600' : member.invitePending ? 'bg-amber-50 text-amber-800' : presenceAvailable && onlineUserIds.has(member.userId) ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`} title={member.isActive && !member.invitePending && !presenceAvailable ? 'Online presence is unavailable until the database migration is applied.' : undefined}><span className={`h-1.5 w-1.5 rounded-full ${!member.isActive ? 'bg-slate-400' : member.invitePending ? 'bg-amber-500' : presenceAvailable && onlineUserIds.has(member.userId) ? 'bg-emerald-500' : 'bg-slate-400'}`}/>{!member.isActive ? 'Inactive' : member.invitePending ? 'Invitation pending' : `Active · ${!presenceAvailable ? 'Presence unavailable' : onlineUserIds.has(member.userId) ? 'Online' : 'Offline'}`}</span></td>
+              {showActions && <td className="px-5 py-4 text-right">{member.role !== 'owner' && member.userId !== currentUserId ? <div className="inline-block text-left"><button type="button" disabled={busy} ref={openActionId === member.id ? actionTriggerRef : null} aria-label={`Actions for ${member.name}`} aria-haspopup="menu" aria-expanded={openActionId === member.id} onClick={(event) => toggleActionMenu(member.id, event.currentTarget)} className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-orange-300 hover:bg-orange-50 hover:text-[#0b2348] disabled:opacity-50"><MoreHorizontal size={20} aria-hidden="true"/></button></div> : <span aria-label="No actions available" className="text-slate-400">—</span>}</td>}
             </tr>)}
           </tbody>
         </table>
@@ -199,6 +273,15 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
       </div>
       {filteredMembers.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3 text-sm text-slate-600"><span>Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filteredMembers.length)} of {filteredMembers.length} staff members</span><div className="flex items-center gap-2"><button type="button" onClick={() => setCurrentPage(page => Math.max(1, page - 1))} disabled={currentPage === 1} className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"><ChevronLeft size={15} aria-hidden="true"/>Previous</button><span className="px-1">Page {currentPage} of {pageCount}</span><button type="button" onClick={() => setCurrentPage(page => Math.min(pageCount, page + 1))} disabled={currentPage === pageCount} className="inline-flex h-9 items-center gap-1 rounded-md border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Next<ChevronRight size={15} aria-hidden="true"/></button></div></div>}
     </section>
+
+    {openActionMember && actionMenuPosition && typeof document !== 'undefined' && createPortal(
+      <div ref={actionMenuRef} role="menu" style={{ top: actionMenuPosition.top, left: actionMenuPosition.left }} className="fixed z-[100] min-w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+        <button type="button" role="menuitem" disabled={busy} onClick={() => openEdit(openActionMember)} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Edit access</button>
+        <button type="button" role="menuitem" disabled={busy} onClick={() => void setMemberActive(openActionMember, !openActionMember.isActive)} className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-medium disabled:opacity-50 ${openActionMember.isActive ? 'text-red-700 hover:bg-red-50' : 'text-emerald-700 hover:bg-emerald-50'}`}>{openActionMember.isActive ? 'Deactivate' : 'Reactivate'}</button>
+        {canDeleteMembers && openActionMember.role !== 'owner' && openActionMember.userId !== currentUserId && <button type="button" role="menuitem" disabled={busy} onClick={() => void deleteMember(openActionMember)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"><Trash2 size={15} aria-hidden="true"/>Delete account</button>}
+      </div>,
+      document.body,
+    )}
 
     {mode && <div role="presentation" onMouseDown={event => { if (!busy && event.target === event.currentTarget) setMode(null); }} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="staff-dialog-title" aria-describedby="staff-dialog-description" aria-busy={busy} className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-2xl">

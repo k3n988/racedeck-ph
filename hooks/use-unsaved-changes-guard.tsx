@@ -9,6 +9,7 @@ type GuardOptions = {
   isSaving: boolean;
   saveChanges: () => Promise<boolean>;
   discardChanges: () => void;
+  hideStayAction?: boolean;
 };
 
 type NavigationContinuation = {
@@ -29,7 +30,7 @@ function hasGuardToken(state: unknown, token: string) {
   return Boolean(state && typeof state === 'object' && (state as GuardHistoryState)[GUARD_HISTORY_KEY] === token);
 }
 
-export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discardChanges }: GuardOptions) {
+export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discardChanges, hideStayAction = false }: GuardOptions) {
   const router = useRouter();
   const [continuation, setContinuation] = useState<NavigationContinuation | null>(null);
   const continuationRef = useRef<NavigationContinuation | null>(null);
@@ -187,10 +188,10 @@ export function useUnsavedChangesGuard({ isDirty, isSaving, saveChanges, discard
     <section role="alertdialog" aria-modal="true" aria-labelledby="unsaved-changes-title" aria-describedby="unsaved-changes-description" onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); stay(); return; } if (event.key !== 'Tab') return; const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')); const first = buttons[0]; const last = buttons[buttons.length - 1]; if (!first || !last) return; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); } }} className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
       <h2 id="unsaved-changes-title" className="text-lg font-bold text-[#071b41]">Unsaved changes</h2>
       <p id="unsaved-changes-description" className="mt-2 text-sm leading-6 text-slate-600">You have unsaved changes. Would you like to save them before leaving this page?</p>
-      <div className="mt-5 flex flex-wrap justify-end gap-2">
-        <button type="button" autoFocus disabled={isSaving} onClick={stay} className="min-h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Stay on page</button>
-        <button type="button" disabled={isSaving} onClick={discardAndContinue} className="min-h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Discard changes</button>
-        <button type="button" disabled={isSaving} onClick={() => void saveAndContinue()} className="min-h-10 rounded-lg bg-orange-600 px-3.5 text-sm font-semibold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">{isSaving ? 'Saving...' : 'Save and continue'}</button>
+      <div className={hideStayAction ? 'mt-5 grid grid-cols-2 gap-2' : 'mt-5 flex flex-wrap justify-end gap-2'}>
+        {!hideStayAction && <button type="button" autoFocus disabled={isSaving} onClick={stay} className="min-h-10 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Stay on page</button>}
+        <button type="button" autoFocus={hideStayAction} disabled={isSaving} onClick={discardAndContinue} className="min-h-10 whitespace-nowrap rounded-lg border border-slate-300 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:px-3.5 sm:text-sm">Discard changes</button>
+        <button type="button" disabled={isSaving} onClick={() => void saveAndContinue()} className="min-h-10 whitespace-nowrap rounded-lg bg-orange-600 px-2 text-xs font-semibold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60 sm:px-3.5 sm:text-sm">{isSaving ? 'Saving...' : 'Save and continue'}</button>
       </div>
     </section>
   </div> : null;

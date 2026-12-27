@@ -133,6 +133,7 @@ export default function PaymentProfilePage() {
   const unsavedGuard = useUnsavedChangesGuard({
     isDirty: formOpen && hasChanges,
     isSaving: busy,
+    hideStayAction: true,
     saveChanges: async () => {
       if (!formRef.current?.reportValidity()) return false;
       return submit(undefined, false);
@@ -267,7 +268,7 @@ export default function PaymentProfilePage() {
               <button type="button" disabled={busy} onClick={backToProfiles} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Back</button>
               <button type="button" disabled={busy || !hasChanges} onClick={() => { setForm(initialForm); setError(''); setNotice(''); setShowAccountNumber(false); }} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">Cancel</button>
               <button type="submit" name="save_mode" value="save" disabled={busy || !hasChanges} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60">{busy ? <><RefreshCw size={14} className="mr-1 inline animate-spin" aria-hidden="true" /> Saving…</> : 'Save'}</button>
-              <button type="submit" name="save_mode" value="save_exit" disabled={busy || !hasChanges} className="h-9 rounded-md bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">{busy ? 'Saving…' : 'Save & exit'}</button>
+              <button type="submit" name="save_mode" value="save_exit" disabled={busy || !hasChanges} className="h-9 rounded-md bg-orange-600 px-4 text-sm font-semibold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">{busy ? 'Saving…' : 'Save & exit'}</button>
             </div>
           </div>
         </form>

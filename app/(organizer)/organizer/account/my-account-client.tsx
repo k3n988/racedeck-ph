@@ -22,6 +22,10 @@ async function readResponse(response: Response) {
   return result;
 }
 
+function publishAccountProfileUpdate(update: { displayName?: string; avatarUrl?: string | null }) {
+  window.dispatchEvent(new CustomEvent('racedeck:account-profile-updated', { detail: update }));
+}
+
 export default function MyAccountClient({ initialProfile }: { initialProfile: InitialProfile }) {
   const router = useRouter();
   const [tab, setTab] = useState<Tab>('profile');
@@ -136,7 +140,9 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
       const response = await fetch('/api/organizer/account/profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ first_name: draft.firstName, last_name: draft.lastName, mobile: draft.mobile }) });
       const result = await readResponse(response);
       const next = { ...profile, firstName: result.profile!.first_name, lastName: result.profile!.last_name, mobile: result.profile!.mobile ?? '' };
-      setProfile(next); setDraft({ firstName: next.firstName, lastName: next.lastName, mobile: next.mobile }); setMessage('Profile saved.'); router.refresh();
+      setProfile(next); setDraft({ firstName: next.firstName, lastName: next.lastName, mobile: next.mobile }); setMessage('Profile saved.');
+      publishAccountProfileUpdate({ displayName: `${next.firstName} ${next.lastName}`.trim() });
+      router.refresh();
       if (navigateToNext && result.next) router.push(result.next);
       return true;
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Profile could not be saved.'); return false; }
@@ -151,14 +157,21 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
     try {
       const body = new FormData(); body.set('file', file);
       const result = await readResponse(await fetch('/api/organizer/account/avatar', { method: 'POST', body }));
-      setProfile((current) => ({ ...current, avatarPath: result.avatarPath ?? null, avatarUrl: result.avatarUrl ?? null })); setMessage('Profile photo updated.'); router.refresh();
+      setProfile((current) => ({ ...current, avatarPath: result.avatarPath ?? null, avatarUrl: result.avatarUrl ?? null })); setMessage('Profile photo updated.');
+      publishAccountProfileUpdate({ avatarUrl: result.avatarUrl ?? null });
+      router.refresh();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Photo could not be uploaded.'); }
     finally { setAvatarBusy(false); if (fileInput.current) fileInput.current.value = ''; }
   }
 
   async function removeAvatar() {
     setError(''); setMessage(''); setAvatarBusy(true);
-    try { await readResponse(await fetch('/api/organizer/account/avatar', { method: 'DELETE' })); setProfile((current) => ({ ...current, avatarPath: null, avatarUrl: null })); setMessage('Profile photo removed.'); router.refresh(); }
+    try {
+      await readResponse(await fetch('/api/organizer/account/avatar', { method: 'DELETE' }));
+      setProfile((current) => ({ ...current, avatarPath: null, avatarUrl: null })); setMessage('Profile photo removed.');
+      publishAccountProfileUpdate({ avatarUrl: null });
+      router.refresh();
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Photo could not be removed.'); }
     finally { setAvatarBusy(false); }
   }

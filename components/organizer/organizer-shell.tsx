@@ -74,6 +74,8 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [drawerDisplayName, setDrawerDisplayName] = useState(displayName);
+  const [drawerAvatarUrl, setDrawerAvatarUrl] = useState(avatarUrl ?? null);
   const [unreadIssueCount, setUnreadIssueCount] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -109,6 +111,17 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
   }, [router, searchParams]);
 
   useEffect(() => { closeMobileNav(); }, [pathname, closeMobileNav]);
+  useEffect(() => { setDrawerDisplayName(displayName); }, [displayName]);
+  useEffect(() => { setDrawerAvatarUrl(avatarUrl ?? null); }, [avatarUrl]);
+  useEffect(() => {
+    const onAccountProfileUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ displayName?: string; avatarUrl?: string | null }>).detail;
+      if (typeof detail?.displayName === 'string') setDrawerDisplayName(detail.displayName);
+      if (detail && Object.prototype.hasOwnProperty.call(detail, 'avatarUrl')) setDrawerAvatarUrl(detail.avatarUrl ?? null);
+    };
+    window.addEventListener('racedeck:account-profile-updated', onAccountProfileUpdated);
+    return () => window.removeEventListener('racedeck:account-profile-updated', onAccountProfileUpdated);
+  }, []);
   useEffect(() => { if (settingsActive) setSettingsOpen(true); }, [settingsActive]);
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => { if (!accountMenuRef.current?.contains(event.target as Node)) setAccountMenuOpen(false); };
@@ -236,8 +249,8 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-6 py-5">
           <Link href="/organizer/dashboard" onClick={closeMobileNav} className="flex items-center gap-3 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange-400">
-            <span className="relative block h-9 w-40 shrink-0 overflow-hidden rounded-lg bg-white">
-              <Image src="/racedecklogo.png" alt="RaceDeck PH" fill priority sizes="160px" className="object-cover object-center" />
+            <span className="relative block h-9 w-40 shrink-0">
+              <Image src="/racedecklogo.png" alt="RaceDeck PH" fill priority sizes="160px" className="object-contain object-center brightness-0 invert" />
             </span>
           </Link>
           <button ref={closeButtonRef} type="button" onClick={closeMobileNav} className="rounded-lg p-2 text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400 lg:hidden" aria-label="Close menu">
@@ -315,8 +328,8 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
             </form>
           </div>}
           <button type="button" aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-controls="organizer-account-menu" onClick={() => setAccountMenuOpen((value) => !value)} className="flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">
-            <ProfileAvatar src={avatarUrl ?? null} name={displayName} alt="Account profile" size={36} className="h-9 w-9 shrink-0 rounded-full object-cover" fallbackClassName="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700" />
-            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-white">{displayName || email || 'Organizer'}</span><span className="block truncate text-[11px] capitalize text-white/50">{organizationRole.replaceAll('_', ' ')}</span></span>
+            <ProfileAvatar src={drawerAvatarUrl} name={drawerDisplayName} alt="Account profile" size={36} className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-white p-1 object-contain" fallbackClassName="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700" />
+            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-white">{drawerDisplayName || email || 'Organizer'}</span><span className="block truncate text-[11px] capitalize text-white/50">{organizationRole.replaceAll('_', ' ')}</span></span>
             <ChevronRight aria-hidden="true" size={15} className={`shrink-0 text-white/50 transition-transform ${accountMenuOpen ? '-rotate-90' : 'rotate-90'}`} />
           </button>
         </div>

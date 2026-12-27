@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { loadAuthContext } from '@/lib/auth/permissions';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { auditActorName, writeLegacyTeamAudit } from '@/lib/audit/organization-audit';
+import { auditActorName, writeLegacyTeamAudit, writeOrganizationAudit } from '@/lib/audit/organization-audit';
 
 const updateSchema = z.object({ role: z.string().trim().min(1).optional(), restricted_event_ids: z.array(z.string().uuid()).max(500).nullable().optional(), is_active: z.boolean().optional() }).strict().refine((value) => Object.keys(value).length > 0);
 
@@ -95,4 +95,58 @@ export async function PATCH(request: Request, { params }: { params: { memberId: 
     return NextResponse.json({ error: 'Member changes could not be saved' }, { status: 500 });
   }
   return NextResponse.json({ ok: true });
+}
+
+export async function DELETE(_request: Request, { params }: { params: { memberId: string } }) {
+  const access = await manager(); if ('response' in access) return access.response;
+  if (access.membership.role !== 'owner') return NextResponse.json({ error: 'Only the organizer owner can remove staff access' }, { status: 403 });
+  if (!z.string().uuid().safeParse(params.memberId).success) return NextResponse.json({ error: 'Member not found in this organization' }, { status: 404 });
+  const admin = createAdminClient();
+  const { data: target, error: lookupError } = await admin.from('organization_members').select('user_id,role').eq('id', params.memberId).eq('organization_id', access.membership.organization_id).maybeSingle();
+  if (lookupError) {
+    console.error('Staff account could not be checked before deletion', lookupError);
+    return NextResponse.json({ error: 'Staff account could not be checked. Try again.' }, { status: 500 });
+  }
+  if (!target) return NextResponse.json({ error: 'Member not found in this organization' }, { status: 404 });
+  if (target.role === 'owner') return NextResponse.json({ error: 'Organizer owner accounts cannot be deleted through staff management' }, { status: 403 });
+  if (target.user_id === access.context.user.id) return NextResponse.json({ error: 'You cannot delete your own account from staff management' }, { status: 400 });
+
+  const { count: otherMembershipCount, error: membershipError } = await admin.from('organization_members').select('id', { count: 'exact', head: true }).eq('user_id', target.user_id).neq('organization_id', access.membership.organization_id);
+  if (membershipError) {
+    console.error('Staff account organization memberships could not be checked', membershipError);
+    return NextResponse.json({ error: 'The account’s organization access could not be checked. Try again.' }, { status: 500 });
+  }
+  if ((otherMembershipCount ?? 0) > 0) return NextResponse.json({ error: 'This RaceDeck account belongs to another organization. Its login account cannot be deleted from this organization.' }, { status: 409 });
+
+  const { count: internalRoleCount, error: internalRoleError } = await admin.from('racedeck_internal_user_roles').select('user_id', { count: 'exact', head: true }).eq('user_id', target.user_id);
+  if (internalRoleError) {
+    console.error('Staff account platform roles could not be checked', internalRoleError);
+    return NextResponse.json({ error: 'The account’s platform access could not be checked. Try again.' }, { status: 500 });
+  }
+  if ((internalRoleCount ?? 0) > 0) return NextResponse.json({ error: 'This account has RaceDeck platform staff access and cannot be deleted from an organizer workspace.' }, { status: 409 });
+
+  const { error: deleteError } = await admin.auth.admin.deleteUser(target.user_id);
+  if (deleteError) {
+    console.error('Staff RaceDeck account deletion failed', deleteError);
+    return NextResponse.json({ error: 'The account could not be permanently deleted. It may still have protected event, legal, or operational records.' }, { status: 409 });
+  }
+
+  try {
+    await writeOrganizationAudit({
+      context: access.context,
+      organizationId: access.membership.organization_id,
+      module: 'team_management',
+      action: 'staff_account_deleted',
+      entityType: 'team_member',
+      entityId: params.memberId,
+      entityLabel: 'Staff member',
+      description: 'Permanently deleted a staff RaceDeck account',
+      oldValues: { status: 'Account deleted' },
+      newValues: { status: 'No longer exists' },
+    });
+    return NextResponse.json({ ok: true });
+  } catch (auditError) {
+    console.error('Deleted staff account audit record could not be saved', auditError);
+    return NextResponse.json({ ok: true, auditWarning: true });
+  }
 }
