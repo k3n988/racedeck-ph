@@ -33,6 +33,29 @@ const supportedConfiguration = (value: FinancialFeeConfiguration): FinancialFeeC
   methods: onlyPlatformPaymentMethods(value.methods),
 });
 
+function rebaseConfiguration(
+  current: FinancialFeeConfiguration,
+  previousBaseline: FinancialFeeConfiguration,
+  freshBaseline: FinancialFeeConfiguration,
+): FinancialFeeConfiguration {
+  const methods = { ...freshBaseline.methods };
+  for (const [method, currentFee] of Object.entries(current.methods)) {
+    const previousFee = previousBaseline.methods[method];
+    const freshFee = freshBaseline.methods[method];
+    if (!previousFee || !freshFee) continue;
+    methods[method] = {
+      enabled: currentFee.enabled !== previousFee.enabled ? currentFee.enabled : freshFee.enabled,
+      percentBps: currentFee.percentBps !== previousFee.percentBps ? currentFee.percentBps : freshFee.percentBps,
+      fixedFeeCents: currentFee.fixedFeeCents !== previousFee.fixedFeeCents ? currentFee.fixedFeeCents : freshFee.fixedFeeCents,
+      vatBps: currentFee.vatBps !== previousFee.vatBps ? currentFee.vatBps : freshFee.vatBps,
+      customerPassThroughPermitted: currentFee.customerPassThroughPermitted !== previousFee.customerPassThroughPermitted
+        ? currentFee.customerPassThroughPermitted
+        : freshFee.customerPassThroughPermitted,
+    };
+  }
+  return { ...freshBaseline, methods };
+}
+
 export default function FinancialFeeSettings({ initialConfig, livePaymentsEnabled }: { initialConfig: FinancialFeeConfiguration; livePaymentsEnabled: boolean }) {
   const [configuration, setConfiguration] = useState<FinancialFeeConfiguration>(() => supportedConfiguration(structuredClone(initialConfig)));
   const [baseline, setBaseline] = useState<FinancialFeeConfiguration>(() => supportedConfiguration(structuredClone(initialConfig)));
@@ -91,6 +114,17 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
         signal: controller.signal,
       });
       const body = await response.json().catch(() => null) as { configuration?: FinancialFeeConfiguration; error?: string } | null;
+      if (response.status === 409 && body?.configuration) {
+        const freshBaseline = supportedConfiguration(body.configuration);
+        const latest = currentValues.current;
+        setBaseline(freshBaseline);
+        setConfiguration(rebaseConfiguration(latest.configuration, latest.baseline, freshBaseline));
+        setFeedback({
+          kind: 'error',
+          text: `Fee settings changed in another session. Your edits were kept on configuration v${freshBaseline.version}; review them and save again.`,
+        });
+        return false;
+      }
       if (!response.ok || !body?.configuration) throw new Error(body?.error || 'Financial fee settings could not be saved.');
       setConfiguration(body.configuration);
       setBaseline(body.configuration);

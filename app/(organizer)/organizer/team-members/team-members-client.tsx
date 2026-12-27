@@ -52,6 +52,11 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
   const visibleMembers = filteredMembers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   useEffect(() => {
     let active = true;
+    let consecutiveFailures = 0;
+    let timer: number | undefined;
+    const schedule = (delay: number) => {
+      if (active) timer = window.setTimeout(() => void refreshPresence(), delay);
+    };
     const refreshPresence = async () => {
       try {
         const response = await fetch(`/api/organizer/team-presence?organization_id=${encodeURIComponent(organizationId)}`, { cache: 'no-store' });
@@ -59,12 +64,23 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
         if (active && response.ok) {
           setOnlineUserIds(new Set(Array.isArray(result.onlineUserIds) ? result.onlineUserIds : []));
           setPresenceAvailable(true);
-        } else if (active) setPresenceAvailable(false);
-      } catch { if (active) setPresenceAvailable(false); }
+          consecutiveFailures = 0;
+        } else if (active) {
+          setPresenceAvailable(false);
+          consecutiveFailures += 1;
+        }
+      } catch {
+        if (active) {
+          setPresenceAvailable(false);
+          consecutiveFailures += 1;
+        }
+      } finally {
+        const delay = consecutiveFailures === 0 ? 30_000 : Math.min(30_000 * 2 ** Math.min(consecutiveFailures, 4), 300_000);
+        schedule(delay);
+      }
     };
     void refreshPresence();
-    const timer = window.setInterval(() => void refreshPresence(), 30_000);
-    return () => { active = false; window.clearInterval(timer); };
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer); };
   }, [organizationId]);
   useEffect(() => setCurrentPage(1), [search, statusFilter]);
   useEffect(() => setCurrentPage(page => Math.min(page, pageCount)), [pageCount]);

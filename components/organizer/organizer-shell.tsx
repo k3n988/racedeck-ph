@@ -134,19 +134,39 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
   useEffect(() => {
     let active = true;
     let inFlight = false;
+    let consecutiveFailures = 0;
+    let timer: number | undefined;
+    const schedule = (delay: number) => {
+      if (!active) return;
+      timer = window.setTimeout(() => void heartbeat(), delay);
+    };
     const heartbeat = async () => {
-      if (!active || inFlight || document.visibilityState !== 'visible') return;
+      if (!active || inFlight) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (document.visibilityState !== 'visible') {
+        schedule(45_000);
+        return;
+      }
       inFlight = true;
       try {
-        await fetch(`/api/organizer/team-presence?organization_id=${encodeURIComponent(organizationId)}`, { method: 'POST', cache: 'no-store', keepalive: true });
-      } catch { /* Presence is best-effort while offline. */ }
-      finally { inFlight = false; }
+        const response = await fetch(`/api/organizer/team-presence?organization_id=${encodeURIComponent(organizationId)}`, { method: 'POST', cache: 'no-store', keepalive: true });
+        consecutiveFailures = response.ok ? 0 : consecutiveFailures + 1;
+      } catch { consecutiveFailures += 1; /* Presence is best-effort while offline. */ }
+      finally {
+        inFlight = false;
+        const delay = consecutiveFailures === 0 ? 45_000 : Math.min(45_000 * 2 ** Math.min(consecutiveFailures, 3), 300_000);
+        schedule(delay);
+      }
     };
-    const onVisibilityChange = () => { if (document.visibilityState === 'visible') void heartbeat(); };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (timer !== undefined) window.clearTimeout(timer);
+        void heartbeat();
+      }
+    };
     void heartbeat();
-    const timer = window.setInterval(() => void heartbeat(), 45_000);
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisibilityChange); };
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibilityChange); };
   }, [organizationId]);
   useEffect(() => {
     const desktopLayout = window.matchMedia('(min-width: 1024px)');
