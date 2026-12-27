@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import Image from 'next/image';
 import { redirect } from 'next/navigation';
 import { FileClock, TriangleAlert } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -38,6 +39,21 @@ export default async function AdminAuditLogsPage({ searchParams }: { searchParam
     db.from('audit_logs').select('id', { count: 'exact', head: true }),
   ]);
   const rows = data ?? [];
+  const actorIds = Array.from(new Set(rows.flatMap((row) => row.actor_user_id ? [row.actor_user_id] : [])));
+  const actorProfiles = new Map<string, { name: string; avatarUrl: string | null }>();
+  if (actorIds.length) {
+    const { data: profiles } = await db.from('user_profiles').select('id,first_name,last_name,avatar_path').in('id', actorIds);
+    const avatarPaths = (profiles ?? []).flatMap((profile) => profile.avatar_path?.startsWith(`${profile.id}/`) ? [profile.avatar_path] : []);
+    const { data: signedAvatars } = avatarPaths.length
+      ? await db.storage.from('profile-avatars').createSignedUrls(avatarPaths, 3600)
+      : { data: [] };
+    const signedAvatarMap = new Map((signedAvatars ?? []).flatMap((avatar) => avatar.path && avatar.signedUrl ? [[avatar.path, avatar.signedUrl] as const] : []));
+    for (const profile of profiles ?? []) {
+      const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ').trim() || 'Unknown user';
+      const avatarPath = profile.avatar_path?.startsWith(`${profile.id}/`) ? profile.avatar_path : null;
+      actorProfiles.set(profile.id, { name, avatarUrl: avatarPath ? signedAvatarMap.get(avatarPath) ?? null : null });
+    }
+  }
   const total = count ?? 0;
   const maxPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const pageUrl = (target: number) => {
@@ -59,7 +75,7 @@ export default async function AdminAuditLogsPage({ searchParams }: { searchParam
     <DataTable footer={pagination} headers={['Timestamp', 'Actor', 'Action', 'Resource', 'Reference', 'Scope']}>
       {error ? <tr><td colSpan={6} className="px-4 py-10 text-center"><div className="mx-auto flex max-w-md flex-col items-center"><TriangleAlert size={23} className="text-amber-600" aria-hidden="true" /><p className="mt-3 font-bold text-[#071b41]">Audit records could not be loaded</p><p className="mt-1 text-sm text-slate-500">Refresh after checking the database connection.</p></div></td></tr> : rows.length ? rows.map((row) => <tr key={row.id} className="hover:bg-slate-50">
         <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-500">{dateTime(row.occurred_at)}</td>
-        <td className="px-4 py-3"><p className="font-semibold">{row.actor_role_context ?? 'System'}</p><p className="font-mono text-xs text-slate-500">{abbreviate(row.actor_user_id)}</p></td>
+        <td className="px-4 py-3"><div className="flex min-w-0 items-center gap-2.5">{actorProfiles.get(row.actor_user_id ?? '')?.avatarUrl ? <Image src={actorProfiles.get(row.actor_user_id ?? '')?.avatarUrl ?? ''} alt={`${actorProfiles.get(row.actor_user_id ?? '')?.name ?? 'Actor'} profile`} width={34} height={34} unoptimized className="h-[34px] w-[34px] shrink-0 rounded-full border border-slate-200 object-cover" /> : <span aria-hidden="true" className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-full bg-orange-50 text-xs font-extrabold text-orange-700">{(actorProfiles.get(row.actor_user_id ?? '')?.name ?? 'System').slice(0, 1).toUpperCase()}</span>}<span className="min-w-0"><span className="block max-w-48 truncate font-semibold" title={actorProfiles.get(row.actor_user_id ?? '')?.name ?? 'System'}>{actorProfiles.get(row.actor_user_id ?? '')?.name ?? 'System'}</span><span className="block text-xs text-slate-500">{row.actor_role_context ?? 'System'} · {abbreviate(row.actor_user_id)}</span></span></div></td>
         <td className="px-4 py-3 font-semibold capitalize">{row.action.replaceAll('_', ' ')}</td>
         <td className="px-4 py-3 capitalize">{row.resource_type.replaceAll('_', ' ')}</td>
         <td className="px-4 py-3 font-mono text-xs"><Link href={`/admin/audit-logs/${row.id}`} className="text-orange-700 hover:underline">{abbreviate(row.resource_id)}</Link></td>

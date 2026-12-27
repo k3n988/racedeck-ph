@@ -11,7 +11,7 @@ import { OptionalEventLinks } from "@/components/organizer/optional-event-links"
 import { eventPlatformLinkIsValid, type OptionalEventLinkPlatform } from "@/lib/events/event-social-links";
 import { composeEventDescription } from "@/lib/events/event-description";
 import { DEFAULT_PERSONAL_INFORMATION_FIELDS, PERSONAL_INFORMATION_FIELDS as personalInformationFields } from "@/lib/registration-form/personal-information-fields";
-import { Check, X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { BannerFrameEditor, type BannerFrame } from "@/components/organizer/banner-frame-editor";
 import { manilaDateTimeToIso } from "@/lib/events/category-pricing";
 import { variantOptionsPayload } from "@/lib/events/variant-options";
@@ -42,6 +42,21 @@ type Category = {
 type CategoryGroup = { id: string; name: string };
 type UploadValue = { url: string; file: File | null };
 type Sponsor = { name: string; logo: UploadValue };
+
+function configuredPublicSiteOrigin() {
+  const productionFallback = "https://racedeck-ph.vercel.app";
+  const configuredUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (!configuredUrl) return process.env.NODE_ENV === "production" ? productionFallback : "";
+  try {
+    const url = new URL(configuredUrl);
+    if (process.env.NODE_ENV === "production" && (url.protocol !== "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1")) {
+      return productionFallback;
+    }
+    return url.origin;
+  } catch {
+    return process.env.NODE_ENV === "production" ? productionFallback : "";
+  }
+}
 
 type RegistrationQuestion = {
   id: string;
@@ -314,6 +329,8 @@ export default function CreateEventPage() {
   const [saveProgress, setSaveProgress] = useState(0);
   const saveProgressTracker = useRef({ completed: 0, total: 1 });
   const [draftEventId, setDraftEventId] = useState<string | null>(null);
+  const publicSiteOrigin = configuredPublicSiteOrigin();
+  const [eventUrlCopyStatus, setEventUrlCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [organizationSlug, setOrganizationSlug] = useState("");
   const [form, setForm] = useState({
@@ -332,6 +349,18 @@ export default function CreateEventPage() {
     logo: emptyUpload(),
     banner: emptyUpload(),
   });
+  const publicEventPath = form.slug ? `/events/${encodeURIComponent(form.slug)}` : "/events/your-event-name";
+  const publicEventUrl = publicSiteOrigin ? `${publicSiteOrigin}${publicEventPath}` : publicEventPath;
+  const validEventSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(form.slug) && form.slug.length <= 180;
+  async function copyPublicEventUrl() {
+    try {
+      await navigator.clipboard.writeText(publicEventUrl);
+      setEventUrlCopyStatus("copied");
+      window.setTimeout(() => setEventUrlCopyStatus("idle"), 2000);
+    } catch {
+      setEventUrlCopyStatus("error");
+    }
+  }
   const [optionalLinks, setOptionalLinks] = useState<Partial<Record<OptionalEventLinkPlatform, string>>>({});
   const [bannerFrame, setBannerFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [logoFrame, setLogoFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
@@ -1203,9 +1232,23 @@ export default function CreateEventPage() {
                   onBlur={() => touchField("eventSlug")}
                   error={shouldShowFieldError("eventSlug", 0) && (!form.slug.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(form.slug) || form.slug.length > 180) ? "Use lowercase letters, numbers, and single hyphens (up to 180 characters)." : undefined}
                 />
-                <div className="-mt-3 flex min-w-0 items-center gap-3 text-xs text-slate-500 sm:col-span-2">
-                  <span className="shrink-0">Participant registration URL</span>
-                  <p className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-lg bg-slate-50 px-3 py-2 font-medium text-slate-700">/register/{organizationSlug || "your-organization"}/{form.slug || "your-event-name"}</p>
+                <div className="-mt-3 min-w-0 space-y-2 text-xs text-slate-500 sm:col-span-2">
+                  <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">Public event details URL</span>
+                      <button type="button" onClick={copyPublicEventUrl} disabled={!validEventSlug || !publicSiteOrigin} className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 font-semibold text-slate-700 transition hover:border-orange-400 hover:text-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 disabled:cursor-not-allowed disabled:opacity-50" aria-label="Copy public event URL">
+                        {eventUrlCopyStatus === "copied" ? <Check aria-hidden="true" className="h-3.5 w-3.5" /> : <Copy aria-hidden="true" className="h-3.5 w-3.5" />}
+                        {eventUrlCopyStatus === "copied" ? "Copied" : "Copy link"}
+                      </button>
+                    </div>
+                    <p className="mt-2 min-w-0 overflow-x-auto whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-[#071b41]" aria-label="Public event URL preview">{publicEventUrl}</p>
+                    <p className="mt-1 text-slate-500">The public page becomes available after the event is published.</p>
+                    <p aria-live="polite" className={eventUrlCopyStatus === "error" ? "mt-1 text-red-700" : "sr-only"}>{eventUrlCopyStatus === "error" ? "Could not copy the link. Select and copy the URL above." : ""}</p>
+                  </div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="shrink-0">Participant registration URL</span>
+                    <p className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-lg bg-slate-50 px-3 py-2 font-medium text-slate-700">{publicSiteOrigin}/register/{organizationSlug || "your-organization"}/{form.slug || "your-event-name"}</p>
+                  </div>
                 </div>
                 <TextField
                   label="Tagline (optional)"

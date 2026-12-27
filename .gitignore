@@ -26,3 +26,6 @@ node_modules/
 /playwright/.last-run.json
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+
+.vercel
+.env*
