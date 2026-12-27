@@ -3,18 +3,19 @@
 import { ToastFeedback } from '@/components/toast-feedback';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { Check, ChevronLeft, ChevronRight, MailPlus, MoreHorizontal, Search, Shield, UsersRound, X } from 'lucide-react';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
 
-export type TeamMemberView = { id: string; userId: string; name: string; email: string | null; role: string; roleLabel: string; isActive: boolean; invitePending: boolean; allEvents: boolean; restrictedEventIds: string[] };
+export type TeamMemberView = { id: string; userId: string; name: string; avatarUrl: string | null; email: string | null; role: string; roleLabel: string; isActive: boolean; invitePending: boolean; allEvents: boolean; restrictedEventIds: string[] };
 export type TeamRoleView = { role: string; displayName: string };
 export type TeamEventView = { id: string; name: string };
-type Props = { members: TeamMemberView[]; roles: TeamRoleView[]; events: TeamEventView[]; canManage: boolean; currentUserId: string };
+type Props = { members: TeamMemberView[]; roles: TeamRoleView[]; events: TeamEventView[]; canManage: boolean; currentUserId: string; organizationId: string };
 type Mode = 'invite' | 'edit' | null;
 
 const fieldClass = 'mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-100';
 
-export default function TeamMembersClient({ members, roles, events, canManage, currentUserId }: Props) {
+export default function TeamMembersClient({ members, roles, events, canManage, currentUserId, organizationId }: Props) {
   const router = useRouter();
   const { setHeaderAction } = useRegistrationsHeader();
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -28,6 +29,8 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
+  const [presenceAvailable, setPresenceAvailable] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -39,12 +42,30 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
   const staffRoles = useMemo(() => roles.filter(item => item.role !== 'owner'), [roles]);
   const filteredMembers = useMemo(() => members.filter(member => {
     const haystack = `${member.name} ${member.email ?? ''} ${member.roleLabel}`.toLowerCase();
-    return haystack.includes(search.trim().toLowerCase()) && (statusFilter === 'all' || (statusFilter === 'active' ? member.isActive && !member.invitePending : statusFilter === 'pending' ? member.isActive && member.invitePending : !member.isActive));
-  }), [members, search, statusFilter]);
+    const isOnline = member.isActive && !member.invitePending && onlineUserIds.has(member.userId);
+    const matchesStatus = statusFilter === 'all' || (statusFilter === 'online' ? isOnline : statusFilter === 'offline' ? member.isActive && !member.invitePending && !isOnline : statusFilter === 'active' ? member.isActive && !member.invitePending : statusFilter === 'pending' ? member.isActive && member.invitePending : !member.isActive);
+    return haystack.includes(search.trim().toLowerCase()) && matchesStatus;
+  }), [members, onlineUserIds, search, statusFilter]);
   const showActions = canManage && members.some(member => member.role !== 'owner' && member.userId !== currentUserId);
   const pageSize = 10;
   const pageCount = Math.max(1, Math.ceil(filteredMembers.length / pageSize));
   const visibleMembers = filteredMembers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  useEffect(() => {
+    let active = true;
+    const refreshPresence = async () => {
+      try {
+        const response = await fetch(`/api/organizer/team-presence?organization_id=${encodeURIComponent(organizationId)}`, { cache: 'no-store' });
+        const result = await response.json().catch(() => ({})) as { onlineUserIds?: string[] };
+        if (active && response.ok) {
+          setOnlineUserIds(new Set(Array.isArray(result.onlineUserIds) ? result.onlineUserIds : []));
+          setPresenceAvailable(true);
+        } else if (active) setPresenceAvailable(false);
+      } catch { if (active) setPresenceAvailable(false); }
+    };
+    void refreshPresence();
+    const timer = window.setInterval(() => void refreshPresence(), 30_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [organizationId]);
   useEffect(() => setCurrentPage(1), [search, statusFilter]);
   useEffect(() => setCurrentPage(page => Math.min(page, pageCount)), [pageCount]);
   useEffect(() => {
@@ -143,17 +164,17 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
         <label className="relative block w-full sm:max-w-sm"><span className="sr-only">Search staff</span><Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true"/><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or email" className="min-h-10 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-sm outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-100"/></label>
-        <label><span className="sr-only">Filter staff by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 sm:w-auto"><option value="all">All statuses</option><option value="active">Active</option><option value="pending">Invitation pending</option><option value="inactive">Inactive</option></select></label>
+        <label><span className="sr-only">Filter staff by status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 sm:w-auto"><option value="all">All statuses</option><option value="online" disabled={!presenceAvailable}>Online now</option><option value="offline" disabled={!presenceAvailable}>Offline</option><option value="active">Active membership</option><option value="pending">Invitation pending</option><option value="inactive">Inactive</option></select></label>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[760px] text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-5 py-3 font-bold">Staff member</th><th className="px-5 py-3 font-bold">Role</th><th className="px-5 py-3 font-bold">Event access</th><th className="px-5 py-3 font-bold">Status</th>{showActions && <th className="px-5 py-3 text-right font-bold">Actions</th>}</tr></thead>
           <tbody className="divide-y divide-slate-100">
             {visibleMembers.map(member => <tr key={member.id} className="hover:bg-slate-50/70">
-              <td className="px-5 py-4"><div className="flex items-center gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-orange-50 text-sm font-extrabold text-orange-700">{member.name.slice(0, 1).toUpperCase()}</span><div className="min-w-0"><p className="font-bold text-[#0b2348]">{member.name}</p><p className="max-w-[280px] truncate text-xs text-slate-500">{member.email ?? 'Email unavailable'}</p></div></div></td>
+              <td className="px-5 py-4"><div className="flex items-center gap-3"><ProfileAvatar src={member.avatarUrl} name={member.name} size={40} className="h-10 w-10 shrink-0 rounded-full border border-slate-200 object-cover" fallbackClassName="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-orange-50 text-sm font-extrabold text-orange-700" /><div className="min-w-0"><p className="font-bold text-[#0b2348]">{member.name}</p><p className="max-w-[280px] truncate text-xs text-slate-500">{member.email ?? 'Email unavailable'}</p></div></div></td>
               <td className="px-5 py-4"><span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700"><Shield size={13} aria-hidden="true"/>{member.roleLabel}</span></td>
               <td className="px-5 py-4 text-slate-600">{member.allEvents ? 'All events' : `${member.restrictedEventIds.length} selected event${member.restrictedEventIds.length === 1 ? '' : 's'}`}</td>
-              <td className="px-5 py-4"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${!member.isActive ? 'bg-slate-100 text-slate-600' : member.invitePending ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}><span className={`h-1.5 w-1.5 rounded-full ${!member.isActive ? 'bg-slate-400' : member.invitePending ? 'bg-amber-500' : 'bg-emerald-500'}`}/>{!member.isActive ? 'Inactive' : member.invitePending ? 'Invitation pending' : 'Active'}</span></td>
+              <td className="px-5 py-4"><div className="flex flex-col items-start gap-1.5"><span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${!member.isActive ? 'bg-slate-100 text-slate-600' : member.invitePending ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'}`}><span className={`h-1.5 w-1.5 rounded-full ${!member.isActive ? 'bg-slate-400' : member.invitePending ? 'bg-amber-500' : 'bg-emerald-500'}`}/>{!member.isActive ? 'Inactive' : member.invitePending ? 'Invitation pending' : 'Active'}</span>{member.isActive && !member.invitePending && <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${!presenceAvailable ? 'text-slate-400' : onlineUserIds.has(member.userId) ? 'text-emerald-700' : 'text-slate-500'}`} title={!presenceAvailable ? 'Online presence is unavailable until the database migration is applied.' : undefined}><span className={`h-1.5 w-1.5 rounded-full ${!presenceAvailable ? 'bg-slate-300' : onlineUserIds.has(member.userId) ? 'bg-emerald-500' : 'bg-slate-300'}`}/>{!presenceAvailable ? 'Presence unavailable' : onlineUserIds.has(member.userId) ? 'Online now' : 'Offline'}</span>}</div></td>
               {showActions && <td className="px-5 py-4 text-right">{member.role !== 'owner' && member.userId !== currentUserId ? <div ref={openActionId === member.id ? actionMenuRef : undefined} className="relative inline-block text-left"><button type="button" disabled={busy} aria-label={`Actions for ${member.name}`} aria-haspopup="menu" aria-expanded={openActionId === member.id} onClick={() => setOpenActionId(current => current === member.id ? null : member.id)} className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:border-orange-300 hover:bg-orange-50 hover:text-[#0b2348] disabled:opacity-50"><MoreHorizontal size={20} aria-hidden="true"/></button>{openActionId === member.id && <div role="menu" className="absolute right-0 top-10 z-30 min-w-40 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"><button type="button" role="menuitem" onClick={() => openEdit(member)} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50">Edit access</button><button type="button" role="menuitem" onClick={() => void setMemberActive(member, !member.isActive)} className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-medium ${member.isActive ? 'text-red-700 hover:bg-red-50' : 'text-emerald-700 hover:bg-emerald-50'}`}>{member.isActive ? 'Deactivate' : 'Reactivate'}</button></div>}</div> : <span aria-label="No actions available" className="text-slate-400">—</span>}</td>}
             </tr>)}
           </tbody>

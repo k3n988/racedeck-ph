@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -78,7 +79,6 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
-  const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((name) => name[0]).join('').toUpperCase() || 'OR';
   const eventList = pathname === '/organizer/events';
   const eventIdForPreview = pathname.match(/^\/organizer\/events\/([^/]+)/)?.[1];
   const previewHref = eventIdForPreview && eventIdForPreview !== 'create' && !pathname.endsWith('/preview')
@@ -130,6 +130,23 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
     const timer = window.setInterval(() => void refreshUnreadCount(), 60000);
     window.addEventListener('racedeck:issue-read', refreshUnreadCount);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('racedeck:issue-read', refreshUnreadCount); };
+  }, [organizationId]);
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    const heartbeat = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return;
+      inFlight = true;
+      try {
+        await fetch(`/api/organizer/team-presence?organization_id=${encodeURIComponent(organizationId)}`, { method: 'POST', cache: 'no-store', keepalive: true });
+      } catch { /* Presence is best-effort while offline. */ }
+      finally { inFlight = false; }
+    };
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') void heartbeat(); };
+    void heartbeat();
+    const timer = window.setInterval(() => void heartbeat(), 45_000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisibilityChange); };
   }, [organizationId]);
   useEffect(() => {
     const desktopLayout = window.matchMedia('(min-width: 1024px)');
@@ -278,7 +295,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
             </form>
           </div>}
           <button type="button" aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-controls="organizer-account-menu" onClick={() => setAccountMenuOpen((value) => !value)} className="flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">
-            {avatarUrl ? <Image src={avatarUrl} alt="" width={36} height={36} unoptimized className="h-9 w-9 shrink-0 rounded-full object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700">{initials}</span>}
+            <ProfileAvatar src={avatarUrl ?? null} name={displayName} alt="Account profile" size={36} className="h-9 w-9 shrink-0 rounded-full object-cover" fallbackClassName="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700" />
             <span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-white">{displayName || email || 'Organizer'}</span><span className="block truncate text-[11px] capitalize text-white/50">{organizationRole.replaceAll('_', ' ')}</span></span>
             <ChevronRight aria-hidden="true" size={15} className={`shrink-0 text-white/50 transition-transform ${accountMenuOpen ? '-rotate-90' : 'rotate-90'}`} />
           </button>

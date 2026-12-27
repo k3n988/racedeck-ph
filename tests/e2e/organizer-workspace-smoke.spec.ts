@@ -14,6 +14,9 @@ const workspaceRoutes = [
 ];
 
 test.describe('Organizer Portal and Event Workspace route smoke', () => {
+  // The route loop intentionally visits every workspace page in both viewport projects.
+  // A cold Next.js dev server compiles many pages and can exceed Playwright's 30s default.
+  test.setTimeout(90_000);
   test.skip(!hasConfiguredTestAccount('ORGANIZER'), 'Requires a seeded local Organizer account.');
 
   test('loads core organizer pages and available event operation routes without lingering loaders', async ({ organizerPage }) => {

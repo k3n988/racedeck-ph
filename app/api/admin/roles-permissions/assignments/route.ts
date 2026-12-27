@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { requireInternalRoleManagement } from '@/lib/auth/rbac';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -14,16 +15,8 @@ const revokeSchema = z.object({
 });
 
 async function findUserByEmail(admin: ReturnType<typeof createAdminClient>, email: string) {
-  const perPage = 1000;
-  const maxPages = 50;
-  for (let page = 1; page <= maxPages; page += 1) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage });
-    if (error) return { user: null, error };
-    const user = data.users.find((candidate) => candidate.email?.trim().toLowerCase() === email);
-    if (user) return { user, error: null };
-    if (data.users.length < perPage) return { user: null, error: null };
-  }
-  return { user: null, error: new Error('Account search reached its safe page limit') };
+  const { data, error } = await (admin as unknown as SupabaseClient).rpc('lookup_internal_user_id_by_email', { p_email: email });
+  return { userId: typeof data === 'string' ? data : null, error };
 }
 
 export async function POST(request: Request) {
@@ -42,9 +35,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Account lookup could not be completed. Try again shortly.' }, { status: 503 });
   }
 
-  let user = lookup.user;
+  let userId = lookup.userId;
   let invited = false;
-  if (!user) {
+  if (!userId) {
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? new URL(request.url).origin;
     const destination = parsed.data.roles.includes('admin') || parsed.data.roles.includes('super_admin')
       ? '/admin/dashboard'
@@ -58,12 +51,12 @@ export async function POST(request: Request) {
       console.error('Internal staff invitation failed', error);
       return NextResponse.json({ error: 'The account could not be found or invited. Check the email and auth email settings.' }, { status: 400 });
     }
-    user = data.user;
+    userId = data.user.id;
     invited = true;
   }
 
   const { error } = await admin.rpc('grant_internal_user_roles', {
-    p_user_id: user.id,
+    p_user_id: userId,
     p_roles: parsed.data.roles,
     p_actor_user_id: context.user.id,
   });
@@ -78,7 +71,7 @@ export async function POST(request: Request) {
     }, { status: error.message.includes('super administrator') ? 403 : 500 });
   }
 
-  return NextResponse.json({ user_id: user.id, email, roles: parsed.data.roles, invited }, { status: invited ? 201 : 200 });
+  return NextResponse.json({ user_id: userId, email, roles: parsed.data.roles, invited }, { status: invited ? 201 : 200 });
 }
 
 export async function DELETE(request: Request) {

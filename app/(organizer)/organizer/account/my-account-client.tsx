@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { createClient } from '@/lib/supabase/client';
 import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { Camera, CheckCircle2, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, Monitor, ShieldCheck, UserRound, X } from 'lucide-react';
@@ -201,7 +201,7 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
     finally { setBusy(false); }
   }
 
-  const initials = `${profile.firstName[0] ?? ''}${profile.lastName[0] ?? ''}`.toUpperCase() || 'U';
+  const avatarName = `${profile.firstName} ${profile.lastName}`.trim() || profile.email || 'User';
   const passwordFields = profile.hasPassword
     ? [{ key: 'current' as const, label: 'Current password (if you use one)', autocomplete: 'current-password' }, { key: 'next' as const, label: 'New password', autocomplete: 'new-password' }, { key: 'confirm' as const, label: 'Confirm new password', autocomplete: 'new-password' }]
     : [{ key: 'next' as const, label: 'New password', autocomplete: 'new-password' }, { key: 'confirm' as const, label: 'Confirm new password', autocomplete: 'new-password' }];
@@ -216,7 +216,7 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
       {tab === 'profile' ? <div id="account-profile-panel" role="tabpanel" aria-labelledby="account-profile-tab" className="p-5 sm:p-7">
         <form onSubmit={saveProfile}>
           <div className="flex flex-wrap items-center gap-4 border-b border-slate-100 pb-6">
-            {profile.avatarUrl ? <Image src={profile.avatarUrl} alt="Your profile" width={64} height={64} unoptimized className="h-16 w-16 rounded-full border border-slate-200 object-cover" /> : <span aria-label="Profile initials" className="grid h-16 w-16 place-items-center rounded-full bg-orange-50 text-lg font-extrabold text-orange-700">{initials}</span>}
+            <ProfileAvatar src={profile.avatarUrl} name={avatarName} alt="Your profile" size={64} className="h-16 w-16 rounded-full border border-slate-200 object-cover" fallbackClassName="grid h-16 w-16 place-items-center rounded-full bg-orange-50 text-lg font-extrabold text-orange-700" />
             <div><p className="font-bold text-slate-900">Profile photo</p><p className="mt-0.5 text-xs text-slate-500">JPG, PNG, or WebP. Maximum 2 MiB.</p><div className="mt-2 flex gap-2"><button type="button" disabled={avatarBusy} aria-busy={avatarBusy} onClick={() => fileInput.current?.click()} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Camera size={14} />{avatarBusy ? 'Uploading…' : profile.avatarUrl ? 'Replace photo' : 'Upload photo'}</button>{(profile.avatarUrl || profile.avatarPath) && <button type="button" disabled={avatarBusy} onClick={removeAvatar} className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-red-700 disabled:opacity-50">Remove</button>}</div><input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void uploadAvatar(event.target.files?.[0])} /></div>
           </div>
           <div className="mt-6 grid gap-5 sm:grid-cols-2">
