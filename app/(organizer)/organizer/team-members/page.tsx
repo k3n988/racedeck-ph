@@ -93,5 +93,5 @@ export default async function OrganizerTeamMembersPage({ searchParams }: { searc
     };
   });
   const canManage=membership.role==='owner'||membership.permissions.includes('manage_team');
-  return <TeamManagementTabs activeTab={activeTab} canViewAudit={membership.role==='owner'}><TeamMembersClient members={memberViews} roles={roleViews} events={visibleEvents.map((event):TeamEventView=>({id:event.id,name:event.name}))} canManage={canManage} canDeleteMembers={membership.role==='owner'} currentUserId={context.user.id} organizationId={membership.organization_id}/></TeamManagementTabs>
+  return <TeamManagementTabs activeTab={activeTab} canViewAudit={membership.role==='owner'}><TeamMembersClient members={memberViews} roles={roleViews} events={visibleEvents.map((event):TeamEventView=>({id:event.id,name:event.name}))} canManage={canManage} canDeleteMembers={membership.role==='owner'} canResendInvitations={membership.role==='owner'} currentUserId={context.user.id} organizationId={membership.organization_id}/></TeamManagementTabs>
 }

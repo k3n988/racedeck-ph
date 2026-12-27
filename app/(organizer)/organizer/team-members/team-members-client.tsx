@@ -5,19 +5,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { ProfileAvatar } from '@/components/profile-avatar';
-import { Check, ChevronLeft, ChevronRight, MailPlus, MoreHorizontal, Search, Shield, Trash2, UsersRound, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Mail, MailPlus, MoreHorizontal, Search, Shield, Trash2, UsersRound, X } from 'lucide-react';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
 
 export type TeamMemberView = { id: string; userId: string; name: string; avatarUrl: string | null; email: string | null; role: string; roleLabel: string; isActive: boolean; invitePending: boolean; allEvents: boolean; restrictedEventIds: string[] };
 export type TeamRoleView = { role: string; displayName: string };
 export type TeamEventView = { id: string; name: string };
-type Props = { members: TeamMemberView[]; roles: TeamRoleView[]; events: TeamEventView[]; canManage: boolean; canDeleteMembers: boolean; currentUserId: string; organizationId: string };
+type Props = { members: TeamMemberView[]; roles: TeamRoleView[]; events: TeamEventView[]; canManage: boolean; canDeleteMembers: boolean; canResendInvitations: boolean; currentUserId: string; organizationId: string };
 type Mode = 'invite' | 'edit' | null;
 type ActionMenuPosition = { top: number; left: number };
 
 const fieldClass = 'mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-100';
 const actionMenuWidth = 192;
-const actionMenuHeight = 132;
+const actionMenuHeight = 176;
 
 function getActionMenuPosition(button: HTMLButtonElement): ActionMenuPosition {
   const rect = button.getBoundingClientRect();
@@ -31,7 +31,7 @@ function getActionMenuPosition(button: HTMLButtonElement): ActionMenuPosition {
   };
 }
 
-export default function TeamMembersClient({ members, roles, events, canManage, canDeleteMembers, currentUserId, organizationId }: Props) {
+export default function TeamMembersClient({ members, roles, events, canManage, canDeleteMembers, canResendInvitations, currentUserId, organizationId }: Props) {
   const router = useRouter();
   const { setHeaderAction } = useRegistrationsHeader();
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -208,9 +208,11 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? 'The request could not be completed.');
       setMode(null);
-      setMessage(invitation ? data.signInLinkSent
-        ? `Secure sign-in link sent to ${email.trim()}. They can open it to access RaceDeck without setting or sharing a password.`
-        : `Secure invitation link sent to ${email.trim()}. They can open it to access RaceDeck without setting or sharing a password.`
+      setMessage(invitation ? data.accountSetupRequired
+        ? `Account setup link sent to ${email.trim()}. They can create and confirm their own password before signing in.`
+        : data.signInLinkSent
+          ? `Secure sign-in link sent to ${email.trim()}. They can use their existing RaceDeck account to sign in.`
+          : `Secure invitation link sent to ${email.trim()}. They can use their existing RaceDeck account to sign in.`
         : 'Staff member updated.');
       router.refresh();
     } catch (submitError) {
@@ -228,6 +230,20 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
       setOpenActionId(null); setActionMenuPosition(null); setMessage(`${member.name} has been ${nextActive ? 'reactivated' : 'deactivated'}.`); router.refresh();
     } catch (deactivateError) { setError(deactivateError instanceof Error ? deactivateError.message : `The staff member could not be ${nextActive ? 'reactivated' : 'deactivated'}.`); }
     finally { setBusy(false); }
+  }
+
+  async function resendInvitation(member: TeamMemberView) {
+    if (!canResendInvitations || !member.invitePending || !member.email) return;
+    setBusy(true); setError(''); setMessage(''); setOpenActionId(null); setActionMenuPosition(null);
+    try {
+      const response = await fetch(`/api/organizer/team-members/${member.id}/resend`, { method: 'POST' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error ?? 'The invitation email could not be resent.');
+      setMessage(`Invitation email resent to ${member.email}.`);
+      router.refresh();
+    } catch (resendError) {
+      setError(resendError instanceof Error ? resendError.message : 'The invitation email could not be resent.');
+    } finally { setBusy(false); }
   }
 
   async function deleteMember(member: TeamMemberView) {
@@ -276,6 +292,7 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
 
     {openActionMember && actionMenuPosition && typeof document !== 'undefined' && createPortal(
       <div ref={actionMenuRef} role="menu" style={{ top: actionMenuPosition.top, left: actionMenuPosition.left }} className="fixed z-[100] min-w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+        {canResendInvitations && openActionMember.invitePending && openActionMember.email && <button type="button" role="menuitem" disabled={busy} onClick={() => void resendInvitation(openActionMember)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-orange-700 hover:bg-orange-50 disabled:opacity-50"><Mail size={15} aria-hidden="true"/>Resend invitation email</button>}
         <button type="button" role="menuitem" disabled={busy} onClick={() => openEdit(openActionMember)} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50">Edit access</button>
         <button type="button" role="menuitem" disabled={busy} onClick={() => void setMemberActive(openActionMember, !openActionMember.isActive)} className={`block w-full rounded-lg px-3 py-2 text-left text-sm font-medium disabled:opacity-50 ${openActionMember.isActive ? 'text-red-700 hover:bg-red-50' : 'text-emerald-700 hover:bg-emerald-50'}`}>{openActionMember.isActive ? 'Deactivate' : 'Reactivate'}</button>
         {canDeleteMembers && openActionMember.role !== 'owner' && openActionMember.userId !== currentUserId && <button type="button" role="menuitem" disabled={busy} onClick={() => void deleteMember(openActionMember)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"><Trash2 size={15} aria-hidden="true"/>Delete account</button>}
@@ -285,9 +302,9 @@ export default function TeamMembersClient({ members, roles, events, canManage, c
 
     {mode && <div role="presentation" onMouseDown={event => { if (!busy && event.target === event.currentTarget) setMode(null); }} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="staff-dialog-title" aria-describedby="staff-dialog-description" aria-busy={busy} className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6"><div><p className="text-xs font-extrabold uppercase tracking-[0.16em] text-orange-600">Team access</p><h2 id="staff-dialog-title" className="mt-1 text-xl font-bold text-[#0b2348]">{mode === 'invite' ? 'Add staff member' : 'Edit staff access'}</h2><p id="staff-dialog-description" className="mt-1 text-sm text-slate-600">{mode === 'invite' ? 'We’ll email a secure, one-time sign-in link. They can log in with it; no password needs to be set or shared.' : 'Update role, event access, or membership status.'}</p></div><button type="button" disabled={busy} onClick={() => setMode(null)} aria-label="Close dialog" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X size={19}/></button></div>
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6"><div><p className="text-xs font-extrabold uppercase tracking-[0.16em] text-orange-600">Team access</p><h2 id="staff-dialog-title" className="mt-1 text-xl font-bold text-[#0b2348]">{mode === 'invite' ? 'Add staff member' : 'Edit staff access'}</h2><p id="staff-dialog-description" className="mt-1 text-sm text-slate-600">{mode === 'invite' ? 'We’ll email a secure link. New staff can set their own password; existing RaceDeck users can sign in with their account.' : 'Update role, event access, or membership status.'}</p></div><button type="button" disabled={busy} onClick={() => setMode(null)} aria-label="Close dialog" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-50"><X size={19}/></button></div>
         <form onSubmit={event => { event.preventDefault(); void submit(); }} className="space-y-5 p-5 sm:p-6">
-          {mode === 'invite' && <label className="block text-sm font-semibold text-slate-700">Email address <span className="text-orange-600">*</span><input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="staff@example.com" className={fieldClass}/><span className="mt-1.5 block text-xs font-normal text-slate-500">We’ll send the one-time link to this address. No password or login credential is sent to you.</span></label>}
+          {mode === 'invite' && <label className="block text-sm font-semibold text-slate-700">Email address <span className="text-orange-600">*</span><input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="staff@example.com" className={fieldClass}/><span className="mt-1.5 block text-xs font-normal text-slate-500">The staff member creates their password privately from the email link. Never enter or share their credentials here.</span></label>}
           <label className="block text-sm font-semibold text-slate-700">Staff role <span className="text-orange-600">*</span><select required value={role} onChange={event => setRole(event.target.value)} className={fieldClass}><option value="">Choose a role</option>{staffRoles.map(item => <option key={item.role} value={item.role}>{item.displayName}</option>)}</select><span className="mt-1.5 block text-xs font-normal text-slate-500">Role determines which organizer tools this staff member can use.</span></label>
           <fieldset className="space-y-3"><legend className="text-sm font-semibold text-slate-700">Event access</legend><label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3"><input type="radio" name="event-access" checked={allEvents} onChange={() => setAllEvents(true)} className="mt-0.5 accent-orange-600"/><span><span className="block text-sm font-semibold text-slate-800">All events</span><span className="text-xs text-slate-500">Access to current and future organization events.</span></span></label><label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3"><input type="radio" name="event-access" checked={!allEvents} onChange={() => setAllEvents(false)} className="mt-0.5 accent-orange-600"/><span><span className="block text-sm font-semibold text-slate-800">Selected events only</span><span className="text-xs text-slate-500">Limit access to the events selected below.</span></span></label>
             {!allEvents && <div className="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-3">{events.length ? events.map(event => <label key={event.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm text-slate-700 hover:bg-slate-50"><input type="checkbox" checked={access.includes(event.id)} onChange={() => toggleEvent(event.id)} className="h-4 w-4 accent-orange-600"/>{event.name}</label>) : <p className="p-2 text-sm text-slate-500">There are no events to assign yet.</p>}</div>}
