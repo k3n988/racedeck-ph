@@ -42,6 +42,19 @@ function responseConfiguration(config: NonNullable<Awaited<ReturnType<typeof get
   };
 }
 
+function methodConfiguration(config: NonNullable<Awaited<ReturnType<typeof getSavedPaymentFeeConfig>>>) {
+  return Object.fromEntries(methodIds.map((id) => {
+    const rate = config.methods[id];
+    return [id, {
+      enabled: rate.enabled,
+      percentBps: Math.round(rate.percentagePpm / 100),
+      fixedFeeCents: rate.fixedFeeCents,
+      vatBps: config.processingFeeVatBps,
+      customerPassThroughPermitted: rate.customerPassThroughPermitted,
+    }];
+  }));
+}
+
 export async function GET() {
   const access = await requireInternalApiRoles(['super_admin']);
   if ('response' in access) return access.response;
@@ -49,10 +62,7 @@ export async function GET() {
   const config = await getSavedPaymentFeeConfig();
   if (!config) return NextResponse.json({ error: 'Financial fee settings are unavailable until the local fee migration is applied.' }, { status: 503 });
   const { data: active } = await db.from('payment_fee_configuration_active').select('configuration_version').eq('singleton', true).maybeSingle();
-  const methods = Object.fromEntries(methodIds.map((id) => {
-    const rate = config.methods[id];
-    return [id, { enabled: rate.enabled, percentBps: Math.round(rate.percentagePpm / 100), fixedFeeCents: rate.fixedFeeCents, vatBps: config.processingFeeVatBps, customerPassThroughPermitted: rate.customerPassThroughPermitted }];
-  }));
+  const methods = methodConfiguration(config);
   return NextResponse.json({ configuration: { ...responseConfiguration(config, methods), version: Number(active?.configuration_version ?? config.version) } }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
@@ -63,6 +73,18 @@ export async function PUT(request: Request) {
   if (!parsed.success) return NextResponse.json({ error: 'Check the fee settings and enter valid rates.' }, { status: 400 });
   const settings = parsed.data.configuration;
   const db = createAdminClient();
+  const { data: activeConfiguration, error: activeConfigurationError } = await db.from('payment_fee_configuration_active')
+    .select('configuration_version').eq('singleton', true).maybeSingle();
+  if (activeConfigurationError || !activeConfiguration) {
+    return NextResponse.json({ error: 'The active fee configuration could not be checked. Refresh and try again.' }, { status: 503 });
+  }
+  if (Number(activeConfiguration.configuration_version) !== settings.version) {
+    const currentConfig = await getSavedPaymentFeeConfig();
+    return NextResponse.json({
+      error: 'Fee settings changed in another session. Review the refreshed configuration before saving again.',
+      ...(currentConfig ? { configuration: responseConfiguration(currentConfig, methodConfiguration(currentConfig)) } : {}),
+    }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } });
+  }
   const vatBps = Object.values(settings.methods)[0]?.vatBps ?? 1200;
   const methods = Object.fromEntries(methodIds.map((id) => {
     const value = settings.methods[id] ?? { enabled: false, percentBps: 0, fixedFeeCents: 0, vatBps, customerPassThroughPermitted: false };
@@ -84,8 +106,14 @@ export async function PUT(request: Request) {
     p_methods: methods,
     p_actor_user_id: access.context.user.id,
   });
+  if (activationError?.code === '40001' || Number(version) === -1) {
+    const currentConfig = await getSavedPaymentFeeConfig();
+    return NextResponse.json({
+      error: 'Fee settings changed in another session. Review the refreshed configuration before saving again.',
+      ...(currentConfig ? { configuration: responseConfiguration(currentConfig, methodConfiguration(currentConfig)) } : {}),
+    }, { status: 409, headers: { 'Cache-Control': 'private, no-store' } });
+  }
   if (activationError || version == null) {
-    if (activationError?.code === '40001') return NextResponse.json({ error: 'Fee settings changed in another session. Refresh before saving your changes.' }, { status: 409 });
     // Keep the payload and credentials out of logs, but retain Supabase's
     // diagnostic fields so RPC or production schema failures are actionable.
     console.error('[Financial settings] Fee configuration activation failed', {
@@ -98,12 +126,5 @@ export async function PUT(request: Request) {
   }
   const config = await getSavedPaymentFeeConfig();
   if (!config) return NextResponse.json({ error: 'The saved fee configuration could not be reloaded.' }, { status: 500 });
-  const returnedMethods = Object.fromEntries(methodIds.map((id) => [id, {
-    enabled: config.methods[id].enabled,
-    percentBps: Math.round(config.methods[id].percentagePpm / 100),
-    fixedFeeCents: config.methods[id].fixedFeeCents,
-    vatBps: config.processingFeeVatBps,
-    customerPassThroughPermitted: config.methods[id].customerPassThroughPermitted,
-  }]));
-  return NextResponse.json({ configuration: responseConfiguration(config, returnedMethods) }, { headers: { 'Cache-Control': 'private, no-store' } });
+  return NextResponse.json({ configuration: responseConfiguration(config, methodConfiguration(config)) }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

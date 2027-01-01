@@ -23,6 +23,8 @@ type ReminderSetting = {
   events: { id: string; slug: string; name: string; event_date: string; assembly_time: string | null; gun_start_time: string | null; venue: string | null; lifecycle_status: string } | null;
 };
 
+type ReminderPayment = { status: string; amount_paid: number; amount_refunded: number };
+
 type Registration = {
   id: string;
   user_id: string | null;
@@ -30,14 +32,16 @@ type Registration = {
   first_name?: string | null;
   last_name?: string | null;
   race_categories?: { name?: string | null; gun_start_time?: string | null } | null;
-  payments?: Array<{ status: string; amount_paid: number; amount_refunded: number }> | null;
+  payments?: ReminderPayment | ReminderPayment[] | null;
 };
 const SETTING_PAGE_SIZE = 100;
 const REGISTRATION_PAGE_SIZE = 500;
 
 export function isEligibleReminderRegistration(registration: Registration): boolean {
   if (!registration.email?.trim()) return false;
-  return !(registration.payments ?? []).some((payment) =>
+  const relation = registration.payments;
+  const payments = Array.isArray(relation) ? relation : relation && typeof relation === 'object' ? [relation] : [];
+  return !payments.some((payment) =>
     payment.status === 'refunded' || (payment.amount_paid > 0 && payment.amount_refunded >= payment.amount_paid),
   );
 }

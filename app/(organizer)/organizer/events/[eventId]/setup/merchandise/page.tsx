@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ToastFeedback } from '@/components/toast-feedback';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { parseVariantOptions, type VariantOption, variantOptionsPayload } from '@/lib/events/variant-options';
 import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
 
@@ -106,12 +107,32 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
   const [form, setForm] = useState<ProductDraft>(blank);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [savingAllDrafts, setSavingAllDrafts] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addError, setAddError] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+
+  const dirtyItems = items.filter((item) => {
+    const draft = drafts[item.id];
+    if (!draft) return false;
+    const baseline = toDraft(item);
+    if (draft.images.some((image) => image.file)) return true;
+    return draft.name !== baseline.name || draft.description !== baseline.description || draft.price !== baseline.price
+      || JSON.stringify(draft.variants) !== JSON.stringify(baseline.variants)
+      || JSON.stringify(draft.images.map((image) => image.url)) !== JSON.stringify(baseline.images.map((image) => image.url));
+  });
+  const addDraftDirty = addOpen && JSON.stringify(form) !== JSON.stringify(blank);
+  const hasUnsavedChanges = dirtyItems.length > 0 || addDraftDirty;
+
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: hasUnsavedChanges,
+    isSaving: busy || savingAllDrafts,
+    saveChanges: saveDirtyDrafts,
+    discardChanges: discardDrafts,
+  });
 
   const load = useCallback(async (preserveMessage = false) => {
     setLoading(true);
@@ -155,6 +176,34 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
     setAddOpen(false);
   }
 
+  function requestCloseAddModal() {
+    if (!addDraftDirty) { closeAddModal(); return; }
+    unsavedGuard.requestNavigation(closeAddModal);
+  }
+
+  function discardDrafts() {
+    Object.values(drafts).flatMap((draft) => draft.images).forEach((image) => {
+      if (image.file && image.url.startsWith('blob:')) URL.revokeObjectURL(image.url);
+    });
+    setDrafts(Object.fromEntries(items.map((item) => [item.id, toDraft(item)])));
+    closeAddModal();
+  }
+
+  async function saveDirtyDrafts(): Promise<boolean> {
+    if (savingAllDrafts) return false;
+    setSavingAllDrafts(true);
+    try {
+      for (const item of dirtyItems) {
+        if (!await saveItem(item, item.is_active, false)) return false;
+      }
+      if (addDraftDirty) return await addItem();
+      if (dirtyItems.length) await load(true);
+      return true;
+    } finally {
+      setSavingAllDrafts(false);
+    }
+  }
+
   function validateDraft(draft: ProductDraft) {
     if (!draft.name.trim()) return 'Enter a product name.';
     if (draft.name.trim().length > 160) return 'Product names must be 160 characters or fewer.';
@@ -185,10 +234,11 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
     return urls;
   }
 
-  async function addItem(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function addItem(event?: FormEvent<HTMLFormElement>): Promise<boolean> {
+    event?.preventDefault();
+    if (busy) return false;
     const validationError = validateDraft(form);
-    if (validationError) { setError(true); setAddError(validationError); setMessage(validationError); return; }
+    if (validationError) { setError(true); setAddError(validationError); setMessage(validationError); return false; }
     setBusy(true);
     setError(false);
     setAddError('');
@@ -206,20 +256,23 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
       setAddOpen(false);
       setMessage('Merchandise added and available during participant registration.');
       await load(true);
+      return true;
     } catch (saveError) {
       setError(true);
       const errorMessage = saveError instanceof Error ? saveError.message : 'Merchandise could not be saved.';
       setAddError(errorMessage);
       setMessage(errorMessage);
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  async function saveItem(item: Merchandise, isActive = item.is_active) {
+  async function saveItem(item: Merchandise, isActive = item.is_active, refresh = true): Promise<boolean> {
     const draft = drafts[item.id] ?? toDraft(item);
     const validationError = validateDraft(draft);
-    if (validationError) { setError(true); setMessage(validationError); return; }
+    if (validationError) { setError(true); setMessage(validationError); return false; }
+    if (busy) return false;
     setBusy(true);
     setError(false);
     setMessage('');
@@ -231,12 +284,25 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Merchandise could not be updated.');
+      const savedItem: Merchandise = {
+        ...item,
+        name: draft.name.trim(),
+        description: draft.description.trim() || null,
+        unit_price: Number(draft.price),
+        variants: draft.variants,
+        image_urls,
+        is_active: isActive,
+      };
+      setItems((current) => current.map((value) => value.id === item.id ? savedItem : value));
+      setDrafts((current) => ({ ...current, [item.id]: toDraft(savedItem) }));
       draft.images.forEach((image) => { if (image.url.startsWith('blob:')) URL.revokeObjectURL(image.url); });
       setMessage(isActive === item.is_active ? 'Merchandise updated and saved.' : isActive ? 'Merchandise restored for participant registration.' : 'Merchandise removed from participant registration.');
-      await load(true);
+      if (refresh) await load(true);
+      return true;
     } catch (saveError) {
       setError(true);
       setMessage(saveError instanceof Error ? saveError.message : 'Merchandise could not be updated.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -255,14 +321,15 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
         const draft = drafts[item.id] ?? toDraft(item);
         return <article key={item.id} className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold text-[#071b41]">{item.name}</h3><p className="mt-1 text-xs text-slate-500">PHP {Number(item.unit_price).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} each</p></div><span className={`rounded-full px-2 py-1 text-xs font-bold ${item.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{item.is_active ? 'Available' : 'Removed'}</span></div>
-          <ProductFields draft={draft} onChange={(next) => updateDraft(item.id, next)} />
-          <div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void saveItem(item)} className="rounded-lg bg-[#071b41] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Save changes</button><button type="button" disabled={busy} onClick={() => void saveItem(item, !item.is_active)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">{item.is_active ? 'Remove from registration' : 'Restore availability'}</button></div>
+          <fieldset disabled={busy || savingAllDrafts} className="contents"><ProductFields draft={draft} onChange={(next) => updateDraft(item.id, next)} /></fieldset>
+          <div className="mt-4 flex flex-wrap gap-2"><button type="button" disabled={busy || savingAllDrafts} onClick={() => void saveItem(item)} className="rounded-lg bg-[#071b41] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Save changes</button><button type="button" disabled={busy || savingAllDrafts} onClick={() => void saveItem(item, !item.is_active)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 disabled:opacity-50">{item.is_active ? 'Remove from registration' : 'Restore availability'}</button></div>
         </article>;
       })}
     </section>
-    {addOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) closeAddModal(); }}>
+    {unsavedGuard.dialog}
+    {addOpen && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) requestCloseAddModal(); }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="add-merchandise-title" onKeyDown={(event) => {
-        if (event.key === 'Escape') { event.preventDefault(); closeAddModal(); return; }
+        if (event.key === 'Escape') { event.preventDefault(); requestCloseAddModal(); return; }
         if (event.key !== 'Tab') return;
         const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((element) => element.offsetParent !== null);
         if (!focusable.length) return;
@@ -273,14 +340,14 @@ export default function EventMerchandiseSetup({ params }: { params: { eventId: s
       }} className="max-h-[min(92vh,900px)] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
         <div className="mb-5 flex items-start justify-between gap-4">
           <div><h2 id="add-merchandise-title" className="text-xl font-bold text-[#071b41]">Add merchandise</h2><p className="mt-1 text-sm text-slate-600">Optional paid products participants can add to their registration. Stock limits apply to each variant.</p></div>
-          <button type="button" aria-label="Close add merchandise dialog" disabled={busy} onClick={closeAddModal} className="rounded-lg p-2 text-xl leading-none text-slate-500 hover:bg-slate-100 disabled:opacity-50">×</button>
+          <button type="button" aria-label="Close add merchandise dialog" disabled={busy || savingAllDrafts} onClick={requestCloseAddModal} className="rounded-lg p-2 text-xl leading-none text-slate-500 hover:bg-slate-100 disabled:opacity-50">×</button>
         </div>
         <form onSubmit={(event) => void addItem(event)} className="space-y-5">
-          <ProductFields draft={form} onChange={setForm} />
+          <fieldset disabled={busy || savingAllDrafts} className="contents"><ProductFields draft={form} onChange={setForm} /></fieldset>
           {addError && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{addError}</p>}
           <div className="flex justify-end gap-3 border-t border-slate-100 pt-4">
-            <button type="button" disabled={busy} onClick={closeAddModal} className="min-h-10 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
-            <button type="submit" disabled={busy || loading} className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-50">{busy ? 'Saving…' : 'Add merchandise'}</button>
+            <button type="button" disabled={busy || savingAllDrafts} onClick={requestCloseAddModal} className="min-h-10 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancel</button>
+            <button type="submit" disabled={busy || loading || savingAllDrafts} className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-bold text-white hover:bg-orange-700 disabled:opacity-50">{busy || savingAllDrafts ? 'Saving…' : 'Add merchandise'}</button>
           </div>
         </form>
       </div>

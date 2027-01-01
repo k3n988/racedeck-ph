@@ -19,6 +19,8 @@ export default function LoginPage() {
     const search = new URLSearchParams(window.location.search);
     if (search.get("registered") === "1") {
       setRegisteredMessage("Account created successfully. Verify your email first, then sign in.");
+    } else if (search.get("staff") === "activated") {
+      setRegisteredMessage("Your staff account is ready. Sign in with the password you just created.");
     }
   }, []);
 

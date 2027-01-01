@@ -6,6 +6,11 @@
     <p style="margin:0 0 16px;color:#475569;line-height:1.6">You have been invited to create an organizer account on RaceDeck PH.</p>
     <p style="margin:0 0 24px;color:#475569;line-height:1.6">Accept your invitation, create your password, and complete your organizer profile to start managing your race events.</p>
     <a href="{{ .RedirectTo }}&amp;token_hash={{ .TokenHash }}&amp;type=invite" style="display:inline-block;border-radius:9px;background:#ea580c;padding:13px 20px;color:#fff;font-size:15px;font-weight:700;text-decoration:none">Accept Invitation</a>
+    {{ else if eq .Data.racedeck_invite_flow "staff" }}
+    <p style="margin:0 0 16px;color:#475569;line-height:1.6">You have been invited to join an organization on RaceDeck PH as a staff member.</p>
+    <p style="margin:0 0 16px;color:#475569;line-height:1.6">Use the secure link below to accept your invitation. You will then create and confirm your own password before signing in.</p>
+    <p style="margin:0 0 24px;color:#475569;line-height:1.6">Your organization owner will not see or receive your password.</p>
+    <a href="{{ .ConfirmationURL }}" style="display:inline-block;border-radius:9px;background:#ea580c;padding:13px 20px;color:#fff;font-size:15px;font-weight:700;text-decoration:none">Accept Staff Invitation</a>
     {{ else }}
     <p style="margin:0 0 16px;color:#475569;line-height:1.6">You have been invited to join RaceDeck PH. Accept the invitation to finish setting up your account and access the role assigned to you.</p>
     <a href="{{ .ConfirmationURL }}" style="display:inline-block;border-radius:9px;background:#ea580c;padding:13px 20px;color:#fff;font-size:15px;font-weight:700;text-decoration:none">Accept Invitation</a>

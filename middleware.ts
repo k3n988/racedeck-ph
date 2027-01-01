@@ -16,7 +16,8 @@ function isUnauthenticatedAuthError(error: unknown) {
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
   const pathname = request.nextUrl.pathname;
-  if (pathname === '/organizer-invite/accept') {
+  const isInviteAcceptancePage = pathname === '/organizer-invite/accept' || pathname === '/organizer/staff-invite/accept';
+  if (isInviteAcceptancePage) {
     response.headers.set('Referrer-Policy', 'no-referrer');
     response.headers.set('Cache-Control', 'no-store');
   }
@@ -40,6 +41,10 @@ export async function middleware(request: NextRequest) {
       setAll(cookiesToSet) {
       cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
         response = NextResponse.next({ request });
+        if (isInviteAcceptancePage) {
+          response.headers.set('Referrer-Policy', 'no-referrer');
+          response.headers.set('Cache-Control', 'no-store');
+        }
         cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
       },
     },
@@ -68,6 +73,9 @@ export async function middleware(request: NextRequest) {
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('next', `${pathname}${request.nextUrl.search}`);
     return NextResponse.redirect(loginUrl);
+  }
+  if (isProtected && user?.app_metadata?.password_enabled === false && pathname !== '/organizer/staff-invite/accept') {
+    return NextResponse.redirect(new URL('/organizer/staff-invite/accept', request.url));
   }
   const isAdminArea = pathname === '/admin' || pathname.startsWith('/admin/') || pathname === '/api/admin' || pathname.startsWith('/api/admin/');
   if (isAdminArea && user) {

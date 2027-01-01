@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toCumulative } from '@/lib/reports/registration-trend';
 import { ChartNoAxesCombined, ChevronDown, LoaderCircle } from 'lucide-react';
@@ -124,7 +124,7 @@ export function RegistrationTrendChart({ trend, loading, error, onRetry, from, t
     });
     observer.observe(container);
     return () => observer.disconnect();
-  }, [Boolean(trend?.totals.registrations), error, mode]);
+  }, []);
   useEffect(() => {
     const dismiss = () => setActiveDate(null);
     const outside = (event: PointerEvent) => { if (chartContainer.current && !chartContainer.current.contains(event.target as Node)) dismiss(); };
@@ -141,12 +141,12 @@ export function RegistrationTrendChart({ trend, loading, error, onRetry, from, t
   const yTicks = Array.from({ length: 5 }, (_, index) => (yMaximum / 4) * index);
   const plotWidth = width - left - right;
   const plotHeight = bottom - top;
-  const xForIndex = (index: number) => points.length <= 1
+  const xForIndex = useCallback((index: number) => points.length <= 1
     ? left + plotWidth / 2
-    : left + (index / (points.length - 1)) * plotWidth;
-  const y = (value: number) => bottom - (value / yMaximum) * plotHeight;
-  const registrationPoints = useMemo(() => points.map((point, index) => ({ x: xForIndex(index), y: y(point.registrations), point })), [points, width, height, yMaximum]);
-  const confirmedPoints = useMemo(() => points.map((point, index) => ({ x: xForIndex(index), y: y(point.confirmed), point })), [points, width, height, yMaximum]);
+    : left + (index / (points.length - 1)) * plotWidth, [points.length, plotWidth]);
+  const y = useCallback((value: number) => bottom - (value / yMaximum) * plotHeight, [bottom, plotHeight, yMaximum]);
+  const registrationPoints = useMemo(() => points.map((point, index) => ({ x: xForIndex(index), y: y(point.registrations), point })), [points, xForIndex, y]);
+  const confirmedPoints = useMemo(() => points.map((point, index) => ({ x: xForIndex(index), y: y(point.confirmed), point })), [points, xForIndex, y]);
   const tickIndexes = trend?.granularity === 'weekly' || trend?.granularity === 'monthly'
     ? intervalTickIndexes(points.length, trend.granularity, width < 400 ? 3 : width < 640 ? 4 : 6)
     : computedCategoryTickIndexes(points.length, width < 640);
@@ -163,14 +163,14 @@ export function RegistrationTrendChart({ trend, loading, error, onRetry, from, t
   const unit = trend?.granularity === 'weekly' ? 'week' : trend?.granularity === 'monthly' ? 'month' : 'day';
   const confirmedTotal = mode === 'daily' ? trend?.totals.confirmed ?? 0 : cumulativeEnd.confirmed;
   const legendTotal = mode === 'daily' ? total : cumulativeEnd.registrations;
-  const linePath = (items: typeof registrationPoints) => items.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
-  const registrationLine = useMemo(() => linePath(registrationPoints), [registrationPoints]);
-  const confirmedLine = useMemo(() => linePath(confirmedPoints), [confirmedPoints]);
+  const linePath = useCallback((items: typeof registrationPoints) => items.map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' '), []);
+  const registrationLine = useMemo(() => linePath(registrationPoints), [registrationPoints, linePath]);
+  const confirmedLine = useMemo(() => linePath(confirmedPoints), [confirmedPoints, linePath]);
   const chartMarks = useMemo(() => points.map((point, index) => <g key={point.date}>
     {mode === 'daily' && showRegistrations && point.registrations > 0 && <rect data-series="registrations" x={registrationPoints[index].x - barWidth / 2} y={registrationPoints[index].y} width={barWidth * 0.48} height={bottom - registrationPoints[index].y} rx={2} fill={chartColors.registrations} />}
     {mode === 'daily' && showConfirmed && point.confirmed > 0 && <rect data-series="confirmed" x={confirmedPoints[index].x + barWidth * 0.02} y={confirmedPoints[index].y} width={barWidth * 0.48} height={bottom - confirmedPoints[index].y} rx={2} fill={chartColors.confirmed} />}
     {tickIndexes.includes(index) && <text data-x-key="date" x={registrationPoints[index].x} y={height - 8} textAnchor={points.length === 1 ? 'middle' : index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'} fill={chartColors.text} fontSize={width < 640 ? 12 : 13}>{point.label}</text>}
-  </g>), [points, registrationPoints, confirmedPoints, showRegistrations, showConfirmed, mode, confirmedTotal, width, height, barWidth, bottom, trend?.granularity]);
+  </g>), [points, registrationPoints, confirmedPoints, showRegistrations, showConfirmed, mode, width, height, barWidth, bottom, tickIndexes]);
 
   return <section aria-labelledby="registration-trend-title" className="relative flex min-h-[350px] min-w-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
     <div className="shrink-0">

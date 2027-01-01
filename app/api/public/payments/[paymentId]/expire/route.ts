@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { PayMongoProvider } from '@/lib/payments/paymongo.provider';
 import type { Json } from '@/types/database.types';
+import { createCheckoutClientKey, getTrustedCheckoutClientIp, REGISTRATION_CHECKOUT_LIMITS } from '@/lib/registrations/checkout-rate-limit';
 
 /** Expire an abandoned hosted session before a participant starts with another payment method. */
 export async function POST(_request: Request, { params }: { params: { paymentId: string } }) {
@@ -31,6 +32,20 @@ export async function POST(_request: Request, { params }: { params: { paymentId:
   }
 
   if (!alreadyExpired) {
+    const clientIp = getTrustedCheckoutClientIp(_request);
+    const serviceSecret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!clientIp || !serviceSecret) return NextResponse.json({ error: 'This checkout cannot be changed right now. Please try again shortly.' }, { status: 503 });
+    const { data: quotaAvailable, error: quotaError } = await admin.rpc('consume_registration_checkout_quota', {
+      p_client_key: createCheckoutClientKey(clientIp, serviceSecret),
+      p_event_id: payment.event_id,
+      p_event_max: REGISTRATION_CHECKOUT_LIMITS.perEvent.requests,
+      p_event_window_seconds: REGISTRATION_CHECKOUT_LIMITS.perEvent.windowSeconds,
+      p_client_max: REGISTRATION_CHECKOUT_LIMITS.perClient.requests,
+      p_client_window_seconds: REGISTRATION_CHECKOUT_LIMITS.perClient.windowSeconds,
+    });
+    if (quotaError || typeof quotaAvailable !== 'number' || !Number.isInteger(quotaAvailable) || quotaAvailable < 0) return NextResponse.json({ error: 'This checkout cannot be changed right now. Please try again shortly.' }, { status: 503 });
+    if (quotaAvailable > 0) return NextResponse.json({ error: 'Too many checkout changes. Please wait before trying again.' }, { status: 429, headers: { 'Retry-After': String(quotaAvailable), 'Cache-Control': 'no-store' } });
+
     const providerState = await new PayMongoProvider().expireCheckoutSession(payment.gateway_payment_id);
     if (providerState !== 'expired') {
       return NextResponse.json({

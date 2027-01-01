@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -128,8 +129,9 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
       <aside id="admin-sidebar" ref={drawerRef} role={open ? 'dialog' : undefined} aria-modal={open ? true : undefined} aria-label="Platform navigation" className={`fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-64 shrink-0 flex-col bg-[#101827] text-white shadow-xl transition-transform motion-reduce:transition-none lg:static lg:z-auto lg:visible lg:translate-x-0 lg:shadow-none ${open ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
         <div className="flex items-center justify-between border-b border-white/10 px-6 py-6">
           <Link href="/admin/dashboard" onClick={() => setOpen(false)} className="flex items-center gap-3">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-orange-500 font-black">R</span>
-            <span className="font-black tracking-tight">RACE<span className="text-orange-400">DECK</span></span>
+            <span className="relative block h-9 w-40 shrink-0">
+              <Image src="/racedecklogo.png" alt="RaceDeck PH" fill priority sizes="160px" className="object-contain object-center brightness-0 invert" />
+            </span>
           </Link>
           <button type="button" className="rounded p-1 text-white/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400 lg:hidden" onClick={() => setOpen(false)} aria-label="Close menu"><X size={20} /></button>
         </div>
@@ -156,7 +158,9 @@ export default function AdminShell({ children, email, internalRoles = [] }: { ch
             <span className="grid h-9 w-9 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700">{initials}</span>
             <p className="min-w-0 truncate text-xs font-bold text-white">Platform admin</p>
           </div>
-          <Link href="/auth/logout" className="mt-4 flex w-full items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-xs font-bold text-white/75 transition hover:bg-orange-500 hover:text-white">Sign out</Link>
+          <form action="/auth/logout" method="post" className="mt-4">
+            <button type="submit" className="flex min-h-10 w-full items-center justify-center rounded-lg border border-white/15 px-3 py-2 text-xs font-bold text-white/75 transition hover:border-orange-500 hover:bg-orange-500 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400">Sign out</button>
+          </form>
         </div>
       </aside>
       <div ref={contentRef} aria-hidden={open} className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">

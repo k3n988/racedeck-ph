@@ -8,7 +8,7 @@ import { getRaceCategoryRows } from '@/lib/events/race-category-query';
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
-const SUMMARY_FIELDS = 'id,organization_id,name,description,address,event_date,start_time,venue,social_links,lifecycle_status,review_status,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,review_feedback';
+const SUMMARY_FIELDS = 'id,organization_id,name,banner_url,description,address,event_date,start_time,venue,social_links,lifecycle_status,review_status,registration_availability,registration_opens_at,registration_closes_at,overall_capacity,review_feedback';
 
 function manilaToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());

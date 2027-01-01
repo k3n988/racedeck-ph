@@ -4,6 +4,8 @@
 
 For interactive local QA, use the installed Playwright CLI with `--headed` and a distinct named session per agent against port 3001. Keep writes serialized against the shared seeded event. `npm run test:e2e` is the headless regression run; it starts and stops its own local QA server on the configured `TEST_BASE_URL`, so stop `npm run dev:qa` first. Desktop Chromium and Pixel 7 mobile viewport projects run.
 
+For production-mode browser QA, stop `npm run dev:qa`, then run `npm run qa:build`. It validates that the QA Supabase URL is loopback, builds into `.next-qa`, and blanks payment/email secrets. Start the Playwright suite with `$env:RACEDECK_E2E_SERVER_MODE='production'; npm run test:e2e`; global setup starts `next start` against that build. Leave the variable unset for the default dev-server tests. This mode still targets only the seeded local Supabase instance.
+
 Authenticated tests can import `test` and `expect` from `./fixtures`. The fixtures `organizerPage`, `organizerStaffPage`, and `superAdminPage` read credentials for their dedicated local Auth users from `.env.playwright.local`. The seed is idempotent and only creates synthetic `@racedeck.test` records.
 
 If `.env.playwright.local` is missing, copy `.env.playwright.example` once. `qa:setup` then generates local-only passwords and fills the Organizer, Organizer Staff, and Super Admin entries without printing their values. The local file is git-ignored; never commit credentials.

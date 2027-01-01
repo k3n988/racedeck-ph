@@ -4,9 +4,10 @@ import { ToastFeedback } from '@/components/toast-feedback';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Copy, Trash2 } from 'lucide-react';
 import Image from 'next/image';
-import { ORGANIZATION_COUNTRY_CODES, ORGANIZATION_TIMEZONES } from '@/lib/organization/countries';
+import { ORGANIZATION_COUNTRY_CODES } from '@/lib/organization/countries';
 import { useRegistrationsHeader } from '@/components/organizer/registrations-header-context';
 import { useRouter } from 'next/navigation';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type OrganizationForm = {
   name: string;
@@ -126,13 +127,25 @@ export default function OrganizationPage() {
   };
 
   const missingRequired = useMemo(() => {
-    const required: Array<keyof OrganizationForm> = ['name', 'address', 'country_code', 'city', 'postal_code', 'timezone', 'contact_person', 'contact_phone', 'contact_email'];
+    const required: Array<keyof OrganizationForm> = ['name', 'address', 'country_code', 'city', 'postal_code', 'contact_person', 'contact_phone', 'contact_email'];
     return required.some(key => !String(form[key]).trim());
   }, [form]);
   const hasChanges = useMemo(() => JSON.stringify(form) !== JSON.stringify(savedForm), [form, savedForm]);
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: loaded && hasChanges,
+    isSaving: saving || uploading,
+    saveChanges: () => save(undefined, false),
+    discardChanges: () => { setForm(savedForm); setError(''); setNotice(''); },
+  });
+
+  async function save(event?: FormEvent<HTMLFormElement>, navigateAfterSave = true): Promise<boolean> {
+    event?.preventDefault();
+    if (saving || uploading) return false;
+    if (missingRequired) {
+      setError('Please complete the required organization details.');
+      return false;
+    }
     setSaving(true);
     setError('');
     setNotice('');
@@ -146,12 +159,14 @@ export default function OrganizationPage() {
       if (!response.ok) throw new Error(body.error ?? 'Organization details could not be saved.');
       setSavedForm(form);
       setNotice('Organization details saved.');
-      if (body.setupComplete === true && new URLSearchParams(window.location.search).get('setup') === 'required') {
+      if (navigateAfterSave && body.setupComplete === true && new URLSearchParams(window.location.search).get('setup') === 'required') {
         router.replace('/organizer/dashboard');
         router.refresh();
       }
+      return true;
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Organization details could not be saved.');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -198,7 +213,7 @@ export default function OrganizationPage() {
       {loading ? <div aria-label="Loading organization details" className="mx-auto max-w-[576px] space-y-3"><div className="h-8 w-56 animate-pulse rounded bg-slate-200"/><div className="h-[620px] animate-pulse rounded-lg bg-white"/></div> : !loaded ? (
         <div role="alert" className="mx-auto flex max-w-[576px] flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-5 text-sm text-red-800"><span>{error || 'Organization details could not be loaded.'}</span><button type="button" onClick={() => void load()} className="rounded-md border border-red-300 bg-white px-4 py-2 font-bold">Try again</button></div>
       ) : (
-        <form onSubmit={save}>
+        <form onSubmit={(event) => { void save(event); }}>
           <div className="mx-auto max-w-[576px] space-y-4">
             <h1 className="text-[22px] font-semibold leading-8 text-slate-950">Organization details</h1>
             {error && <ToastFeedback message={String(error)} tone="error"><p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p></ToastFeedback>}
@@ -236,7 +251,6 @@ export default function OrganizationPage() {
                 </label>
 
                 <div className="pt-1">
-                  <h2 className="mb-3 text-base font-medium text-slate-900">Address</h2>
                   <div className="space-y-3">
                     <label className={labelClass}>Address <span className="text-red-700">*</span>
                       <span className="mt-0.5 block text-[10px] font-normal text-slate-600">Enter the address or name of the location</span>
@@ -256,10 +270,6 @@ export default function OrganizationPage() {
                         <input required maxLength={32} value={form.postal_code} onChange={e => set('postal_code', e.target.value)} className={controlClass} autoComplete="postal-code" />
                       </label>
                     </div>
-                    <label className={`${labelClass} max-w-[275px]`}>Select time zone <span className="text-red-700">*</span>
-                      <span className="mt-0.5 block text-[10px] font-normal leading-4 text-slate-600">The time zone selected will determine the time zone of all date and timestamps throughout your organization, excluding graphs and dashboards.</span>
-                      <select required value={form.timezone} onChange={e => set('timezone', e.target.value)} className={controlClass}>{!ORGANIZATION_TIMEZONES.includes(form.timezone as typeof ORGANIZATION_TIMEZONES[number]) && form.timezone && <option value={form.timezone}>{form.timezone}</option>}{ORGANIZATION_TIMEZONES.map(zone => <option key={zone} value={zone}>{zone}{zone === 'Asia/Manila' ? ' (UTC+8)' : ''}</option>)}</select>
-                    </label>
                   </div>
                 </div>
 
@@ -287,6 +297,7 @@ export default function OrganizationPage() {
           </div>
         </form>
       )}
+    {unsavedGuard.dialog}
     </main>
   );
 }

@@ -111,7 +111,7 @@ export async function GET(request: Request) {
       data = fallback.data as typeof data;
       error = fallback.error;
       if (data?.actor_user_id) {
-        const { data: profile } = await admin.from('user_profiles').select('first_name,last_name').eq('id', data.actor_user_id).maybeSingle();
+        const { data: profile } = await admin.from('user_profiles').select('first_name,last_name,avatar_path').eq('id', data.actor_user_id).maybeSingle();
         const name = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim();
         (data as typeof data & { actor_name?: string | null }).actor_name = name || null;
       }
@@ -128,9 +128,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: 'Activity details could not be loaded' }, { status: 500 });
     }
     if (!data) return NextResponse.json({ error: 'Activity not found' }, { status: 404 });
-    if (!data.actor_name && data.actor_user_id) {
-      const { data: profile } = await admin.from('user_profiles').select('first_name,last_name').eq('id', data.actor_user_id).maybeSingle();
-      data.actor_name = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() || null;
+    let actorAvatarUrl: string | null = null;
+    if (data.actor_user_id) {
+      const { data: profile } = await admin.from('user_profiles').select('first_name,last_name,avatar_path').eq('id', data.actor_user_id).maybeSingle();
+      const avatarPath = profile?.avatar_path?.startsWith(`${data.actor_user_id}/`) ? profile.avatar_path : null;
+      if (avatarPath) {
+        const { data: signedAvatar } = await admin.storage.from('profile-avatars').createSignedUrl(avatarPath, 3600);
+        actorAvatarUrl = signedAvatar?.signedUrl ?? null;
+      }
+      if (!data.actor_name) {
+        data.actor_name = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() || null;
+      }
     }
     let eventName: string | null = null;
     if (data.event_id) {
@@ -141,7 +149,7 @@ export async function GET(request: Request) {
     const currentValues = data.new_values && typeof data.new_values === 'object' && !Array.isArray(data.new_values) ? data.new_values as Record<string, unknown> : {};
     const reason = [metadata.reason, currentValues.reason].find((value) => typeof value === 'string' && value.trim()) as string | undefined;
     return NextResponse.json({ record: {
-      id: data.id, actorName: data.actor_name ?? (data.actor_user_id ? 'Unknown user' : 'System activity'), actorRole: formatRole(data.actor_role ?? data.actor_role_context ?? (data.actor_user_id ? 'Unknown role' : 'System')),
+      id: data.id, actorName: data.actor_name ?? (data.actor_user_id ? 'Unknown user' : 'System activity'), actorAvatarUrl, actorRole: formatRole(data.actor_role ?? data.actor_role_context ?? (data.actor_user_id ? 'Unknown role' : 'System')),
       module: moduleLabel[data.module === 'system' ? legacyModule(data.resource_type) : data.module] ?? 'System', action: data.action, entityType: data.resource_type,
       entityLabel: data.entity_label ?? (data.resource_type === 'event' ? eventName ?? '' : data.resource_type.replaceAll('_', ' ')), description: data.description ?? humanizeAction(data.action),
       eventName, occurredAt: data.occurred_at, reason: reason?.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 500) ?? null,
@@ -259,9 +267,10 @@ export async function GET(request: Request) {
       ? admin.from('audit_logs').select('event_id,resource_type,resource_id').eq('organization_id', membership.organization_id).not('event_id', 'is', null).order('occurred_at', { ascending: false }).limit(5000)
       : admin.from('audit_logs').select('event_id,resource_type,resource_id,entity_label,new_values').eq('organization_id', membership.organization_id).not('event_id', 'is', null).order('occurred_at', { ascending: false }).limit(5000),
   ]);
-  const actorMap = new Map<string, { id: string; name: string; role: string }>();
+  const actorMap = new Map<string, { id: string; name: string; role: string; avatarUrl: string | null }>();
   const profileIds = new Set<string>((membersResult.data ?? []).filter((member) => member.role !== 'owner').map((member) => member.user_id));
-  for (const row of data ?? []) if (row.actor_user_id) profileIds.add(row.actor_user_id);
+  const pageActorIds = new Set<string>();
+  for (const row of data ?? []) if (row.actor_user_id) { profileIds.add(row.actor_user_id); pageActorIds.add(row.actor_user_id); }
   const historicRoles = new Map<string, string>();
   if (legacySchema) {
     for (const rawActor of actorsResult.data ?? []) {
@@ -275,24 +284,31 @@ export async function GET(request: Request) {
       const row = actor as { actor_user_id: string | null; actor_name?: string | null; actor_role?: string | null };
       if (row.actor_user_id && row.actor_role !== 'owner') {
         profileIds.add(row.actor_user_id);
-        if (row.actor_name && !actorMap.has(row.actor_user_id)) actorMap.set(row.actor_user_id, { id: row.actor_user_id, name: row.actor_name, role: row.actor_role ?? 'Staff' });
+        if (row.actor_name && !actorMap.has(row.actor_user_id)) actorMap.set(row.actor_user_id, { id: row.actor_user_id, name: row.actor_name, role: row.actor_role ?? 'Staff', avatarUrl: null });
       }
     }
   }
   const allProfileIds = Array.from(profileIds);
   for (let offset = 0; offset < allProfileIds.length; offset += 500) {
-    const { data: profiles } = await admin.from('user_profiles').select('id,first_name,last_name').in('id', allProfileIds.slice(offset, offset + 500));
+    const { data: profiles } = await admin.from('user_profiles').select('id,first_name,last_name,avatar_path').in('id', allProfileIds.slice(offset, offset + 500));
+    const validAvatarPaths = (profiles ?? []).flatMap((profile) => pageActorIds.has(profile.id) && profile.avatar_path?.startsWith(`${profile.id}/`) ? [profile.avatar_path] : []);
+    const { data: signedAvatars } = validAvatarPaths.length
+      ? await admin.storage.from('profile-avatars').createSignedUrls(validAvatarPaths, 3600)
+      : { data: [] };
+    const signedAvatarMap = new Map((signedAvatars ?? []).flatMap((item) => item.path && item.signedUrl ? [[item.path, item.signedUrl] as const] : []));
     for (const profile of profiles ?? []) {
       const name = [profile.first_name, profile.last_name].filter(Boolean).join(' ').trim();
       const existing = actorMap.get(profile.id);
       const membershipRole = membersResult.data?.find((member) => member.user_id === profile.id)?.role;
-      actorMap.set(profile.id, { id: profile.id, name: existing?.name || name || 'Former staff member', role: existing?.role ?? historicRoles.get(profile.id) ?? membershipRole ?? 'Staff' });
+      const avatarPath = profile.avatar_path?.startsWith(`${profile.id}/`) ? profile.avatar_path : null;
+      const avatarUrl = avatarPath ? signedAvatarMap.get(avatarPath) ?? null : null;
+      actorMap.set(profile.id, { id: profile.id, name: existing?.name || name || 'Former staff member', role: existing?.role ?? historicRoles.get(profile.id) ?? membershipRole ?? 'Staff', avatarUrl });
     }
   }
   for (const id of Array.from(profileIds)) {
     if (actorMap.has(id)) continue;
     const member = membersResult.data?.find((item) => item.user_id === id);
-    actorMap.set(id, { id, name: 'Former staff member', role: historicRoles.get(id) ?? member?.role ?? 'Staff' });
+    actorMap.set(id, { id, name: 'Former staff member', role: historicRoles.get(id) ?? member?.role ?? 'Staff', avatarUrl: null });
   }
   const eventMap = new Map<string, string>((eventsResult.data ?? []).map((event) => [event.id, event.name]));
   for (const reference of historicalEventsResult.data ?? []) {
@@ -309,6 +325,7 @@ export async function GET(request: Request) {
     records: (data ?? []).map((row) => ({
       id: row.id,
       actorName: row.actor_name ?? (row.actor_user_id ? actorMap.get(row.actor_user_id)?.name ?? 'Unknown user' : 'System activity'),
+      actorAvatarUrl: row.actor_user_id ? actorMap.get(row.actor_user_id)?.avatarUrl ?? null : null,
       actorRole: formatRole(row.actor_role ?? row.actor_role_context ?? (row.actor_user_id ? actorMap.get(row.actor_user_id)?.role ?? 'Unknown role' : 'System')),
       module: moduleLabel[legacySchema || row.module === 'system' ? legacyModule(row.resource_type) : row.module] ?? 'System', moduleKey: legacySchema || row.module === 'system' ? legacyModule(row.resource_type) : row.module, action: row.action,
       entityType: row.resource_type,
@@ -317,7 +334,7 @@ export async function GET(request: Request) {
     })),
     total: count ?? 0, page, pageSize: querySize,
     events: Array.from(eventMap, ([id, name]) => ({ id, name })).sort((left, right) => left.name.localeCompare(right.name)),
-    actors: Array.from(actorMap.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    actors: Array.from(actorMap.values(), ({ id, name, role }) => ({ id, name, role })).sort((a, b) => a.name.localeCompare(b.name)),
     modules: modules.filter((value) => value !== 'system').map((value) => ({ value, label: moduleLabel[value] })),
   });
 }

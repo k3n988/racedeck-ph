@@ -428,14 +428,33 @@ function chooseBannerExtension() {
   return { extension: 'blur' as const, extensionBackground: '#F5F7FA' };
 }
 
-const AUTOMATIC_PAGE_FALLBACK = '#F5F7FA';
+const AUTOMATIC_PAGE_FALLBACK = '#E4EEF8';
 
 function automaticAdaptiveBackground(color?: RGB) {
   if (!color) return AUTOMATIC_PAGE_FALLBACK;
-  const { h, s } = rgbToHsl(color);
-  // Keep the banner hue while placing the backdrop in a medium range so it
-  // reads as a coordinated brand surface without becoming dark or muddy.
-  return toHex(hslToRgb(h, Math.min(0.64, Math.max(0.42, s * 0.72)), 0.60));
+  const { h, s, l } = rgbToHsl(color);
+  const saturation = Math.min(0.76, Math.max(0.52, s));
+  // Give Automatic a deliberate page color from the banner's strongest
+  // chromatic area. Neutral sky/lettering should not wash the page to white;
+  // warm orange/brown poster clusters shift to a saturated red instead.
+  if (h >= 12 && h <= 58) return toHex(hslToRgb(8, 0.7, 0.37));
+  if (h >= 165 && h <= 205) {
+    const lightness = l >= 0.62 ? 0.88 : Math.min(0.34, Math.max(0.22, l * 1.4));
+    return toHex(hslToRgb(h, Math.min(0.62, Math.max(0.38, s)), lightness));
+  }
+  if (h >= 95 && h < 165) {
+    const lightness = l >= 0.62 ? 0.82 : Math.min(0.38, Math.max(0.24, l * 1.4));
+    return toHex(hslToRgb(h, Math.min(0.62, Math.max(0.42, s)), lightness));
+  }
+  if (h >= 205 && h < 290) {
+    // Keep dark blue banners readable as a page surface. The previous 0.30
+    // floor looked nearly black beside the banner; a mid-blue tint matches
+    // the artwork while leaving white event cards clearly separated.
+    const lightness = l < 0.42 ? Math.min(0.42, Math.max(0.38, l * 1.8)) : 0.42;
+    return toHex(hslToRgb(h, saturation, lightness));
+  }
+  if (h >= 290 || h < 12) return toHex(hslToRgb(h, saturation, h >= 290 ? 0.4 : 0.35));
+  return toHex(hslToRgb(h, saturation, 0.5));
 }
 
 function colorPriority(bucket: ColorBucket, totalPixels: number, preferBrandColors: boolean) {
@@ -518,10 +537,30 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
       const score = share * (0.65 + s) * (hueSeparation >= 28 ? 1.4 : 0.72) * (l >= 0.18 && l <= 0.82 ? 1.08 : 0.82);
       return { bucket, score, backgroundLike };
     });
-  const nonBackgroundAccents = accentCandidates.filter(({ backgroundLike }) => !backgroundLike);
+  const vividAccentCandidates = accentCandidates.filter(({ bucket }) => {
+    const { h, s } = rgbToHsl(bucket.color);
+    return !(h >= 12 && h <= 52 && s < 0.62);
+  });
+  const accentPool = vividAccentCandidates.length ? vividAccentCandidates : accentCandidates;
+  const nonBackgroundAccents = accentPool.filter(({ backgroundLike }) => !backgroundLike);
   const rankedAccents = (nonBackgroundAccents.length ? nonBackgroundAccents : accentCandidates)
     .sort((left, right) => right.score - left.score);
-  const rawAccent = rankedAccents[0]?.bucket.color ?? selectedColors[0]?.color ?? background;
+  const leadingAccent = rankedAccents[0]?.bucket.color;
+  // When warm event lettering sits over a substantial navy banner, use the
+  // banner's blue identity for automatic controls instead of repeating the
+  // lettering color. This keeps primary actions legible and visually tied to
+  // the dominant artwork field. Warm-only artwork still keeps its warm accent.
+  const leadingAccentHue = leadingAccent ? rgbToHsl(leadingAccent).h : -1;
+  const warmAccent = leadingAccentHue >= 12 && leadingAccentHue <= 58;
+  const substantialDarkBlueAccent = warmAccent
+    ? chromaticClusters
+      .filter((bucket) => {
+        const { h, l } = rgbToHsl(bucket.color);
+        return h >= 200 && h <= 275 && l <= 0.56 && bucket.count / Math.max(1, totalPixels) >= 0.06;
+      })
+      .sort((left, right) => right.count - left.count)[0]?.color
+    : undefined;
+  const rawAccent = substantialDarkBlueAccent ?? leadingAccent ?? selectedColors[0]?.color ?? background;
   const accentIsNeutral = isNearNeutral(rawAccent);
   const accentColor = !rankedAccents.length
     ? RACEDECK_DEFAULT_ACCENT
@@ -529,17 +568,32 @@ function chooseTheme(analysis: ImageAnalysis): EventTheme {
       ? rgbToHsl(rawAccent).l < 0.2 ? '#303744' : '#64748b'
       : accentWithWhiteContrast(rawAccent);
 
-  // Select a reliable chromatic cluster for the soft automatic page tint.
+  // Select a reliable chromatic cluster for a subtle automatic page tint.
   // Ignore near-black, near-white, and muddy/neutral clusters; retain the
   // neutral fallback when the artwork offers no suitable brand color.
-  const automaticBackgroundColor = chromaticClusters
+  const rankedAutomaticBackgrounds = chromaticClusters
     .filter((bucket) => {
       const { s, l } = rgbToHsl(bucket.color);
       const share = bucket.count / Math.max(1, totalPixels);
       const isMuddyNeutral = s < 0.24 || (rgbToHsl(bucket.color).h >= 12 && rgbToHsl(bucket.color).h <= 52 && s < 0.38);
       return share >= 0.025 && s >= 0.24 && l >= 0.12 && l <= 0.9 && !isMuddyNeutral;
     })
-    .sort((left, right) => colorPriority(right, totalPixels, true) - colorPriority(left, totalPixels, true))[0]?.color;
+    .sort((left, right) => colorPriority(right, totalPixels, true) - colorPriority(left, totalPixels, true));
+  const leadingAutomaticColor = rankedAutomaticBackgrounds[0]?.color;
+  const leadingHue = leadingAutomaticColor ? rgbToHsl(leadingAutomaticColor).h : -1;
+  const hasWarmLead = leadingHue >= 12 && leadingHue <= 58;
+  const substantialDarkBlue = hasWarmLead
+    ? chromaticClusters
+      .filter((bucket) => {
+        const { h, l } = rgbToHsl(bucket.color);
+        return h >= 200 && h <= 275 && l <= 0.56 && bucket.count / Math.max(1, totalPixels) >= 0.06;
+      })
+      .sort((left, right) => right.count - left.count)[0]?.color
+    : undefined;
+  // Orange race lettering can occupy more pixels than the navy poster field.
+  // Prefer a substantial dark-blue field in that case, while retaining red
+  // for warm artwork that has no meaningful cool background color.
+  const automaticBackgroundColor = substantialDarkBlue ?? leadingAutomaticColor;
   const automaticBackground = automaticAdaptiveBackground(automaticBackgroundColor);
   const automaticForegroundColor = foregroundFor([parseHex(automaticBackground)]);
 

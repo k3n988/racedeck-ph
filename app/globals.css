@@ -21,6 +21,7 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --radius-control: 4px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -37,6 +38,15 @@ body {
 }
 
 @layer utilities {
+  /* Shared shape for native text-like form controls. The selector specificity
+     keeps the form token consistent even where a field has legacy rounded-* classes. */
+  input:not([type="checkbox" i]):not([type="radio" i]):not([type="range" i]):not([type="color" i]):not([type="hidden" i]):not([type="button" i]):not([type="submit" i]):not([type="reset" i]):not([type="image" i]),
+  select,
+  textarea,
+  [role="combobox"] {
+    border-radius: var(--radius-control);
+  }
+
   .text-balance {
     text-wrap: balance;
   }
@@ -51,26 +61,6 @@ body {
   }
 }
 
-/* Consistent account action in the Admin and Organizer shells. */
-a[href="/auth/logout"] {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgb(255 255 255 / 0.15);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: rgb(255 255 255 / 0.75);
-  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
-}
-
-a[href="/auth/logout"]:hover {
-  border-color: #f97316;
-  background: #f97316;
-  color: #fff;
-}
 .content-editor .ProseMirror {
   min-height: 120px;
   padding: 1rem;

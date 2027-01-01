@@ -19,6 +19,7 @@ import { RACEDECK_TERMS_VERSION } from '@/lib/legal/document-versions';
 import { getActivePaymentFeeConfig, getEnabledCheckoutMethods } from '@/lib/payments/fee-configuration.repository';
 import { readRaceKitDeliveryRates } from '@/lib/events/race-kit-delivery';
 import { queuePendingRegistrationEmails } from '@/lib/email/pending-registration-email.service';
+import { createCheckoutClientKey, getTrustedCheckoutClientIp, readJsonRequestBody, REGISTRATION_CHECKOUT_LIMITS } from '@/lib/registrations/checkout-rate-limit';
 
 const participantSchema = z.object({
   category_id: z.string().uuid(),
@@ -47,10 +48,13 @@ const schema = z.object({
 });
 type RpcClient = { rpc(name: string, args: Record<string, unknown>): Promise<{ data: unknown; error: { message: string } | null }> };
 const registrationNumber = () => `REG-${new Date().getUTCFullYear()}-${crypto.randomInt(100000, 999999)}`;
+const MAX_REQUEST_BYTES = 512 * 1024;
 
 export async function POST(request: Request, { params }: { params: { eventId: string } }) {
   const userId = null;
-  const parsed = schema.safeParse(await request.json().catch(() => null));
+  const body = await readJsonRequestBody(request, MAX_REQUEST_BYTES);
+  if (body.tooLarge) return NextResponse.json({ error: 'Registration details are too large. Please review the participant information and try again.' }, { status: 413 });
+  const parsed = schema.safeParse(body.value);
   if (!parsed.success) return NextResponse.json({ error: 'Check the participant details and try again.' }, { status: 400 });
   const { registrants, promo_code: rawPromoCode, payment_method: paymentMethod, fee_configuration_version: requestedFeeConfigurationVersion, idempotency_key: idempotencyKey, accept_platform_terms: acceptPlatformTerms, acknowledge_privacy_notice: acknowledgePrivacyNotice } = parsed.data;
   if (!acknowledgePrivacyNotice) return NextResponse.json({ error: 'Please acknowledge the Privacy Notice before continuing.' }, { status: 400 });
@@ -72,6 +76,21 @@ export async function POST(request: Request, { params }: { params: { eventId: st
     if ((owner?.user_id ?? null) !== userId || owner.event_id !== event.id) return NextResponse.json({ error: 'Registration request is not available' }, { status: 409 });
     return NextResponse.json({ payment_id: existing.id, registration_id: existing.registration_id, registration_numbers: owner?.registration_number ? [owner.registration_number] : [], checkout_url: existing.checkout_url, status: existing.status, payment_setup_pending: existing.gateway === 'pending_setup' });
   }
+
+  const clientIp = getTrustedCheckoutClientIp(request);
+  const serviceSecret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!clientIp || !serviceSecret) return NextResponse.json({ error: 'Registration checkout is temporarily unavailable. Please try again shortly.' }, { status: 503 });
+  const clientKey = createCheckoutClientKey(clientIp, serviceSecret);
+  const { data: quotaAvailable, error: quotaError } = await admin.rpc('consume_registration_checkout_quota', {
+    p_client_key: clientKey,
+    p_event_id: event.id,
+    p_event_max: REGISTRATION_CHECKOUT_LIMITS.perEvent.requests,
+    p_event_window_seconds: REGISTRATION_CHECKOUT_LIMITS.perEvent.windowSeconds,
+    p_client_max: REGISTRATION_CHECKOUT_LIMITS.perClient.requests,
+    p_client_window_seconds: REGISTRATION_CHECKOUT_LIMITS.perClient.windowSeconds,
+  });
+  if (quotaError || typeof quotaAvailable !== 'number' || !Number.isInteger(quotaAvailable) || quotaAvailable < 0) return NextResponse.json({ error: 'Registration checkout is temporarily unavailable. Please try again shortly.' }, { status: 503 });
+  if (quotaAvailable > 0) return NextResponse.json({ error: 'Too many registration attempts. Please wait before trying again.' }, { status: 429, headers: { 'Retry-After': String(quotaAvailable), 'Cache-Control': 'no-store' } });
 
   // A caller can change the idempotency key (or lose browser state). Refuse a
   // second active session for any same-event participant email until PayMongo

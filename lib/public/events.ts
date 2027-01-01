@@ -67,6 +67,10 @@ export type PublicEventDetails = PublicEventCard & {
   organizer_details: { name: string; slug: string; logo_url: string | null; description: string | null; website: string | null; social_links: unknown } | null;
   results_available: boolean;
 };
+export type PublicRegistrationEventShell = Pick<PublicEventCard,
+  'id' | 'slug' | 'name' | 'banner_url' | 'banner_position_x' | 'banner_position_y' | 'banner_zoom' |
+  'appearance_settings' | 'event_date' | 'venue' | 'address' | 'poster_fallback'
+> & { assembly_time: string | null; registration_opens_at: string | null; registration_closes_at: string | null };
 type EventRow = { id: string; organization_id: string; slug: string; name: string; banner_url: string | null; banner_position_x?: number | null; banner_position_y?: number | null; banner_zoom?: number | null; logo_url: string | null; logo_position_x?: number | null; logo_position_y?: number | null; logo_zoom?: number | null; description: string | null; event_date: string; start_time: string | null; venue: string | null; address: string | null; social_links: EventSocialLinks | null; registration_availability: string; registration_opens_at: string | null; registration_closes_at: string | null; assembly_time: string | null; gun_start_time: string | null; cutoff_time: string | null; overall_capacity: number | null; appearance_settings?: unknown; is_featured?: boolean; created_at?: string; lifecycle_status?: string };
 type CategoryRow = { id: string; event_id: string; name: string; category_group_name?: string | null; distance_km: number | null; registration_fee: number; early_bird_fee: number | null; early_bird_deadline: string | null; registration_opens_at?: string | null; registration_closes_at?: string | null; max_slots: number | null; confirmed_count: number; registration_availability: string; gun_start_time: string | null; cutoff_time: string | null };
 
@@ -435,6 +439,52 @@ export async function getPublicEventDetails(identifier: string): Promise<PublicE
   const categoryViews = categories.map((category) => ({ ...category, registration_availability: effectiveCategoryAvailability(category, event), registration_fee: getCategoryPricing(category).amount, regular_registration_fee: Number(category.registration_fee), early_bird_fee: category.early_bird_fee === null ? null : Number(category.early_bird_fee), early_bird_deadline: category.early_bird_deadline, available_slots: category.max_slots === null ? null : Math.max(0, category.max_slots - category.confirmed_count) }));
   const paymentFeeConfig = await getSavedPaymentFeeConfig().catch(() => null);
   return { ...card(displayEvent, categories, organizer), admin_fee_per_registration_cents: paymentFeeConfig?.serviceFeePerPaidParticipantCents ?? 3000, appearance_settings: event.appearance_settings ?? {}, poster_fallback: Boolean(detailPoster), description: event.description, tagline: extractTagline(event.description), logo_url: event.logo_url, logo_position_x: event.logo_position_x ?? 50, logo_position_y: event.logo_position_y ?? 50, logo_zoom: event.logo_zoom ?? 1, start_time: event.start_time, registration_opens_at: event.registration_opens_at, assembly_time: event.assembly_time, gun_start_time: event.gun_start_time, cutoff_time: event.cutoff_time, overall_capacity: event.overall_capacity, categories: categoryViews, schedules: schedules.data ?? [], routes: routes.data ?? [], content_images: contentImages.data ?? [], content_pages: (contentPages.data ?? []).map((page) => ({ id: page.page_key, title: page.title, type: page.page_type as 'custom' | 'system', content: page.content, visible: page.is_visible, display_order: page.display_order })), kits: (kits.data ?? []).map((kit) => ({ id: kit.id, category_id: kit.category_id, name: kit.name, description: kit.description, items: kit.race_kit_items ?? [] })), partners: eventPartners, partners_load_error: partnersLoadError, organizer_details: organizer, results_available: (resultBatches.data?.length ?? 0) > 0, e_certificates_available: certificateSettings.data?.enabled === true };
+}
+
+/** Small, display-only event payload for the first registration render.
+ * Pricing, capacity, and payment methods still come from the no-store
+ * registration-info endpoint and are checked again by registration APIs. */
+export async function getPublicRegistrationEventShell(identifier: string): Promise<PublicRegistrationEventShell | null> {
+  noStore();
+  const admin = createAdminClient();
+  const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier);
+  const projection = 'id,slug,name,banner_url,banner_position_x,banner_position_y,banner_zoom,event_date,assembly_time,venue,address,registration_opens_at,registration_closes_at,appearance_settings';
+  const legacyProjection = 'id,slug,name,banner_url,event_date,assembly_time,venue,address,registration_opens_at,registration_closes_at';
+  const load = (fields: string) => (isId ? admin.from('events').select(fields).eq('id', identifier) : admin.from('events').select(fields).eq('slug', identifier))
+    .in('lifecycle_status', [...VISIBLE_LIFECYCLE]).eq('review_status', 'approved').maybeSingle();
+  let result = await load(projection);
+  if (result.error && /appearance_settings/i.test(result.error.message ?? '') && (result.error.code === '42703' || result.error.code === 'PGRST204')) {
+    result = await load(projection.replace(',appearance_settings', ''));
+  }
+  if (isMissingBannerFrameColumns(result.error)) result = await load(legacyProjection);
+  if (result.error) throw new Error('Event registration details could not be loaded');
+  if (!result.data) return null;
+  const event = result.data as unknown as EventRow;
+  let bannerUrl = event.banner_url ?? null;
+  let posterFallback = false;
+  if (!bannerUrl) {
+    const { data: poster } = await admin.from('event_content_images').select('image_url')
+      .eq('event_id', event.id).order('display_order').order('created_at').limit(1).maybeSingle();
+    bannerUrl = poster?.image_url ?? null;
+    posterFallback = Boolean(bannerUrl);
+  }
+  return {
+    id: event.id,
+    slug: event.slug,
+    name: event.name,
+    banner_url: bannerUrl,
+    banner_position_x: event.banner_position_x ?? 50,
+    banner_position_y: event.banner_position_y ?? 50,
+    banner_zoom: event.banner_zoom ?? 1,
+    appearance_settings: event.appearance_settings ?? null,
+    event_date: event.event_date,
+    venue: event.venue,
+    address: event.address,
+    poster_fallback: posterFallback,
+    assembly_time: event.assembly_time,
+    registration_opens_at: event.registration_opens_at,
+    registration_closes_at: event.registration_closes_at,
+  };
 }
 export async function getPublicResults(input: { event?: string; participant?: string; bib?: string; category?: string; page?: number }) {
   const admin = createAdminClient(); const page = Math.max(1, input.page ?? 1);

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent, type ClipboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type ClipboardEvent } from 'react';
 import { AlertCircle, Check, CheckCircle2, ChevronRight, ImagePlus, LifeBuoy, LoaderCircle, X } from 'lucide-react';
 import { ToastFeedback } from '@/components/toast-feedback';
 import { formatDiagnosticTime, hasRestorableDraft, missingIssueFields, parseBrowser, readPreviousOrganizerPath, resolveCameFrom } from '@/lib/issues/issue-page-context';
@@ -51,7 +51,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
   const [listError, setListError] = useState('');
   const [filter, setFilter] = useState('all');
   const [listPage, setListPage] = useState(1);
-  const [category, setCategory] = useState<IssueCategory | ''>('');
+  const [category, setCategory] = useState<IssueCategory>('other');
   const [eventId, setEventId] = useState(lockedEventId ?? '');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -75,7 +75,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
   const fileInput = useRef<HTMLInputElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const successHeading = useRef<HTMLHeadingElement>(null);
-  const firstFieldRef = useRef<HTMLButtonElement>(null);
+  const firstFieldRef = useRef<HTMLInputElement>(null);
   const idempotencyKey = useRef<string | null>(null);
   const descriptionCount = description.trim().length;
 
@@ -118,7 +118,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
       const raw = sessionStorage.getItem(draftKey(organizationId));
       if (raw) {
         const draft = JSON.parse(raw) as Partial<Draft>;
-        setCategory(categories.some((item) => item.value === draft.category) ? draft.category as IssueCategory : '');
+        setCategory(categories.some((item) => item.value === draft.category) ? draft.category as IssueCategory : 'other');
         setEventId(lockedEventId ?? (typeof draft.eventId === 'string' ? draft.eventId : ''));
         setTitle(typeof draft.title === 'string' ? draft.title.slice(0, 80) : '');
         setDescription(typeof draft.description === 'string' ? draft.description.slice(0, 5000) : '');
@@ -133,7 +133,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
   }, [lockedEventId, organizationId]);
   useEffect(() => {
     if (!formReady || successTicket) return;
-    const hasDraft = Boolean(category || title.trim() || description.trim() || (eventId && eventId !== lockedEventId));
+    const hasDraft = Boolean(title.trim() || description.trim() || (eventId && eventId !== lockedEventId));
     try {
       if (hasDraft) {
         const savedAt = draftSavedAt ?? new Date().toISOString();
@@ -145,7 +145,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
     catch { /* Draft persistence is best-effort; form state remains available. */ }
   }, [category, description, draftSavedAt, eventId, formReady, lockedEventId, organizationId, successTicket, title]);
   useEffect(() => {
-    const dirty = Boolean(category || title.trim() || description.trim() || files.length || (eventId && eventId !== lockedEventId));
+    const dirty = Boolean(title.trim() || description.trim() || files.length || (eventId && eventId !== lockedEventId));
     if (!dirty || successTicket) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
@@ -187,8 +187,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
     setFiles((current) => [...current, ...accepted].slice(0, 3));
   }
 
-  function fieldError(field: 'category' | 'title' | 'description') {
-    if (field === 'category') return !category ? 'Choose a category.' : '';
+  function fieldError(field: 'title' | 'description') {
     if (field === 'title') return title.trim().length < 5 ? 'Enter at least 5 characters.' : title.trim().length > 80 ? 'Use 80 characters or fewer.' : '';
     if (field === 'description') return descriptionCount < 20 ? 'Enter at least 20 characters.' : descriptionCount > 5000 ? 'Use 5,000 characters or fewer.' : '';
     return '';
@@ -199,7 +198,7 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
 
   function markDraftEdited() { setDraftSavedAt(new Date().toISOString()); }
   function discardDraft() {
-    setDraftRestored(false); setDraftSavedAt(null); setCategory(''); setEventId(lockedEventId ?? '');
+    setDraftRestored(false); setDraftSavedAt(null); setCategory('other'); setEventId(lockedEventId ?? '');
     setTitle(''); setDescription(''); setFiles([]); setAttempted(false); setFormError('');
     setFileError(''); setDragging(false);
     idempotencyKey.current = null;
@@ -250,24 +249,13 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
     setSuccessTicket(null); discardDraft();
   }
 
-  function categoryKey(event: KeyboardEvent<HTMLDivElement>) {
-    const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'];
-    if (!keys.includes(event.key)) return;
-    event.preventDefault();
-    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
-    const currentIndex = buttons.findIndex((button) => button === document.activeElement);
-    const direction = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
-    const next = buttons[(currentIndex + direction + buttons.length) % buttons.length];
-    next?.focus(); next?.click();
-  }
-
   function handleDrop(event: DragEvent<HTMLDivElement>) { event.preventDefault(); setDragging(false); addFiles(readFiles(event.dataTransfer.files)); }
   function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
     const pasted = Array.from(event.clipboardData.items).flatMap((item) => item.kind === 'file' ? [item.getAsFile()].filter((file): file is File => Boolean(file)) : []);
     if (pasted.length) { event.preventDefault(); addFiles(readFiles(pasted)); }
   }
 
-  const showError = (field: 'category' | 'title' | 'description') => attempted ? fieldError(field) : '';
+  const showError = (field: 'title' | 'description') => attempted ? fieldError(field) : '';
   const fieldClass = (invalid: boolean) => `w-full rounded-lg border bg-white px-3.5 py-3 text-sm text-slate-900 placeholder:text-slate-600 outline-none focus-visible:border-orange-500 focus-visible:ring-2 focus-visible:ring-orange-100 ${invalid ? 'border-red-400' : 'border-slate-300'}`;
 
   return <div className="mx-auto w-full min-w-0 max-w-[1600px] space-y-5 p-4 sm:p-6">
@@ -278,9 +266,8 @@ export function IssueWorkspace({ organizationId, email, events, lockedEventId }:
     {tab === 'new' ? successTicket ? <section aria-live="polite" className="rounded-2xl border border-emerald-200 bg-white p-6 shadow-sm sm:p-8"><span className="grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-700"><CheckCircle2 aria-hidden="true" size={25} /></span><h2 ref={successHeading} tabIndex={-1} className="mt-4 text-xl font-bold text-[#071b41]">Report sent</h2><p className="mt-2 text-sm text-slate-600">Your ticket is <strong>{successTicket.ticketNo}</strong>. We usually reply within 1 business day. Urgent reports are checked first.</p><div className="mt-5 flex flex-wrap gap-3"><button type="button" onClick={() => { setTab('reports'); void loadReports(); }} className="min-h-11 rounded-lg bg-[#071b41] px-4 text-sm font-bold text-white hover:bg-[#102b58]">View my reports</button><button type="button" onClick={resetForAnother} className="min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-bold text-slate-700 hover:bg-slate-50">Report another issue</button></div></section> : !formReady ? <div aria-busy="true" className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]"><div className="h-[780px] animate-pulse rounded-2xl border border-slate-200 bg-white" /><div className="hidden space-y-4 lg:block"><div className="h-64 animate-pulse rounded-2xl border border-slate-200 bg-white" /><div className="h-36 animate-pulse rounded-2xl border border-slate-200 bg-white" /></div></div> : <form ref={formRef} onSubmit={submitReport} noValidate className="grid scroll-pb-24 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)]">
       <section className="min-w-0 space-y-5 rounded-2xl border border-slate-200 bg-white p-4 pb-8 shadow-sm sm:p-6">
         {draftRestored && <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900"><span className="min-w-0 flex-1">Draft restored{draftSavedAt ? ` · saved ${new Intl.DateTimeFormat('en-PH', { hour: 'numeric', minute: '2-digit' }).format(new Date(draftSavedAt))}` : ''}</span><button type="button" onClick={discardDraft} className="min-h-8 rounded-md px-2 text-xs font-bold text-blue-900 underline underline-offset-2">Discard draft</button><button type="button" aria-label="Dismiss draft restored message" onClick={dismissDraftBanner} className="grid h-8 w-8 place-items-center rounded-md text-blue-900 hover:bg-blue-100"><X aria-hidden="true" size={16} /></button></div>}
-        <fieldset><legend className="mb-2 text-sm font-bold text-slate-800">Category <span className="text-orange-600">*</span></legend><div role="radiogroup" tabIndex={-1} aria-label="Issue category" aria-invalid={Boolean(showError('category'))} aria-describedby={showError('category') ? 'category-error' : undefined} onKeyDown={categoryKey} className="flex flex-wrap gap-2">{categories.map((item, index) => <button ref={index === 0 ? firstFieldRef : undefined} key={item.value} type="button" role="radio" aria-checked={category === item.value} tabIndex={category === item.value || (!category && item.value === categories[0].value) ? 0 : -1} onClick={() => { setCategory(item.value); markDraftEdited(); }} className={`min-h-10 rounded-full border px-3.5 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300 ${category === item.value ? 'border-orange-500 bg-orange-50 text-orange-800' : 'border-slate-300 text-slate-700 hover:border-orange-300'}`}>{item.label}</button>)}</div>{showError('category') && <p id="category-error" className="mt-1 text-xs text-red-700">{showError('category')}</p>}</fieldset>
         <div><label htmlFor="issue-event" className="mb-1.5 block text-sm font-bold text-slate-800">Related event <span className="font-normal text-slate-600">(optional)</span></label><select id="issue-event" value={eventId} disabled={Boolean(lockedEventId)} onChange={(event) => { setEventId(event.target.value); markDraftEdited(); }} className={`${fieldClass(false)} disabled:bg-slate-50`}><option value="">Not about a specific event</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select></div>
-        <div><label htmlFor="issue-title" className="mb-1.5 block text-sm font-bold text-slate-800">Title <span className="text-orange-600">*</span></label><input id="issue-title" value={title} onChange={(event) => { setTitle(event.target.value.slice(0, 80)); markDraftEdited(); }} onBlur={() => setAttempted(true)} minLength={5} maxLength={80} aria-invalid={Boolean(showError('title'))} aria-describedby={`title-requirement${showError('title') ? ' title-error' : ''}`} className={fieldClass(Boolean(showError('title')))} placeholder="Briefly describe the issue" /><div id="title-requirement" className="mt-1 flex items-center justify-between gap-3 text-xs text-slate-600"><span className="inline-flex items-center gap-1">{title.trim().length >= 5 ? <><Check aria-hidden="true" size={14} />Minimum reached</> : 'Minimum 5 characters'}</span><span className="tabular-nums">{title.length}/80</span></div>{showError('title') && <p id="title-error" className="mt-1 text-xs text-red-700">{showError('title')}</p>}</div>
+        <div><label htmlFor="issue-title" className="mb-1.5 block text-sm font-bold text-slate-800">Title <span className="text-orange-600">*</span></label><input ref={firstFieldRef} id="issue-title" value={title} onChange={(event) => { setTitle(event.target.value.slice(0, 80)); markDraftEdited(); }} onBlur={() => setAttempted(true)} minLength={5} maxLength={80} aria-invalid={Boolean(showError('title'))} aria-describedby={`title-requirement${showError('title') ? ' title-error' : ''}`} className={fieldClass(Boolean(showError('title')))} placeholder="Briefly describe the issue" /><div id="title-requirement" className="mt-1 flex items-center justify-between gap-3 text-xs text-slate-600"><span className="inline-flex items-center gap-1">{title.trim().length >= 5 ? <><Check aria-hidden="true" size={14} />Minimum reached</> : 'Minimum 5 characters'}</span><span className="tabular-nums">{title.length}/80</span></div>{showError('title') && <p id="title-error" className="mt-1 text-xs text-red-700">{showError('title')}</p>}</div>
         <div><label htmlFor="issue-description" className="mb-1.5 block text-sm font-bold text-slate-800">What happened? <span className="text-orange-600">*</span></label><textarea id="issue-description" value={description} onChange={(event) => { setDescription(event.target.value.slice(0, 5000)); markDraftEdited(); }} onBlur={() => setAttempted(true)} minLength={20} maxLength={5000} rows={7} aria-invalid={Boolean(showError('description'))} aria-describedby={`description-requirement description-help${showError('description') ? ' description-error' : ''}`} className={`${fieldClass(Boolean(showError('description')))} resize-y`} placeholder={'What were you trying to do?\nWhat did you expect?\nWhat happened instead?'} /><div id="description-requirement" className="mt-1 flex items-center justify-between gap-3 text-xs text-slate-600"><span className="inline-flex items-center gap-1">{descriptionCount >= 20 ? <><Check aria-hidden="true" size={14} />Minimum reached</> : 'Minimum 20 characters'}</span><span className="tabular-nums">{description.length}/5000</span></div><p id="description-help" className="mt-1 text-xs text-slate-600">Steps and exact error messages help us fix it faster.</p>{showError('description') && <p id="description-error" className="mt-1 text-xs text-red-700">{showError('description')}</p>}</div>
         <div><span className="mb-1.5 block text-sm font-bold text-slate-800">Screenshots <span className="font-normal text-slate-600">(optional, up to 3)</span></span><div tabIndex={0} onKeyDown={(event) => { if (files.length < 3 && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); fileInput.current?.click(); } }} onClick={() => files.length < 3 && fileInput.current?.click()} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={handleDrop} onPaste={handlePaste} aria-label="Add screenshots by clicking, dragging files, or pasting an image" className={`grid min-h-28 cursor-pointer place-items-center rounded-xl border border-dashed px-4 py-5 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300 ${dragging ? 'border-orange-500 bg-orange-50' : 'border-slate-300 bg-slate-50'} ${files.length >= 3 ? 'cursor-not-allowed opacity-60' : ''}`}><span><ImagePlus aria-hidden="true" className="mx-auto text-orange-600" size={22} /><span className="mt-2 block text-sm font-semibold text-slate-700">Click, drag, or paste screenshots</span><span className="mt-1 block text-xs text-slate-600">PNG, JPG, or WEBP · up to 5 MB each</span></span></div><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={(event: ChangeEvent<HTMLInputElement>) => { addFiles(readFiles(event.target.files ?? [])); event.target.value = ''; }} />{files.length > 0 && <ul className="mt-2 space-y-1">{files.map(({ id, file }) => <li key={id} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-2 text-xs"><PendingImagePreview file={file} alt={`Preview of ${file.name}`} /><span className="min-w-0 flex-1 truncate">{file.name} <span className="text-slate-600">({(file.size / 1024 / 1024).toFixed(1)} MB)</span></span><button type="button" aria-label={`Remove ${file.name}`} onClick={() => setFiles((current) => current.filter((item) => item.id !== id))} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300"><X aria-hidden="true" size={16} /></button></li>)}</ul>}{fileError && <p role="alert" className="mt-1 text-xs text-red-700">{fileError}</p>}</div>
         {formError && <ToastFeedback message={formError} tone="error"><div className="flex flex-wrap items-center justify-between gap-2"><div className="flex items-start gap-2"><AlertCircle aria-hidden="true" size={17} className="mt-0.5 shrink-0" /><p role="alert" className="text-sm">{formError}</p></div><button type="button" disabled={busy} onClick={() => formRef.current?.requestSubmit()} className="min-h-9 rounded-lg border border-red-300 bg-white px-3 text-xs font-bold text-red-800 disabled:opacity-50">Retry</button></div></ToastFeedback>}

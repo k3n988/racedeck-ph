@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, CircleHelp, LoaderCircle, Save } from 'lucide-react';
 import { onlyPlatformPaymentMethods, PLATFORM_PAYMENT_METHOD_IDS, setPaymentMethodEnabled } from '@/lib/payments/platform-payment-methods';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type MethodFee = { enabled: boolean; percentBps: number; fixedFeeCents: number; vatBps: number; customerPassThroughPermitted: boolean };
 export type FinancialFeeConfiguration = {
@@ -32,35 +33,63 @@ const supportedConfiguration = (value: FinancialFeeConfiguration): FinancialFeeC
   methods: onlyPlatformPaymentMethods(value.methods),
 });
 
+function rebaseConfiguration(
+  current: FinancialFeeConfiguration,
+  previousBaseline: FinancialFeeConfiguration,
+  freshBaseline: FinancialFeeConfiguration,
+): FinancialFeeConfiguration {
+  const methods = { ...freshBaseline.methods };
+  for (const [method, currentFee] of Object.entries(current.methods)) {
+    const previousFee = previousBaseline.methods[method];
+    const freshFee = freshBaseline.methods[method];
+    if (!previousFee || !freshFee) continue;
+    methods[method] = {
+      enabled: currentFee.enabled !== previousFee.enabled ? currentFee.enabled : freshFee.enabled,
+      percentBps: currentFee.percentBps !== previousFee.percentBps ? currentFee.percentBps : freshFee.percentBps,
+      fixedFeeCents: currentFee.fixedFeeCents !== previousFee.fixedFeeCents ? currentFee.fixedFeeCents : freshFee.fixedFeeCents,
+      vatBps: currentFee.vatBps !== previousFee.vatBps ? currentFee.vatBps : freshFee.vatBps,
+      customerPassThroughPermitted: currentFee.customerPassThroughPermitted !== previousFee.customerPassThroughPermitted
+        ? currentFee.customerPassThroughPermitted
+        : freshFee.customerPassThroughPermitted,
+    };
+  }
+  return { ...freshBaseline, methods };
+}
+
 export default function FinancialFeeSettings({ initialConfig, livePaymentsEnabled }: { initialConfig: FinancialFeeConfiguration; livePaymentsEnabled: boolean }) {
   const [configuration, setConfiguration] = useState<FinancialFeeConfiguration>(() => supportedConfiguration(structuredClone(initialConfig)));
   const [baseline, setBaseline] = useState<FinancialFeeConfiguration>(() => supportedConfiguration(structuredClone(initialConfig)));
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const hasChanges = JSON.stringify(configuration) !== JSON.stringify(baseline);
+  const currentValues = useRef({ configuration, baseline });
+  currentValues.current = { configuration, baseline };
 
   useEffect(() => {
-    if (!hasChanges) return;
-    const warnBeforeLeave = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    const confirmInternalNavigation = (event: MouseEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const link = target.closest<HTMLAnchorElement>('a[href]');
-      if (!link || link.target || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const next = new URL(link.href, window.location.href);
-      if (next.origin !== window.location.origin || next.pathname === window.location.pathname) return;
-      if (!window.confirm('You have unsaved fee changes. Leave this page and discard them?')) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener('beforeunload', warnBeforeLeave);
-    document.addEventListener('click', confirmInternalNavigation, true);
-    return () => {
-      window.removeEventListener('beforeunload', warnBeforeLeave);
-      document.removeEventListener('click', confirmInternalNavigation, true);
-    };
-  }, [hasChanges]);
+    const controller = new AbortController();
+    void fetch('/api/admin/financial-settings', { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return null;
+        const body = await response.json().catch(() => null) as { configuration?: FinancialFeeConfiguration } | null;
+        return body?.configuration ? supportedConfiguration(body.configuration) : null;
+      })
+      .then((freshConfiguration) => {
+        if (!freshConfiguration || controller.signal.aborted) return;
+        const latest = currentValues.current;
+        if (JSON.stringify(latest.configuration) !== JSON.stringify(latest.baseline)) return;
+        setConfiguration(freshConfiguration);
+        setBaseline(freshConfiguration);
+      })
+      .catch(() => { /* Keep the server-rendered settings if a background refresh fails. */ });
+    return () => controller.abort();
+  }, []);
+
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: hasChanges,
+    isSaving: saving,
+    saveChanges: () => save(),
+    discardChanges: () => { setConfiguration(structuredClone(baseline)); setFeedback(null); },
+  });
 
   const updateMethod = (method: string, changes: Partial<MethodFee>) => {
     setConfiguration((current) => {
@@ -71,8 +100,8 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
     setFeedback(null);
   };
 
-  const save = async () => {
-    if (!hasChanges || !window.confirm('Apply this fee configuration to eligible new checkouts? Existing transaction pricing will remain unchanged.')) return;
+  const save = async (confirmApply = true): Promise<boolean> => {
+    if (!hasChanges || (confirmApply && !window.confirm('Apply this fee configuration to eligible new checkouts? Existing transaction pricing will remain unchanged.'))) return false;
     setSaving(true);
     setFeedback(null);
     const controller = new AbortController();
@@ -85,15 +114,28 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
         signal: controller.signal,
       });
       const body = await response.json().catch(() => null) as { configuration?: FinancialFeeConfiguration; error?: string } | null;
+      if (response.status === 409 && body?.configuration) {
+        const freshBaseline = supportedConfiguration(body.configuration);
+        const latest = currentValues.current;
+        setBaseline(freshBaseline);
+        setConfiguration(rebaseConfiguration(latest.configuration, latest.baseline, freshBaseline));
+        setFeedback({
+          kind: 'error',
+          text: `Fee settings changed in another session. Your edits were kept on configuration v${freshBaseline.version}; review them and save again.`,
+        });
+        return false;
+      }
       if (!response.ok || !body?.configuration) throw new Error(body?.error || 'Financial fee settings could not be saved.');
       setConfiguration(body.configuration);
       setBaseline(body.configuration);
       setFeedback({ kind: 'success', text: `Settings saved as configuration v${body.configuration.version}. New eligible checkouts will use this version.` });
+      return true;
     } catch (error) {
       const message = controller.signal.aborted
         ? 'The save request timed out. Refresh settings to check whether it saved before trying again.'
         : error instanceof Error ? error.message : 'Financial fee settings could not be saved.';
       setFeedback({ kind: 'error', text: message });
+      return false;
     } finally {
       window.clearTimeout(timeoutId);
       setSaving(false);
@@ -158,5 +200,6 @@ export default function FinancialFeeSettings({ initialConfig, livePaymentsEnable
         {saving ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> : <Save size={17} aria-hidden="true" />}{saving ? 'Saving settings…' : 'Save fee settings'}
       </button>
     </div>
+    {unsavedGuard.dialog}
   </section>;
 }

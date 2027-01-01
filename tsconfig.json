@@ -32,7 +32,8 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next-qa/types/**/*.ts"
+    ".next-qa/types/**/*.ts",
+    ".next-qa-e2e/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

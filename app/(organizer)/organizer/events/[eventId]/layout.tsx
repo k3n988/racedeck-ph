@@ -7,5 +7,5 @@ export default function OrganizerEventLayout({
   children: React.ReactNode;
   params: { eventId: string };
 }) {
-  return <EventWorkspaceLayout eventId={params.eventId}>{children}</EventWorkspaceLayout>;
+  return <EventWorkspaceLayout key={params.eventId} eventId={params.eventId}>{children}</EventWorkspaceLayout>;
 }

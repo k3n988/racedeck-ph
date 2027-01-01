@@ -10,6 +10,14 @@ node_modules/
 .env.playwright.local
 .next/
 .next-qa/
+/.next-qa-*/
+.supabase-cli-home/
+*.tsbuildinfo
+*.log
+/.tmp/
+/.tmp-*/
+*.tmp
+*.temp
 
 # Playwright
 /test-results/
@@ -17,5 +25,11 @@ node_modules/
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+/playwright/.last-run.json
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
+
+.vercel
+.env*
+!.env.example
+!.env.*.example

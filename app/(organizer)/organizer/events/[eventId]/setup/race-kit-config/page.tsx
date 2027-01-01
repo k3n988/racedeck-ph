@@ -2,12 +2,13 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import Image from 'next/image';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, PackageCheck, Plus } from 'lucide-react';
 import { parseVariantOptions, variantOptionsPayload } from '@/lib/events/variant-options';
 import { isValidRaceKitImage, MAX_RACE_KIT_ITEM_DESCRIPTION_LENGTH, MAX_RACE_KIT_PICKUP_LOCATIONS, MAX_RACE_KIT_PRODUCT_IMAGES, MAX_RACE_KIT_PRODUCT_VARIANTS, RACE_KIT_CLAIMING_ITEM, RACE_KIT_DELIVERY_OPTION } from '@/lib/events/race-kit';
 import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
 import { readRaceKitDeliveryRates } from '@/lib/events/race-kit-delivery';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type KitImage = { url: string; file?: File };
 type DeliveryRateDraft = { id: string; name: string; description: string; price: string };
@@ -22,6 +23,15 @@ type Item = {
   display_order: number;
 };
 type ItemDraft = Omit<Item, 'id'>;
+type ItemEditorSnapshot = {
+  item: ItemDraft;
+  variants: string[];
+  variantSlots: Record<string, string>;
+  variantDraft: string;
+  productImages: KitImage[];
+  referenceImage: KitImage | null;
+  deliveryRates: DeliveryRateDraft[];
+};
 type Config = {
   id: string;
   category_id: string | null;
@@ -46,6 +56,22 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
 }
 
+function copyItemEditorSnapshot(snapshot: ItemEditorSnapshot): ItemEditorSnapshot {
+  return {
+    ...snapshot,
+    item: { ...snapshot.item, details: { ...snapshot.item.details } },
+    variants: [...snapshot.variants],
+    variantSlots: { ...snapshot.variantSlots },
+    productImages: [...snapshot.productImages],
+    referenceImage: snapshot.referenceImage ? { ...snapshot.referenceImage } : null,
+    deliveryRates: snapshot.deliveryRates.map((rate) => ({ ...rate })),
+  };
+}
+
+function sameImages(current: KitImage[], saved: KitImage[]) {
+  return current.length === saved.length && current.every((image, index) => image.url === saved[index].url && image.file === saved[index].file);
+}
+
 function categoryLabel(category: Category) {
   const distance = category.distance_km === null ? category.name : `${category.distance_km}K`;
   return category.category_group_name?.trim() ? `${category.category_group_name.trim()} · ${distance}` : distance;
@@ -55,6 +81,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
   const [configs, setConfigs] = useState<Config[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [config, setConfig] = useState({ name: '', description: '', category_id: null as string | null, status: 'active' as Config['status'] });
+  const [savedConfig, setSavedConfig] = useState({ name: '', description: '', category_id: null as string | null, status: 'active' as Config['status'] });
   const [configId, setConfigId] = useState<string | null>(null);
   const [configFormOpen, setConfigFormOpen] = useState(false);
   const [addItemMenuConfigId, setAddItemMenuConfigId] = useState<string | null>(null);
@@ -65,6 +92,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
   const [productImages, setProductImages] = useState<KitImage[]>([]);
   const [referenceImage, setReferenceImage] = useState<KitImage | null>(null);
   const [deliveryRates, setDeliveryRates] = useState<DeliveryRateDraft[]>([]);
+  const [savedItemEditor, setSavedItemEditor] = useState<ItemEditorSnapshot>(() => ({ item: emptyItem(), variants: [], variantSlots: {}, variantDraft: '', productImages: [], referenceImage: null, deliveryRates: [] }));
   const [itemId, setItemId] = useState<string | null>(null);
   const [editorConfigId, setEditorConfigId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,6 +100,8 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
   const [editorError, setEditorError] = useState('');
+  const configFormRef = useRef<HTMLFormElement>(null);
+  const itemFormRef = useRef<HTMLFormElement>(null);
 
   const load = useCallback(async (preserveMessage = false) => {
     setLoading(true);
@@ -103,13 +133,15 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     return result.url as string;
   }
 
-  async function saveConfig(event: FormEvent) {
-    event.preventDefault();
+  async function saveConfig(event?: FormEvent<HTMLFormElement>): Promise<boolean> {
+    event?.preventDefault();
+    if (busy) return false;
+    if (!event && configFormRef.current && !configFormRef.current.reportValidity()) return false;
     const duplicate = configs.some((current) => current.category_id === config.category_id && current.id !== configId);
     if (duplicate) {
       setError(false);
       setMessage('A race kit is already configured for this category. Edit the existing configuration below.');
-      return;
+      return false;
     }
     setBusy(true);
     setError(false);
@@ -124,11 +156,14 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
       setConfigId(null);
       setConfigFormOpen(false);
       setConfig({ name: '', description: '', category_id: null, status: 'active' });
+      setSavedConfig({ name: '', description: '', category_id: null, status: 'active' });
       setMessage('Race kit configuration saved.');
       await load(true);
+      return true;
     } catch (saveError) {
       setError(true);
       setMessage(saveError instanceof Error ? saveError.message : 'Configuration could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -155,8 +190,10 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     }
   }
 
-  async function saveItem(event: FormEvent, currentConfig: Config) {
-    event.preventDefault();
+  async function saveItem(event: FormEvent<HTMLFormElement> | undefined, currentConfig: Config): Promise<boolean> {
+    event?.preventDefault();
+    if (busy) return false;
+    if (!event && itemFormRef.current && !itemFormRef.current.reportValidity()) return false;
     const isProduct = item.details.kind !== 'text_inclusion';
     const isClaimingItem = item.item_name.trim().toLocaleLowerCase() === RACE_KIT_CLAIMING_ITEM.toLocaleLowerCase();
     const variantNames = variants.map((variant) => variant.trim());
@@ -182,7 +219,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     else if (isClaimingItem && new Set(deliveryRates.map((rate) => rate.name.trim().toLowerCase())).size !== deliveryRates.length) validationError = 'Each delivery area must have a unique name.';
     else if (isProduct && productImages.length > MAX_RACE_KIT_PRODUCT_IMAGES) validationError = 'Upload no more than 8 product photos.';
     else if (isProduct && invalidImage) validationError = 'Images must be JPG, PNG, or WEBP files no larger than 10 MB each.';
-    if (validationError) { setEditorError(validationError); return; }
+    if (validationError) { setEditorError(validationError); return false; }
     setEditorError('');
     setBusy(true);
     setError(false);
@@ -206,15 +243,17 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
       resetItemEditor();
       setMessage('Race kit item saved and available to participant registration.');
       await load(true);
+      return true;
     } catch (saveError) {
       setError(true);
       setMessage(saveError instanceof Error ? saveError.message : 'Race kit item could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  function resetItemEditor() {
+  const resetItemEditor = useCallback(() => {
     productImages.forEach((image) => { if (image.url.startsWith('blob:')) URL.revokeObjectURL(image.url); });
     if (referenceImage?.url.startsWith('blob:')) URL.revokeObjectURL(referenceImage.url);
     setItemId(null);
@@ -227,7 +266,8 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     setReferenceImage(null);
     setDeliveryRates([]);
     setEditorError('');
-  }
+    setSavedItemEditor({ item: emptyItem(), variants: [], variantSlots: {}, variantDraft: '', productImages: [], referenceImage: null, deliveryRates: [] });
+  }, [productImages, referenceImage]);
 
   function editItem(currentConfigId: string, currentItem: Item) {
     resetItemEditor();
@@ -236,17 +276,26 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     setItemId(currentItem.id);
     setItem({ ...currentItem, details });
     const options = parseVariantOptions(details.variants);
-    setVariants(options.map((option) => option.name));
-    setVariantSlots(Object.fromEntries(options.filter((option) => option.slots !== null).map((option) => [option.name, String(option.slots)])));
+    const nextVariants = options.map((option) => option.name);
+    const nextVariantSlots = Object.fromEntries(options.filter((option) => option.slots !== null).map((option) => [option.name, String(option.slots)]));
+    const nextProductImages = strings(details.product_image_urls).map((url) => ({ url }));
+    const nextReferenceImage = typeof details.reference_image_url === 'string' ? { url: details.reference_image_url } : null;
+    const nextDeliveryRates = readRaceKitDeliveryRates(details.delivery_rates).map((rate) => ({ ...rate, price: (rate.price_cents / 100).toFixed(2) }));
+    const snapshot: ItemEditorSnapshot = { item: { ...currentItem, details }, variants: nextVariants, variantSlots: nextVariantSlots, variantDraft: '', productImages: nextProductImages, referenceImage: nextReferenceImage, deliveryRates: nextDeliveryRates };
+    setVariants(nextVariants);
+    setVariantSlots(nextVariantSlots);
     setVariantDraft('');
-    setProductImages(strings(details.product_image_urls).map((url) => ({ url })));
-    setReferenceImage(typeof details.reference_image_url === 'string' ? { url: details.reference_image_url } : null);
-    setDeliveryRates(readRaceKitDeliveryRates(details.delivery_rates).map((rate) => ({ ...rate, price: (rate.price_cents / 100).toFixed(2) })));
+    setProductImages(nextProductImages);
+    setReferenceImage(nextReferenceImage);
+    setDeliveryRates(nextDeliveryRates);
+    setSavedItemEditor(copyItemEditorSnapshot(snapshot));
   }
 
   function addItem(currentConfig: Config, kind: 'product' | 'text_inclusion') {
     resetItemEditor();
-    setItem(emptyItem(kind));
+    const nextItem = emptyItem(kind);
+    setItem(nextItem);
+    setSavedItemEditor({ item: nextItem, variants: [], variantSlots: {}, variantDraft: '', productImages: [], referenceImage: null, deliveryRates: [] });
     setAddItemMenuConfigId(null);
     setEditorConfigId(currentConfig.id);
   }
@@ -257,13 +306,99 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
     const categoryId = firstAvailableCategory?.id ?? null;
     const category = firstAvailableCategory;
     setConfigId(null);
-    setConfig({ name: category ? `${categoryLabel(category)} Race Kit` : sharedKitAvailable ? 'Shared Race Kit' : '', description: '', category_id: categoryId, status: 'active' });
+    const nextConfig = { name: category ? `${categoryLabel(category)} Race Kit` : sharedKitAvailable ? 'Shared Race Kit' : '', description: '', category_id: categoryId, status: 'active' as Config['status'] };
+    setConfig(nextConfig);
+    setSavedConfig(nextConfig);
     resetItemEditor();
     setAddItemMenuConfigId(null);
     setConfigFormOpen(true);
     setError(false);
     setMessage('');
   }
+
+  function editConfig(current: Config) {
+    const nextConfig = { name: current.name, description: current.description ?? '', category_id: current.category_id, status: current.status };
+    resetItemEditor();
+    setConfigId(current.id);
+    setConfig(nextConfig);
+    setSavedConfig(nextConfig);
+    setConfigFormOpen(true);
+  }
+
+  const configHasUnsavedChanges = configFormOpen && JSON.stringify(config) !== JSON.stringify(savedConfig);
+  const itemHasUnsavedChanges = editorConfigId !== null && (
+    JSON.stringify(item) !== JSON.stringify(savedItemEditor.item)
+    || JSON.stringify(variants) !== JSON.stringify(savedItemEditor.variants)
+    || JSON.stringify(variantSlots) !== JSON.stringify(savedItemEditor.variantSlots)
+    || variantDraft !== savedItemEditor.variantDraft
+    || !sameImages(productImages, savedItemEditor.productImages)
+    || JSON.stringify(referenceImage) !== JSON.stringify(savedItemEditor.referenceImage)
+    || JSON.stringify(deliveryRates) !== JSON.stringify(savedItemEditor.deliveryRates)
+  );
+
+  const closeActiveEditor = useCallback(() => {
+    if (configFormOpen) {
+      setConfig(savedConfig);
+      setConfigFormOpen(false);
+      setConfigId(null);
+      return;
+    }
+    resetItemEditor();
+  }, [configFormOpen, savedConfig, resetItemEditor]);
+
+  function discardActiveEditor() {
+    if (configFormOpen) {
+      setConfig(savedConfig);
+      setError(false);
+      setMessage('');
+      return;
+    }
+    const savedBlobUrls = new Set([
+      ...savedItemEditor.productImages.map((image) => image.url),
+      ...(savedItemEditor.referenceImage ? [savedItemEditor.referenceImage.url] : []),
+    ]);
+    [...productImages, ...(referenceImage ? [referenceImage] : [])].forEach((image) => {
+      if (image.url.startsWith('blob:') && !savedBlobUrls.has(image.url)) URL.revokeObjectURL(image.url);
+    });
+    const baseline = copyItemEditorSnapshot(savedItemEditor);
+    setItem(baseline.item);
+    setVariants(baseline.variants);
+    setVariantSlots(baseline.variantSlots);
+    setVariantDraft(baseline.variantDraft);
+    setProductImages(baseline.productImages);
+    setReferenceImage(baseline.referenceImage);
+    setDeliveryRates(baseline.deliveryRates);
+    setEditorError('');
+  }
+
+  async function saveActiveEditor(): Promise<boolean> {
+    if (configHasUnsavedChanges) return saveConfig();
+    if (itemHasUnsavedChanges && editorConfigId) {
+      const currentConfig = configs.find((entry) => entry.id === editorConfigId);
+      return currentConfig ? saveItem(undefined, currentConfig) : false;
+    }
+    return false;
+  }
+
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: configHasUnsavedChanges || itemHasUnsavedChanges,
+    isSaving: busy,
+    saveChanges: saveActiveEditor,
+    discardChanges: discardActiveEditor,
+  });
+  const requestNavigation = unsavedGuard.requestNavigation;
+
+  useEffect(() => {
+    const editorOpen = configFormOpen || editorConfigId !== null;
+    if (!editorOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || busy) return;
+      event.preventDefault();
+      requestNavigation(closeActiveEditor);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [configFormOpen, editorConfigId, busy, requestNavigation, closeActiveEditor]);
 
   async function setItemActive(currentConfigId: string, currentItem: Item) {
     setBusy(true);
@@ -364,21 +499,21 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
       <section className="space-y-4">
         <header className="flex flex-wrap items-end justify-between gap-3">
           <div><h2 className="text-xl font-bold text-[#071b41]">Race kits</h2><p className="mt-1 max-w-2xl text-sm text-slate-600">Manage the category kits set up during event creation. Add inclusions and participant options inside each kit.</p></div>
-          {configs.length > 0 && <div className="flex items-center gap-3"><span className="text-sm text-slate-500">{configs.length} {configs.length === 1 ? 'kit' : 'kits'}</span>{!configFormOpen && <button type="button" disabled={loading || busy || !canAddConfiguration} onClick={startNewConfig} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={16} aria-hidden="true" />Add race kit</button>}</div>}
+          {configs.length > 0 && <div className="flex items-center gap-3"><span className="text-sm text-slate-500">{configs.length} {configs.length === 1 ? 'kit' : 'kits'}</span>{!configFormOpen && <button type="button" disabled={loading || busy || !canAddConfiguration} onClick={() => unsavedGuard.requestNavigation(startNewConfig)} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={16} aria-hidden="true" />Add race kit</button>}</div>}
         </header>
 
         {loading && <div role="status" className="space-y-3"><span className="sr-only">Loading race kits…</span>{[0, 1].map((row) => <div key={row} className="animate-pulse rounded-xl border border-slate-200 bg-white p-5"><div className="h-5 w-40 rounded bg-slate-200"/><div className="mt-3 h-4 w-64 rounded bg-slate-100"/></div>)}</div>}
 
-        {!loading && !error && configs.length === 0 && !configFormOpen && <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center"><span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-orange-50 text-orange-600"><PackageCheck size={22} aria-hidden="true" /></span><h3 className="mt-3 font-bold text-[#071b41]">No race kits yet</h3><p className="mx-auto mt-1 max-w-lg text-sm text-slate-600">Create a kit for a race category, then add included items such as a shirt, medal, or e-certificate.</p><button type="button" disabled={busy || !canAddConfiguration} onClick={startNewConfig} className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={16} aria-hidden="true" />Create your first race kit</button></div>}
+        {!loading && !error && configs.length === 0 && !configFormOpen && <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center"><span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-orange-50 text-orange-600"><PackageCheck size={22} aria-hidden="true" /></span><h3 className="mt-3 font-bold text-[#071b41]">No race kits yet</h3><p className="mx-auto mt-1 max-w-lg text-sm text-slate-600">Create a kit for a race category, then add included items such as a shirt, medal, or e-certificate.</p><button type="button" disabled={busy || !canAddConfiguration} onClick={() => unsavedGuard.requestNavigation(startNewConfig)} className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50"><Plus size={16} aria-hidden="true" />Create your first race kit</button></div>}
 
-        {configFormOpen && <form onSubmit={saveConfig} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+        {configFormOpen && <form ref={configFormRef} onSubmit={(event) => { void saveConfig(event); }} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="font-bold text-[#071b41]">{configId ? 'Edit race kit' : 'New race kit'}</h3><p className="mt-1 text-sm text-slate-600">Choose which category receives this kit. You can add its items after saving.</p></div></div>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-semibold text-slate-700">Kit name<input required maxLength={160} value={config.name} onChange={(event) => setConfig({ ...config, name: event.target.value })} placeholder="e.g. 5K Race Kit" className={inputClass} /></label>
             <label className="block text-sm font-semibold text-slate-700">Category<select value={config.category_id ?? ''} onChange={(event) => { const categoryId = event.target.value || null; const category = categories.find((entry) => entry.id === categoryId); const generatedName = category ? `${categoryLabel(category)} Race Kit` : 'Shared Race Kit'; setConfig((current) => ({ ...current, category_id: categoryId, name: configId ? current.name : generatedName })); }} className={inputClass}><option value="" disabled={configs.some((entry) => entry.category_id === null && entry.id !== configId)}>All categories (shared kit){configs.some((entry) => entry.category_id === null && entry.id !== configId) ? ' · already configured' : ''}</option>{categories.map((category) => { const existing = configs.find((entry) => entry.category_id === category.id && entry.id !== configId); return <option key={category.id} value={category.id} disabled={Boolean(existing)}>{categoryLabel(category)}{existing ? ' · already configured' : ''}</option>; })}</select></label>
           </div>
           <label className="block text-sm font-semibold text-slate-700">Description <span className="font-normal text-slate-500">(optional)</span><textarea maxLength={1000} value={config.description} onChange={(event) => setConfig({ ...config, description: event.target.value })} placeholder="Short note about what participants receive" className={`${inputClass} min-h-20`} /></label>
-          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" disabled={busy} onClick={() => { setConfigFormOpen(false); setConfigId(null); setConfig({ name: '', description: '', category_id: null, status: 'active' }); }} className="min-h-10 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">Cancel</button><button disabled={busy || (!configId && configs.some((entry) => entry.category_id === config.category_id))} className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-not-allowed disabled:opacity-50">{busy ? 'Saving…' : configId ? 'Save changes' : 'Save race kit'}</button></div>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(closeActiveEditor)} className="min-h-10 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50">Cancel</button><button disabled={busy || (!configId && configs.some((entry) => entry.category_id === config.category_id))} className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-orange-700 disabled:cursor-wait disabled:opacity-50">{busy ? 'Saving…' : configId ? 'Save changes' : 'Save race kit'}</button></div>
         </form>}
 
       <div className="space-y-4">
@@ -388,7 +523,7 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
           return <section key={current.id} className={`rounded-xl border bg-white p-4 shadow-sm sm:p-5 ${current.status === 'inactive' ? 'border-slate-200 opacity-80' : 'border-slate-200'}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><div className="flex flex-wrap items-center gap-2"><h2 className="font-bold text-[#071b41]">{current.name}</h2><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${current.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>{current.status === 'active' ? 'Active' : 'Inactive'}</span></div><p className="mt-1 text-sm text-slate-600">Applies to {currentCategory} · {current.race_kit_items?.filter((kitItem) => kitItem.is_active).length ?? 0} active items</p>{current.description && <p className="mt-1 text-sm text-slate-600">{current.description}</p>}</div>
-              <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => { resetItemEditor(); setAddItemMenuConfigId(null); setConfigId(current.id); setConfig({ name: current.name, description: current.description ?? '', category_id: current.category_id, status: current.status }); setConfigFormOpen(true); }} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-60">Edit kit</button><button type="button" disabled={busy} onClick={() => void setConfigStatus(current)} className={`rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-60 ${current.status === 'active' ? 'border-amber-300 text-amber-800' : 'border-emerald-300 text-emerald-800'}`}>{current.status === 'active' ? 'Deactivate' : 'Activate'}</button></div>
+              <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(() => { setAddItemMenuConfigId(null); editConfig(current); })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-60">Edit kit</button><button type="button" disabled={busy} onClick={() => void setConfigStatus(current)} className={`rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-60 ${current.status === 'active' ? 'border-amber-300 text-amber-800' : 'border-emerald-300 text-emerald-800'}`}>{current.status === 'active' ? 'Deactivate' : 'Activate'}</button></div>
             </div>
 
             <div className="mt-4 divide-y divide-slate-100 border-y border-slate-100">
@@ -401,14 +536,14 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
                     {imageUrls[0] && <Image src={imageUrls[0]} alt="" width={80} height={64} unoptimized className="h-16 w-20 rounded-lg border border-slate-200 object-cover" />}
                     <div className="min-w-[12rem] flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold text-slate-900">{currentItem.item_name}</h3><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${currentItem.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{currentItem.is_active ? 'Active' : 'Inactive'}</span></div><p className="mt-1 text-sm text-slate-600">{typeof details.description === 'string' && details.description ? details.description : 'Included in this registration category'} · Qty {currentItem.quantity}</p>{itemVariants.length > 0 && <p className="mt-1 text-sm text-slate-600">{currentItem.item_name.trim().toLowerCase() === 'race kit claiming' ? 'Claiming places' : 'Sizes / options'}: {itemVariants.join(', ')}</p>}{typeof details.reference_image_url === 'string' && <a href={details.reference_image_url} target="_blank" rel="noreferrer" className="mt-1 inline-flex text-sm font-semibold text-orange-700 underline">View size guide</a>}</div>
                   </div>
-                  <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => editItem(current.id, currentItem)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 disabled:opacity-60">Edit</button><button type="button" disabled={busy} onClick={() => void setItemActive(current.id, currentItem)} className="rounded-lg border border-amber-300 px-3 py-1.5 text-sm font-semibold text-amber-800 disabled:opacity-60">{currentItem.is_active ? 'Deactivate' : 'Activate'}</button><button type="button" disabled={busy} onClick={() => void removeItem(current.id, currentItem)} className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-semibold text-red-700 disabled:opacity-60">Remove</button></div>
+                  <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(() => editItem(current.id, currentItem))} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-slate-700 disabled:opacity-60">Edit</button><button type="button" disabled={busy} onClick={() => void setItemActive(current.id, currentItem)} className="rounded-lg border border-amber-300 px-3 py-1.5 text-sm font-semibold text-amber-800 disabled:opacity-60">{currentItem.is_active ? 'Deactivate' : 'Activate'}</button><button type="button" disabled={busy} onClick={() => void removeItem(current.id, currentItem)} className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-semibold text-red-700 disabled:opacity-60">Remove</button></div>
                 </article>;
               })}
               {!current.race_kit_items?.length && <p className="py-4 text-sm text-slate-600">No items yet. Add an included product or kit item below.</p>}
             </div>
 
-            {editorConfigId === current.id ? <form onSubmit={(event) => void saveItem(event, current)} className="mt-4 space-y-4 rounded-xl border border-orange-200 bg-orange-50/40 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold text-[#071b41]">{itemId ? 'Edit included item' : 'Add included item'}</h3><p className="mt-1 text-xs text-slate-600">Matches race kit fields in Create Event.</p></div><button type="button" onClick={resetItemEditor} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700">Close</button></div>
+            {editorConfigId === current.id ? <form ref={itemFormRef} onSubmit={(event) => { void saveItem(event, current); }} className="mt-4 space-y-4 rounded-xl border border-orange-200 bg-orange-50/40 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-bold text-[#071b41]">{itemId ? 'Edit included item' : 'Add included item'}</h3><p className="mt-1 text-xs text-slate-600">Matches race kit fields in Create Event.</p></div><button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(closeActiveEditor)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 disabled:opacity-50">Close</button></div>
               <label className="block max-w-sm text-sm font-semibold text-slate-700">Item type<select value={isProductItem ? 'product' : 'text_inclusion'} onChange={(event) => { const kind = event.target.value as 'product' | 'text_inclusion'; setItem({ ...item, details: { ...item.details, kind }, is_required: kind === 'product' && variants.length > 0 }); if (kind === 'text_inclusion') { setVariants([]); setProductImages([]); setReferenceImage(null); } }} className={inputClass}><option value="text_inclusion">Simple inclusion (text only)</option><option value="product">Product with choices or images</option></select></label>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block text-sm font-semibold text-slate-700">{isProductItem ? 'Product name' : 'Inclusion name'}<input required maxLength={160} value={item.item_name} onChange={(event) => setItem({ ...item, item_name: event.target.value })} placeholder={isProductItem ? 'e.g. Event singlet' : 'e.g. E-certificate'} className={inputClass} /></label>
@@ -435,15 +570,16 @@ export default function RaceKitConfigPage({ params }: { params: { eventId: strin
               </>}
               </>}
               {editorError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{editorError}</p>}
-              <div className="flex flex-wrap gap-2"><button disabled={busy || !item.item_name.trim()} className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">{busy ? 'Saving…' : itemId ? 'Save item' : 'Add included item'}</button><button type="button" disabled={busy} onClick={resetItemEditor} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700">Cancel</button></div>
+              <div className="flex flex-wrap gap-2"><button disabled={busy || !item.item_name.trim()} className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">{busy ? 'Saving…' : itemId ? 'Save item' : 'Add included item'}</button><button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(closeActiveEditor)} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 disabled:opacity-50">Cancel</button></div>
             </form> : <div className="relative mt-4">
               <button type="button" disabled={busy} aria-expanded={addItemMenuConfigId === current.id} aria-controls={`add-kit-item-${current.id}`} onClick={() => setAddItemMenuConfigId((openId) => openId === current.id ? null : current.id)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-orange-300 bg-white px-3.5 py-2 text-sm font-bold text-orange-700 transition hover:bg-orange-50 disabled:opacity-60"><Plus size={16} aria-hidden="true" />Add item<ChevronDown size={15} aria-hidden="true" /></button>
-              {addItemMenuConfigId === current.id && <div id={`add-kit-item-${current.id}`} role="group" aria-label={`Choose an item type for ${current.name}`} className="mt-2 flex flex-wrap gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2"><button type="button" disabled={busy} onClick={() => addItem(current, 'text_inclusion')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-orange-300 hover:text-orange-700 disabled:opacity-50">Simple inclusion</button><button type="button" disabled={busy} onClick={() => addItem(current, 'product')} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-orange-300 hover:text-orange-700 disabled:opacity-50">Product with choices</button></div>}
+              {addItemMenuConfigId === current.id && <div id={`add-kit-item-${current.id}`} role="group" aria-label={`Choose an item type for ${current.name}`} className="mt-2 flex flex-wrap gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2"><button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(() => addItem(current, 'text_inclusion'))} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-orange-300 hover:text-orange-700 disabled:opacity-50">Simple inclusion</button><button type="button" disabled={busy} onClick={() => unsavedGuard.requestNavigation(() => addItem(current, 'product'))} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-orange-300 hover:text-orange-700 disabled:opacity-50">Product with choices</button></div>}
             </div>}
           </section>;
         })}
       </div>
       </section>
+      {unsavedGuard.dialog}
     </main>
   );
 }

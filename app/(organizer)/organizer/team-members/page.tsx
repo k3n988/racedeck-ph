@@ -1,4 +1,5 @@
 import { requireOrganizationContext } from '@/lib/auth/rbac';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
 import TeamMembersClient, { type TeamEventView, type TeamMemberView, type TeamRoleView } from './team-members-client';
@@ -45,23 +46,34 @@ export default async function OrganizerTeamMembersPage({ searchParams }: { searc
   const visibleEvents=membership.role==='owner'||membership.restricted_event_ids===null
     ? allEvents
     : allEvents.filter((event)=>membership.restricted_event_ids?.includes(event.id));
-  const admin=ids.length?createAdminClient():null;
-  const profiles=[] as Array<{id:string;first_name:string|null;last_name:string|null}>;
+  const admin=ids.length?createAdminClient() as unknown as SupabaseClient:null;
+  const profiles=[] as Array<{id:string;first_name:string|null;last_name:string|null;avatar_path:string|null}>;
   if(admin){
     for(let offset=0;offset<ids.length;offset+=500){
-      const {data,error:profileError}=await admin.from('user_profiles').select('id,first_name,last_name').in('id',ids.slice(offset,offset+500));
+      const {data,error:profileError}=await admin.from('user_profiles').select('id,first_name,last_name,avatar_path').in('id',ids.slice(offset,offset+500));
       if(profileError) console.error('Unable to load staff profiles',profileError);
       profiles.push(...(data??[]));
+    }
+  }
+  const avatarUrlByUserId=new Map<string,string>();
+  if(admin){
+    const validAvatarPaths=profiles.flatMap((profile)=>profile.avatar_path?.startsWith(`${profile.id}/`)?[profile.avatar_path]:[]);
+    const userIdByAvatarPath=new Map(profiles.flatMap((profile)=>profile.avatar_path?.startsWith(`${profile.id}/`)?[[profile.avatar_path,profile.id] as const]:[]));
+    for(let offset=0;offset<validAvatarPaths.length;offset+=500){
+      const {data:signedAvatars}=await admin.storage.from('profile-avatars').createSignedUrls(validAvatarPaths.slice(offset,offset+500),3600);
+      for(const avatar of signedAvatars??[]){
+        const userId=avatar.path?userIdByAvatarPath.get(avatar.path):undefined;
+        if(userId&&avatar.signedUrl) avatarUrlByUserId.set(userId,avatar.signedUrl);
+      }
     }
   }
   const authById=new Map<string,{email:string|null;invited_at:string|null;last_sign_in_at:string|null}>();
   if(admin&&ids.length){
     const idSet=new Set(ids);
-    for(let page=1;page<=50&&authById.size<idSet.size;page+=1){
-      const {data,error:authError}=await admin.auth.admin.listUsers({page,perPage:1000});
+    for(let offset=0;offset<ids.length;offset+=500){
+      const {data:authUsers,error:authError}=await admin.rpc('get_organization_member_auth_profiles',{p_organization_id:membership.organization_id,p_user_ids:ids.slice(offset,offset+500)});
       if(authError){console.error('Unable to load staff authentication details',authError);return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Staff account details could not be loaded. Refresh the page to try again.</p></main>}
-      for(const user of data.users){if(idSet.has(user.id)) authById.set(user.id,{email:user.email??null,invited_at:user.invited_at??null,last_sign_in_at:user.last_sign_in_at??null});}
-      if(data.users.length<1000) break;
+      for(const user of authUsers??[]){if(idSet.has(user.id)) authById.set(user.id,{email:user.email??null,invited_at:user.invited_at??null,last_sign_in_at:user.last_sign_in_at??null});}
     }
     if(authById.size<idSet.size)return <main className="mx-auto max-w-6xl p-6"><p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-slate-800">Some staff account details could not be matched. Refresh the page to try again.</p></main>;
   }
@@ -74,11 +86,12 @@ export default async function OrganizerTeamMembersPage({ searchParams }: { searc
     return {
       id:member.id,userId:member.user_id,
       name:[profileById.get(member.user_id)?.first_name,profileById.get(member.user_id)?.last_name].filter(Boolean).join(' ')||email?.split('@')[0]||'Unnamed member',
+      avatarUrl:avatarUrlByUserId.get(member.user_id)??null,
       email,role:member.role,roleLabel:roleViews.find((role)=>role.role===member.role)?.displayName??member.role,
       isActive:member.is_active,invitePending:Boolean(authUser?.invited_at&&!authUser.last_sign_in_at),allEvents:member.restricted_event_ids===null,
       restrictedEventIds:(member.restricted_event_ids??[]).filter((id)=>eventById.has(id)),
     };
   });
   const canManage=membership.role==='owner'||membership.permissions.includes('manage_team');
-  return <TeamManagementTabs activeTab={activeTab} canViewAudit={membership.role==='owner'}><TeamMembersClient members={memberViews} roles={roleViews} events={visibleEvents.map((event):TeamEventView=>({id:event.id,name:event.name}))} canManage={canManage} currentUserId={context.user.id}/></TeamManagementTabs>
+  return <TeamManagementTabs activeTab={activeTab} canViewAudit={membership.role==='owner'}><TeamMembersClient members={memberViews} roles={roleViews} events={visibleEvents.map((event):TeamEventView=>({id:event.id,name:event.name}))} canManage={canManage} canDeleteMembers={membership.role==='owner'} canResendInvitations={membership.role==='owner'} currentUserId={context.user.id} organizationId={membership.organization_id}/></TeamManagementTabs>
 }

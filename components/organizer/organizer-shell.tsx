@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import Image from 'next/image';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -73,12 +74,13 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [drawerDisplayName, setDrawerDisplayName] = useState(displayName);
+  const [drawerAvatarUrl, setDrawerAvatarUrl] = useState(avatarUrl ?? null);
   const [unreadIssueCount, setUnreadIssueCount] = useState(0);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
-  const initials = displayName.split(/\s+/).filter(Boolean).slice(0, 2).map((name) => name[0]).join('').toUpperCase() || 'OR';
   const eventList = pathname === '/organizer/events';
   const eventIdForPreview = pathname.match(/^\/organizer\/events\/([^/]+)/)?.[1];
   const previewHref = eventIdForPreview && eventIdForPreview !== 'create' && !pathname.endsWith('/preview')
@@ -109,6 +111,17 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
   }, [router, searchParams]);
 
   useEffect(() => { closeMobileNav(); }, [pathname, closeMobileNav]);
+  useEffect(() => { setDrawerDisplayName(displayName); }, [displayName]);
+  useEffect(() => { setDrawerAvatarUrl(avatarUrl ?? null); }, [avatarUrl]);
+  useEffect(() => {
+    const onAccountProfileUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ displayName?: string; avatarUrl?: string | null }>).detail;
+      if (typeof detail?.displayName === 'string') setDrawerDisplayName(detail.displayName);
+      if (detail && Object.prototype.hasOwnProperty.call(detail, 'avatarUrl')) setDrawerAvatarUrl(detail.avatarUrl ?? null);
+    };
+    window.addEventListener('racedeck:account-profile-updated', onAccountProfileUpdated);
+    return () => window.removeEventListener('racedeck:account-profile-updated', onAccountProfileUpdated);
+  }, []);
   useEffect(() => { if (settingsActive) setSettingsOpen(true); }, [settingsActive]);
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => { if (!accountMenuRef.current?.contains(event.target as Node)) setAccountMenuOpen(false); };
@@ -130,7 +143,44 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
     const timer = window.setInterval(() => void refreshUnreadCount(), 60000);
     window.addEventListener('racedeck:issue-read', refreshUnreadCount);
     return () => { active = false; window.clearInterval(timer); window.removeEventListener('racedeck:issue-read', refreshUnreadCount); };
-  }, [organizationId, pathname]);
+  }, [organizationId]);
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    let consecutiveFailures = 0;
+    let timer: number | undefined;
+    const schedule = (delay: number) => {
+      if (!active) return;
+      timer = window.setTimeout(() => void heartbeat(), delay);
+    };
+    const heartbeat = async () => {
+      if (!active || inFlight) return;
+      if (timer !== undefined) window.clearTimeout(timer);
+      if (document.visibilityState !== 'visible') {
+        schedule(45_000);
+        return;
+      }
+      inFlight = true;
+      try {
+        const response = await fetch(`/api/organizer/team-presence?organization_id=${encodeURIComponent(organizationId)}`, { method: 'POST', cache: 'no-store', keepalive: true });
+        consecutiveFailures = response.ok ? 0 : consecutiveFailures + 1;
+      } catch { consecutiveFailures += 1; /* Presence is best-effort while offline. */ }
+      finally {
+        inFlight = false;
+        const delay = consecutiveFailures === 0 ? 45_000 : Math.min(45_000 * 2 ** Math.min(consecutiveFailures, 3), 300_000);
+        schedule(delay);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        if (timer !== undefined) window.clearTimeout(timer);
+        void heartbeat();
+      }
+    };
+    void heartbeat();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibilityChange); };
+  }, [organizationId]);
   useEffect(() => {
     const desktopLayout = window.matchMedia('(min-width: 1024px)');
     const closeDrawerOnDesktop = () => { if (desktopLayout.matches) closeMobileNav(); };
@@ -199,8 +249,9 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-6 py-5">
           <Link href="/organizer/dashboard" onClick={closeMobileNav} className="flex items-center gap-3 rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-orange-400">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-orange-500 font-black">R</span>
-            <span className="font-black tracking-tight">RACE<span className="text-orange-400">DECK</span></span>
+            <span className="relative block h-9 w-40 shrink-0">
+              <Image src="/racedecklogo.png" alt="RaceDeck PH" fill priority sizes="160px" className="object-contain object-center brightness-0 invert" />
+            </span>
           </Link>
           <button ref={closeButtonRef} type="button" onClick={closeMobileNav} className="rounded-lg p-2 text-white/70 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400 lg:hidden" aria-label="Close menu">
             <X aria-hidden="true" size={20} />
@@ -272,11 +323,13 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
         <div ref={accountMenuRef} className="relative shrink-0 border-t border-white/10 p-4 sm:p-5">
           {accountMenuOpen && <div id="organizer-account-menu" role="menu" className="absolute inset-x-4 bottom-[calc(100%-0.25rem)] z-20 overflow-hidden rounded-xl border border-white/10 bg-[#192537] p-1.5 shadow-xl">
             {!setupIncomplete && <Link role="menuitem" href="/organizer/account" onClick={() => { setAccountMenuOpen(false); closeMobileNav(); }} className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-white/85 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400"><UserRound aria-hidden="true" size={16} />My Account</Link>}
-            <Link role="menuitem" href="/auth/logout" onClick={closeMobileNav} className="flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-white/65 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">Sign out</Link>
+            <form action="/auth/logout" method="post">
+              <button role="menuitem" type="submit" onClick={closeMobileNav} className="flex min-h-10 w-full items-center rounded-lg px-3 text-left text-sm font-semibold text-white/65 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">Sign out</button>
+            </form>
           </div>}
           <button type="button" aria-expanded={accountMenuOpen} aria-haspopup="menu" aria-controls="organizer-account-menu" onClick={() => setAccountMenuOpen((value) => !value)} className="flex w-full min-w-0 items-center gap-3 rounded-lg text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-400">
-            {avatarUrl ? <Image src={avatarUrl} alt="" width={36} height={36} unoptimized className="h-9 w-9 shrink-0 rounded-full object-cover" /> : <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700">{initials}</span>}
-            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-white">{displayName || email || 'Organizer'}</span><span className="block truncate text-[11px] capitalize text-white/50">{organizationRole.replaceAll('_', ' ')}</span></span>
+            <ProfileAvatar src={drawerAvatarUrl} name={drawerDisplayName} alt="Account profile" size={36} className="h-9 w-9 shrink-0 rounded-full border border-white/20 bg-white p-1 object-contain" fallbackClassName="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-orange-100 text-xs font-black text-orange-700" />
+            <span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold text-white">{drawerDisplayName || email || 'Organizer'}</span><span className="block truncate text-[11px] capitalize text-white/50">{organizationRole.replaceAll('_', ' ')}</span></span>
             <ChevronRight aria-hidden="true" size={15} className={`shrink-0 text-white/50 transition-transform ${accountMenuOpen ? '-rotate-90' : 'rotate-90'}`} />
           </button>
         </div>
@@ -303,7 +356,7 @@ function OrganizerShellContent({ children, email, organizationId, displayName, o
             {pathname === '/organizer/dashboard' && dashboardControls}
             {pathname === '/organizer/reports' && <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2" aria-label="Reports toolbar">
               {reportsControls}
-              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex h-16 w-[220px] max-w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
+              <button type="button" onClick={() => actions?.onExport()} disabled={!actions || actions.exportDisabled} className="inline-flex min-h-10 max-w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-[#0b2b5b] px-3.5 py-2 text-sm font-bold text-white hover:bg-[#123b78] disabled:cursor-not-allowed disabled:opacity-50"><Download aria-hidden="true" size={16} />Export CSV</button>
             </div>}
             {headerAction && <div className={`${pathname === '/organizer/organization' ? 'mr-auto min-w-0 flex-1' : 'ml-auto'} flex items-center`}>{headerAction}</div>}
 

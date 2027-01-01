@@ -81,10 +81,10 @@ describe('registration ticket PDF', () => {
   });
 
   it('labels the ticket, uses the bib fallback, and hides an unconfigured assembly time', () => {
-    const ticket = <RegistrationTicketTemplate data={{
+    const ticket = RegistrationTicketTemplate({ data: {
       event: 'City Run', eventDate: 'March 15, 2027', venue: 'City Park', participant: 'Alex Runner',
       registration: 'REG-2026-123456', category: '5K', qr: 'data:image/png;base64,AAAA',
-    }} />;
+    } });
     const text = ticketText(ticket);
     expect(text).toContain('REGISTRATION TICKET');
     expect(text).toContain('Not yet assigned');
@@ -98,11 +98,11 @@ describe('registration ticket PDF', () => {
 
   it('uses the saved event crop frame for the full-width PDF banner', () => {
     const banner = 'data:image/png;base64,AAAA';
-    const ticket = <RegistrationTicketTemplate data={{
+    const ticket = RegistrationTicketTemplate({ data: {
       event: 'City Run', eventDate: 'March 15, 2027', venue: 'City Park', participant: 'Alex Runner',
       registration: 'REG-2026-123456', category: '5K', qr: 'data:image/png;base64,BBBB', banner,
       bannerPositionX: 82, bannerPositionY: 34, bannerZoom: 1.2,
-    }} />;
+    } });
     const image = findPdfImage(ticket, banner);
     const imageStyles = image?.props.style as Array<Record<string, unknown>>;
     expect(imageStyles).toEqual(expect.arrayContaining([
@@ -112,11 +112,11 @@ describe('registration ticket PDF', () => {
   });
 
   it('marks synthetic test tickets in amber and labels their QR as invalid for claiming', () => {
-    const ticket = <RegistrationTicketTemplate data={{
+    const ticket = RegistrationTicketTemplate({ data: {
       event: 'City Run', eventDate: 'March 15, 2027', venue: 'City Park', participant: 'Preview Runner',
       registration: 'TEST-123456', category: '5K', bibNumber: 'TEST', qr: 'data:image/png;base64,AAAA',
       status: 'TEST PREVIEW - NOT VALID',
-    }} />;
+    } });
     const indicator = findTicketText(ticket, 'TEST PREVIEW — NOT VALID FOR CLAIMING');
     expect(ticketText(ticket)).toContain('Test preview — not valid');
     expect(indicator?.props.style).toMatchObject({ backgroundColor: '#fff3d6', color: '#9a4b00' });

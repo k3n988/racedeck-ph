@@ -9,9 +9,10 @@ vi.mock('@/lib/payments/paymongo.provider', () => ({
 import { POST } from '@/app/api/public/payments/[paymentId]/expire/route';
 
 const paymentId = '11111111-1111-4111-8111-111111111111';
+const eventId = '22222222-2222-4222-8222-222222222222';
 const paymentTemplate = {
   id: paymentId,
-  event_id: 'event-1',
+  event_id: eventId,
   registration_id: 'registration-1',
   status: 'pending',
   gateway: 'paymongo',
@@ -26,11 +27,11 @@ function request(origin = 'https://racedeck.test') {
   });
 }
 
-function fakeAdmin() {
+function fakeAdmin(retryAfterSeconds: number | null = 0) {
   const payment = structuredClone(paymentTemplate);
   const registrations = [
-    { id: 'registration-1', event_id: 'event-1', status: 'pending_payment', hold_id: 'hold-1' },
-    { id: 'registration-2', event_id: 'event-1', status: 'pending_payment', hold_id: 'hold-2' },
+    { id: 'registration-1', event_id: eventId, status: 'pending_payment', hold_id: 'hold-1' },
+    { id: 'registration-2', event_id: eventId, status: 'pending_payment', hold_id: 'hold-2' },
   ];
   const holds = [
     { id: 'hold-1', status: 'active' },
@@ -89,6 +90,7 @@ function fakeAdmin() {
     },
     rpc(name: string, args: Record<string, unknown>) {
       calls.push({ table: name, kind: 'rpc', value: args, filters: [] });
+      if (name === 'consume_registration_checkout_quota') return Promise.resolve({ data: retryAfterSeconds, error: retryAfterSeconds === null ? { message: 'quota unavailable' } : null });
       return Promise.resolve({ data: null, error: null });
     },
   };
@@ -99,6 +101,7 @@ function fakeAdmin() {
 describe('public payment expiry route', () => {
   beforeEach(() => {
     process.env.NEXT_PUBLIC_SITE_URL = 'https://racedeck.test';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'local-test-service-secret';
     mocks.createAdminClient.mockReset();
     mocks.expireCheckoutSession.mockReset();
   });
@@ -133,7 +136,28 @@ describe('public payment expiry route', () => {
     expect(fake.registrations.map((row) => row.status)).toEqual(['pending_payment', 'pending_payment']);
     expect(fake.holds.map((row) => row.status)).toEqual(['active', 'active']);
     expect(fake.calls.filter((call) => call.kind === 'update')).toEqual([]);
-    expect(fake.calls.filter((call) => call.kind === 'rpc')).toEqual([]);
+    expect(fake.calls.filter((call) => call.kind === 'rpc').map((call) => call.table)).toEqual(['consume_registration_checkout_quota']);
+  });
+
+  it('rate limits checkout changes before calling PayMongo', async () => {
+    const fake = fakeAdmin(900);
+    mocks.createAdminClient.mockReturnValue(fake.admin);
+
+    const response = await POST(request(), { params: { paymentId } });
+
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('900');
+    expect(mocks.expireCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the shared checkout quota cannot be checked', async () => {
+    const fake = fakeAdmin(null);
+    mocks.createAdminClient.mockReturnValue(fake.admin);
+
+    const response = await POST(request(), { params: { paymentId } });
+
+    expect(response.status).toBe(503);
+    expect(mocks.expireCheckoutSession).not.toHaveBeenCalled();
   });
 
   it('expires the payment, grouped pending registrations, active holds, and reverses the promo after provider confirmation', async () => {
@@ -145,7 +169,7 @@ describe('public payment expiry route', () => {
     const body = await response.json();
 
     expect(response.status).toBe(200);
-    expect(body).toMatchObject({ status: 'expired', event_id: 'event-1' });
+    expect(body).toMatchObject({ status: 'expired', event_id: eventId });
     expect(mocks.expireCheckoutSession).toHaveBeenCalledWith('cs_expire_test1');
     expect(fake.payment).toMatchObject({
       status: 'expired',

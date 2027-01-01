@@ -9,6 +9,7 @@ import { ToastFeedback } from '@/components/toast-feedback';
 export type EventWorkspaceEvent = {
   id: string;
   name: string;
+  banner_url?: string | null;
   description: string | null;
   address: string | null;
   event_date: string;

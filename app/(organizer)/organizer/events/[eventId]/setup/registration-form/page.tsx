@@ -2,6 +2,7 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { CUSTOM_FIELD_TYPES, CUSTOM_FIELD_TYPE_LABELS, type CustomFieldType } from '@/lib/registration-form/config';
 import { DEFAULT_PERSONAL_INFORMATION_FIELDS, PERSONAL_INFORMATION_FIELDS, type PersonalInformationFieldKey } from '@/lib/registration-form/personal-information-fields';
 
@@ -15,6 +16,7 @@ const controlClass = 'mt-1.5 w-full rounded-lg border border-slate-300 bg-white 
 export default function RegistrationFormPage({ params }: { params: { eventId: string } }) {
   const [fields, setFields] = useState<Field[]>([]);
   const [form, setForm] = useState<FieldForm>(blank);
+  const [formBaseline, setFormBaseline] = useState<FieldForm>(blank);
   const [editing, setEditing] = useState<string | null>(null);
   const [modal, setModal] = useState(false);
   const [error, setError] = useState('');
@@ -27,6 +29,7 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
   const [savingPersonalFields, setSavingPersonalFields] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,8 +56,47 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
   useEffect(() => { void load(); }, [load]);
 
   const personalFieldsChanged = PERSONAL_INFORMATION_FIELDS.some(({ key }) => personalFields.includes(key) !== savedPersonalFields.includes(key));
+  const customFieldChanged = modal && JSON.stringify(form) !== JSON.stringify(formBaseline);
 
-  async function savePersonalInformationFields() {
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: personalFieldsChanged || customFieldChanged,
+    isSaving: savingPersonalFields || busy,
+    saveChanges: saveDirtyDrafts,
+    discardChanges: () => {
+      setPersonalFields(savedPersonalFields);
+      setModal(false);
+      setEditing(null);
+      setForm(formBaseline);
+      setError('');
+      setPersonalFieldsError('');
+      setPersonalFieldsNotice('');
+    },
+  });
+
+  function closeModal() {
+    if (!customFieldChanged) {
+      setModal(false);
+      setEditing(null);
+      setForm(formBaseline);
+      setError('');
+      return;
+    }
+    unsavedGuard.requestNavigation(() => {
+      setModal(false);
+      setEditing(null);
+      setForm(formBaseline);
+      setError('');
+    });
+  }
+
+  async function saveDirtyDrafts(): Promise<boolean> {
+    if (personalFieldsChanged && !await savePersonalInformationFields()) return false;
+    if (customFieldChanged && !await save()) return false;
+    return true;
+  }
+
+  async function savePersonalInformationFields(): Promise<boolean> {
+    if (!personalFieldsChanged) return true;
     setSavingPersonalFields(true);
     setPersonalFieldsError('');
     setPersonalFieldsNotice('');
@@ -65,14 +107,19 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ registration_personal_fields: orderedFields }),
       });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error ?? 'Personal information settings could not be saved.');
-      const saved = PERSONAL_INFORMATION_FIELDS.map(({ key }) => key).filter((key) => body.registration_personal_fields?.includes(key));
+      const body = await response.json().catch(() => null) as { error?: unknown; registration_personal_fields?: unknown } | null;
+      if (!response.ok || !body || !Array.isArray(body.registration_personal_fields)) {
+        throw new Error(typeof body?.error === 'string' ? body.error : 'Personal information settings could not be saved. Please try again.');
+      }
+      const returnedFields = body.registration_personal_fields as unknown[];
+      const saved = PERSONAL_INFORMATION_FIELDS.map(({ key }) => key).filter((key) => returnedFields.includes(key));
       setPersonalFields(saved);
       setSavedPersonalFields(saved);
       setPersonalFieldsNotice('Participant information settings saved.');
+      return true;
     } catch (cause) {
       setPersonalFieldsError(cause instanceof Error ? cause.message : 'Personal information settings could not be saved.');
+      return false;
     } finally {
       setSavingPersonalFields(false);
     }
@@ -80,38 +127,69 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
 
   function open(field?: Field) {
     setEditing(field?.id ?? null);
-    setForm(field ? { label: field.label, field_type: field.field_type as CustomFieldType, section_key: field.section_key ?? 'additional', is_required: field.is_required, is_active: field.is_active, display_order: field.display_order } : { ...blank, display_order: fields.length });
+    const nextForm = field ? { label: field.label, field_type: field.field_type as CustomFieldType, section_key: field.section_key ?? 'additional', is_required: field.is_required, is_active: field.is_active, display_order: field.display_order } : { ...blank, display_order: fields.length };
+    setForm(nextForm);
+    setFormBaseline(nextForm);
     setModal(true);
     setError('');
     setLoadFailed(false);
     setNotice('');
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function save(event?: FormEvent<HTMLFormElement>): Promise<boolean> {
+    event?.preventDefault();
+    if (busy) return false;
+    if (!form.label.trim() || !Number.isInteger(form.display_order) || form.display_order < 0) {
+      setError('Enter a field label and a valid display order before saving.');
+      return false;
+    }
     setBusy(true);
     setError('');
-    const response = await fetch(`/api/organizer/events/${params.eventId}/registration-form${editing ? `/${editing}` : ''}`, {
-      method: editing ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form),
-    });
-    const body = await response.json().catch(() => ({}));
-    setBusy(false);
-    if (!response.ok) { setLoadFailed(false); setError(body.error ?? 'Field could not be saved.'); return; }
-    setModal(false);
-    setEditing(null);
-    setNotice(form.label + (editing ? ' was updated.' : ' was added.'));
-    await load();
+    try {
+      const response = await fetch(`/api/organizer/events/${params.eventId}/registration-form${editing ? `/${editing}` : ''}`, {
+        method: editing ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      const body = await response.json().catch(() => null) as { error?: unknown } | null;
+      if (!response.ok || !body) {
+        throw new Error(typeof body?.error === 'string' ? body.error : 'Field could not be saved. Please try again.');
+      }
+      const savedLabel = form.label;
+      const wasEditing = Boolean(editing);
+      setFormBaseline(form);
+      setModal(false);
+      setEditing(null);
+      setNotice(`${savedLabel}${wasEditing ? ' was updated.' : ' was added.'}`);
+      await load();
+      return true;
+    } catch (cause) {
+      setLoadFailed(false);
+      setError(cause instanceof Error ? cause.message : 'Field could not be saved. Please try again.');
+      return false;
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function remove(field: Field) {
     if (!window.confirm(`Delete “${field.label}”? This cannot be undone.`)) return;
-    const response = await fetch(`/api/organizer/events/${params.eventId}/registration-form/${field.id}`, { method: 'DELETE' });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) { setLoadFailed(false); setError(body.error ?? 'Field could not be deleted.'); return; }
-    setNotice(`${field.label} was deleted.`);
-    await load();
+    setRemovingId(field.id);
+    setError('');
+    try {
+      const response = await fetch(`/api/organizer/events/${params.eventId}/registration-form/${field.id}`, { method: 'DELETE' });
+      const body = await response.json().catch(() => null) as { error?: unknown } | null;
+      if (!response.ok || !body) {
+        throw new Error(typeof body?.error === 'string' ? body.error : 'Field could not be deleted. Please try again.');
+      }
+      setNotice(`${field.label} was deleted.`);
+      await load();
+    } catch (cause) {
+      setLoadFailed(false);
+      setError(cause instanceof Error ? cause.message : 'Field could not be deleted. Please try again.');
+    } finally {
+      setRemovingId(null);
+    }
   }
 
   return (
@@ -179,8 +257,8 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
                       {['dropdown', 'radio', 'multi_select'].includes(field.field_type) && <div className="mt-4 pl-9"><OptionManager eventId={params.eventId} field={field} onChange={load} /></div>}
                     </div>
                     <div className="flex shrink-0 gap-2 pl-9 sm:pl-0">
-                      <button type="button" onClick={() => open(field)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-[#0b2b5b] hover:border-[#0b2b5b] hover:bg-slate-50">Edit</button>
-                      <button type="button" onClick={() => void remove(field)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700">Delete</button>
+                      <button type="button" disabled={removingId !== null} onClick={() => open(field)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-[#0b2b5b] hover:border-[#0b2b5b] hover:bg-slate-50 disabled:opacity-50">Edit</button>
+                      <button type="button" disabled={removingId !== null} onClick={() => void remove(field)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50">{removingId === field.id ? 'Deleting…' : 'Delete'}</button>
                     </div>
                   </div>
                 </li>
@@ -190,7 +268,8 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
         </section>
       </div>
 
-      {modal && <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setModal(false); }}>
+      {unsavedGuard.dialog}
+      {modal && <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) closeModal(); }} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) { event.preventDefault(); closeModal(); } }}>
         <form role="dialog" aria-modal="true" aria-labelledby="field-dialog-title" onSubmit={save} className="my-auto w-full max-w-lg space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.15em] text-orange-600">Registration form</p>
@@ -207,7 +286,7 @@ export default function RegistrationFormPage({ params }: { params: { eventId: st
           </div>
           <label className="block max-w-48 text-sm font-semibold text-slate-700">Display order<input type="number" min="0" required value={form.display_order} onChange={(event) => setForm({ ...form, display_order: Number(event.target.value) })} className={controlClass} /></label>
           <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
-            <button type="button" disabled={busy} onClick={() => setModal(false)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="button" disabled={busy} onClick={closeModal} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
             <button disabled={busy} className="rounded-lg bg-orange-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-orange-700 disabled:cursor-wait disabled:opacity-60">{busy ? 'Saving…' : editing ? 'Save changes' : 'Add field'}</button>
           </div>
         </form>
@@ -231,22 +310,38 @@ function OptionManager({ eventId, field, onChange }: { eventId: string; field: F
     event.preventDefault();
     setBusy(true);
     setError('');
-    const response = await fetch(`/api/organizer/events/${eventId}/registration-form/${field.id}/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: label.trim(), value: (value.trim() || label.trim()), display_order: field.options.length }) });
-    const body = await response.json().catch(() => ({}));
-    setBusy(false);
-    if (!response.ok) { setError(body.error ?? 'Option could not be added.'); return; }
-    setLabel(''); setValue(''); setAdding(false); await onChange();
+    try {
+      const response = await fetch(`/api/organizer/events/${eventId}/registration-form/${field.id}/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: label.trim(), value: (value.trim() || label.trim()), display_order: field.options.length }) });
+      const body = await response.json().catch(() => null) as { error?: unknown } | null;
+      if (!response.ok || !body) {
+        setError(typeof body?.error === 'string' ? body.error : 'Option could not be added. Please try again.');
+        return;
+      }
+      setLabel(''); setValue(''); setAdding(false); await onChange();
+    } catch {
+      setError('Option could not be added because of a network error. Please try again.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function remove(option: Option) {
     if (!window.confirm(`Remove “${option.label}”?`)) return;
     setBusy(true);
     setError('');
-    const response = await fetch(`/api/organizer/events/${eventId}/registration-form/${field.id}/options/${option.id}`, { method: 'DELETE' });
-    const body = await response.json().catch(() => ({}));
-    setBusy(false);
-    if (!response.ok) { setError(body.error ?? 'Option could not be removed.'); return; }
-    await onChange();
+    try {
+      const response = await fetch(`/api/organizer/events/${eventId}/registration-form/${field.id}/options/${option.id}`, { method: 'DELETE' });
+      const body = await response.json().catch(() => null) as { error?: unknown } | null;
+      if (!response.ok || !body) {
+        setError(typeof body?.error === 'string' ? body.error : 'Option could not be removed. Please try again.');
+        return;
+      }
+      await onChange();
+    } catch {
+      setError('Option could not be removed because of a network error. Please try again.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   return <div className="max-w-2xl border-t border-slate-100 pt-3 text-sm">

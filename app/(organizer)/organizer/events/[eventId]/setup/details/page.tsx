@@ -2,7 +2,7 @@
 
 import { ToastFeedback } from '@/components/toast-feedback';
 import Link from 'next/link';
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CalendarDays, Globe2, ImageIcon, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { ContentEditor } from '@/components/organizer/content-editor';
 import { OptionalEventLinks } from '@/components/organizer/optional-event-links';
@@ -12,6 +12,7 @@ import { PartnersManager } from '../partners-manager';
 import { validateInlineImage } from '@/lib/rich-text-content';
 import { composeEventDescription, splitEventDescription } from '@/lib/events/event-description';
 import { eventAssetUploadUrl } from '@/lib/events/event-asset-upload';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 
 type Event = {
   id: string;
@@ -45,12 +46,11 @@ type Event = {
 
 type EventContentPage = { id: string; title: string; type: 'system' | 'custom'; visible: boolean; content: string };
 type EventPoster = { id: string; image_url: string };
+type EventDraftSnapshot = { inputs: Array<[string, string]>; tagline: string; pages: EventContentPage[]; logoUrl: string; previewUrl: string; bannerFrame: BannerFrame; logoFrame: BannerFrame; optionalLinks: Partial<Record<OptionalEventLinkPlatform, string>> };
 
 function defaultContentPages(description: string): EventContentPage[] {
   return [
     { id: 'event-details', title: 'Event Details', type: 'system', visible: true, content: description },
-    { id: 'race-mechanics', title: 'Race Mechanics', type: 'system', visible: true, content: '' },
-    { id: 'faqs', title: 'FAQs', type: 'system', visible: true, content: '' },
   ];
 }
 
@@ -97,7 +97,7 @@ function Section({ title, description, icon: Icon, children }: { title: string; 
 
 export default function EventDetailsSetup({ params }: { params: { eventId: string } }) {
   const [event, setEvent] = useState<Event | null>(null);
-  const [message, setMessage] = useState('Loading event detailsâ€¦');
+  const [message, setMessage] = useState('Loading event details…');
   const [busy, setBusy] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
@@ -116,9 +116,13 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   const [optionalLinks, setOptionalLinks] = useState<Partial<Record<OptionalEventLinkPlatform, string>>>({});
   const [bannerFrame, setBannerFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [logoFrame, setLogoFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
+  const formRef = useRef<HTMLFormElement>(null);
+  const savedDraftRef = useRef<EventDraftSnapshot | null>(null);
+  const baselineEventRef = useRef<Event | null>(null);
+  const [, setDraftRevision] = useState(0);
 
   const load = useCallback(async () => {
-    setMessage('Loading event detailsâ€¦');
+    setMessage('Loading event details…');
     try {
       const response = await fetch(`/api/organizer/events/${params.eventId}`, { cache: 'no-store' });
       const body = await response.json().catch(() => ({}));
@@ -151,6 +155,46 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   }, [params.eventId]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const readDraftSnapshot = useCallback((): EventDraftSnapshot => ({
+    inputs: formRef.current ? Array.from(new FormData(formRef.current).entries()).map(([key, value]) => [key, String(value)]) : [],
+    tagline, pages: eventPages, logoUrl, previewUrl, bannerFrame, logoFrame, optionalLinks,
+  }), [tagline, eventPages, logoUrl, previewUrl, bannerFrame, logoFrame, optionalLinks]);
+  const currentDraftSnapshot = JSON.stringify(readDraftSnapshot());
+  const isDirty = savedDraftRef.current !== null && currentDraftSnapshot !== JSON.stringify(savedDraftRef.current);
+
+  useEffect(() => {
+    if (!event || event === baselineEventRef.current) return;
+    savedDraftRef.current = JSON.parse(currentDraftSnapshot) as EventDraftSnapshot;
+    baselineEventRef.current = event;
+  }, [currentDraftSnapshot, event]);
+
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty,
+    isSaving: busy || logoUploading || bannerUploading,
+    saveChanges: async () => {
+      const form = formRef.current;
+      if (!form?.reportValidity()) return false;
+      return save(form);
+    },
+    discardChanges: () => {
+      const saved = savedDraftRef.current;
+      if (!saved) return;
+      const form = formRef.current;
+      if (form) {
+        const values = new Map(saved.inputs);
+        for (const element of Array.from(form.elements)) {
+          if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
+            if (element.name && element.type !== 'file' && values.has(element.name)) element.value = values.get(element.name) ?? '';
+          }
+        }
+      }
+      setTagline(saved.tagline); setEventPages(saved.pages); setLogoUrl(saved.logoUrl); setPreviewUrl(saved.previewUrl);
+      setBannerFrame(saved.bannerFrame); setLogoFrame(saved.logoFrame); setOptionalLinks(saved.optionalLinks);
+      setMessage(''); setBannerUploadError(''); setLogoUploadError('');
+      setDraftRevision((revision) => revision + 1);
+    },
+  });
 
   const uploadDescriptionImage = useCallback(async (file: File) => {
     const data = new FormData();
@@ -287,7 +331,8 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
   const anyEditable = profileEditable || operationsEditable;
   const contentPagesEditable = Boolean(event && profileEditable && !contentPagesUnavailable);
 
-  async function save(form: HTMLFormElement) {
+  async function save(form: HTMLFormElement): Promise<boolean> {
+    if (busy || logoUploading || bannerUploading) return false;
     setBusy(true);
     setMessage('');
     const values: Record<string, unknown> = Object.fromEntries(new FormData(form).entries());
@@ -348,8 +393,10 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
       setBannerUploadError('');
       setLogoUploadError('');
       setMessage('Event details saved.');
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Event changes could not be saved.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -379,7 +426,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
 
     {message && <ToastFeedback message={String(message)} tone="auto" />}
 
-    <form id="event-details-form" onSubmit={submit} className="space-y-4">
+    <form ref={formRef} id="event-details-form" onChange={() => setDraftRevision((revision) => revision + 1)} onSubmit={submit} className="space-y-4">
       <Section title="Public event information" description="Name, URL, and description displayed on the public event page." icon={ImageIcon}>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Event name" name="name" defaultValue={event.name} disabled={!profileEditable} required />
@@ -391,7 +438,7 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
           <div className="sm:col-span-2">
             <div className="mb-3">
               <h3 className="font-bold text-[#071b41]">Content &amp; Media</h3>
-              <p className="mt-1 text-sm text-slate-500">New events use Event Details, Race Mechanics, and FAQs. Saved custom tabs remain available here for editing.</p>
+              <p className="mt-1 text-sm text-slate-500">New events start with Event Details. Add custom tabs when you need more sections.</p>
             </div>
             {contentPagesUnavailable && <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Event content tabs are unavailable until the Supabase event-content-pages migration is applied.</p>}
             <div role="tablist" aria-label="Event content tabs" className="flex gap-2 overflow-x-auto border-b border-slate-200 pb-3">
@@ -461,9 +508,9 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
                 field.value = '';
                 if (file) void uploadLogo(file);
               }} className={`${controlClass} h-auto file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-slate-700`} />
-              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP Â· up to 10 MB. Square images work best.</span>
+              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP · up to 10 MB. Square images work best.</span>
             </label>
-            {logoUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading logoâ€¦</p>}
+            {logoUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading logo…</p>}
             {logoUploadError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{logoUploadError}</p>}
             {logoUrl ? <BannerFrameEditor src={logoUrl} value={logoFrame} onChange={setLogoFrame} disabled={!profileEditable || logoUploading} variant="logo" title="Event logo framing" /> : <div className="mt-4 grid h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload an event logo to preview and adjust its crop.</div>}
             {logoUrl && profileEditable && <button type="button" onClick={() => setLogoUrl('')} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50"><Trash2 size={15} aria-hidden="true" />Remove logo</button>}
@@ -477,9 +524,9 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
                 field.value = '';
                 if (file) void uploadBanner(file);
               }} className={`${controlClass} h-auto file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-slate-700`} />
-              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP Â· up to 10 MB. Landscape images work best.</span>
+              <span className="mt-1.5 block text-xs font-normal leading-5 text-slate-500">JPG, PNG, or WEBP · up to 10 MB. Landscape images work best.</span>
             </label>
-            {bannerUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading bannerâ€¦</p>}
+            {bannerUploading && <p role="status" className="mt-3 text-sm font-semibold text-slate-600">Uploading banner…</p>}
             {bannerUploadError && <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{bannerUploadError}</p>}
             {!previewUrl ? <div className="mt-4 grid min-h-36 place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 text-center text-sm text-slate-500">Upload a banner to preview and adjust its crop.</div> : <div className="mt-4"><BannerFrameEditor src={previewUrl} value={bannerFrame} onChange={setBannerFrame} disabled={!profileEditable || bannerUploading} /><p className="mt-2 text-xs leading-5 text-slate-500">After applying the crop, select Save event details to update the public banner.</p></div>}
             {previewUrl && profileEditable && <button type="button" onClick={() => setPreviewUrl('')} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-red-700 hover:bg-red-50"><Trash2 size={15} aria-hidden="true" />Remove banner</button>}
@@ -491,7 +538,8 @@ export default function EventDetailsSetup({ params }: { params: { eventId: strin
     <PartnersManager eventId={event.id} disabled={!profileEditable} />
     <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
       <Link href={`/organizer/events/${event.id}`} className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50"><ArrowLeft size={16} aria-hidden="true" />Back to workspace</Link>
-      {anyEditable && <button type="submit" form="event-details-form" disabled={busy || bannerUploading || logoUploading} className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-wait disabled:opacity-60"><Save size={16} aria-hidden="true" />{busy ? 'Saving changesâ€¦' : 'Save event details'}</button>}
+      {anyEditable && <button type="submit" form="event-details-form" disabled={busy || bannerUploading || logoUploading} className="inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-orange-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-wait disabled:opacity-60"><Save size={16} aria-hidden="true" />{busy ? 'Saving changes…' : 'Save event details'}</button>}
     </div>
+    {unsavedGuard.dialog}
   </main>;
 }

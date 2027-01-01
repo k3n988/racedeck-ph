@@ -73,20 +73,31 @@ export async function POST(request: Request) {
   if (memberLookupError) return NextResponse.json({ error: 'Existing staff access could not be checked' }, { status: 500 });
   if (existing?.is_active) return NextResponse.json({ error: 'This email already has active access to the organization' }, { status: 409 });
 
+  const requiresPasswordSetup = !user || user.app_metadata?.password_enabled === false;
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? new URL(request.url).origin;
-  const redirectTo = new URL('/auth/callback?next=%2Forganizer%2Fdashboard', siteUrl).toString();
+  const nextPath = requiresPasswordSetup ? '/organizer/staff-invite/accept' : '/organizer/dashboard';
+  const redirectTo = new URL(`/auth/callback?next=${encodeURIComponent(nextPath)}`, siteUrl).toString();
   let signInLinkSent = false;
 
   if (!user) {
-    const invited = await admin.auth.admin.inviteUserByEmail(email, { redirectTo });
+    const invited = await admin.auth.admin.inviteUserByEmail(email, {
+      redirectTo,
+      data: { racedeck_invite_flow: 'staff' },
+    });
     if (invited.error || !invited.data.user) {
       console.error('Staff invite email failed', invited.error);
       return NextResponse.json({ error: 'Invitation email could not be sent. Check the auth email configuration and try again.' }, { status: 502 });
     }
     user = invited.data.user;
-    await admin.auth.admin.updateUserById(user.id, {
+    const { error: setupMarkerError } = await admin.auth.admin.updateUserById(user.id, {
       app_metadata: { ...user.app_metadata, password_enabled: false },
     });
+    if (setupMarkerError) {
+      console.error('Staff account setup state could not be saved', setupMarkerError.code);
+      const { error: deleteError } = await admin.auth.admin.deleteUser(user.id);
+      if (deleteError) console.error('Incomplete staff invite account cleanup failed', deleteError.code);
+      return NextResponse.json({ error: 'The invitation could not be prepared. Ask the staff member to ignore that email and resend the invitation.' }, { status: 503 });
+    }
   } else {
     const authUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -155,8 +166,8 @@ export async function POST(request: Request) {
       if (rollback.error) console.error('Staff invitation rollback failed after an audit write error', rollback.error);
       return NextResponse.json({ error: rollback.error ? 'Staff access was saved, but its audit record could not be written.' : 'Staff access could not be saved with its audit record. Please retry.' }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, invitationSent: !signInLinkSent, signInLinkSent, reactivated: Boolean(existing) }, { status: 201 });
+    return NextResponse.json({ ok: true, invitationSent: !signInLinkSent, signInLinkSent, accountSetupRequired: requiresPasswordSetup, reactivated: Boolean(existing) }, { status: 201 });
   }
   const reactivated = Boolean(reactivatedResult);
-  return NextResponse.json({ ok: true, invitationSent: !signInLinkSent, signInLinkSent, reactivated }, { status: 201 });
+  return NextResponse.json({ ok: true, invitationSent: !signInLinkSent, signInLinkSent, accountSetupRequired: requiresPasswordSetup, reactivated }, { status: 201 });
 }

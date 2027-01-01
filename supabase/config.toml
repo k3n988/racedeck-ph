@@ -246,8 +246,12 @@ otp_expiry = 3600
 # password form submission before consuming the one-time invitation token.
 # Other existing Supabase invites keep using the standard confirmation URL.
 [auth.email.template.invite]
-subject = "You're invited to join RaceDeck PH"
+subject = "Your RaceDeck PH invitation"
 content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.magic_link]
+subject = "Your RaceDeck PH sign-in link"
+content_path = "./supabase/templates/magic_link.html"
 
 # Uncomment to customize notification email template
 # [auth.email.notification.password_changed]

@@ -9,6 +9,7 @@ import { ContentEditor } from '@/components/organizer/content-editor';
 import { bannerFrameStyle } from '@/lib/events/banner-frame';
 import { splitEventDescription } from '@/lib/events/event-description';
 import { EventBanner, resolveAppearanceBackground, resolveAppearanceForeground } from '@/components/public/event-banner';
+import { PublicSiteHeader } from '@/components/public/public-site-header';
 import { prefetchPublicRegistrationInfo } from '@/lib/public/registration-info-cache';
 import { eventAccentCssVariables, resolveEventAccent, type EventTheme } from '@/lib/public/event-theme';
 
@@ -52,7 +53,7 @@ function Countdown({ eventDate, startTime }: { eventDate: string; startTime?: st
   const remainder = monthStart ? Math.max(0, target - monthStart.getTime()) : null;
   const values = totalSeconds === null || remainder === null ? null : [months, Math.floor(remainder / 86_400_000), Math.floor((totalSeconds / 3_600) % 24), Math.floor((totalSeconds / 60) % 60), totalSeconds % 60];
   const labels = ['Months', 'Days', 'Hours', 'Mins.', 'Secs.'];
-  return <div className="mx-auto w-full max-w-[340px]">
+  return <div className="mx-auto w-full max-w-[288px]">
     <p className="text-center text-[10px] font-bold uppercase tracking-[0.12em] text-[#071b41]">Countdown until event starts</p>
     <div className="mt-2 grid grid-cols-5 gap-2" role="timer" aria-label="Time remaining until the event starts">
       {labels.map((unit, index) => <div key={unit} className="min-w-0 text-center">
@@ -85,7 +86,7 @@ function splitContent(description: string | null) {
 function parseFaqItems(content: string) {
   const items: Array<{ question: string; answer: string }> = [];
   for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim().replace(/^(?:[-*Ã¢â‚¬Â¢]|\d+[.)])\s*/, '');
+    const line = rawLine.trim().replace(/^(?:[-*•]|\d+[.)])\s*/, '');
     if (!line) continue;
     const question = line.match(/^(?:Q:\s*)?(.+\?)$/i);
     if (question) {
@@ -108,7 +109,7 @@ function EventLogo({ event }: { event: PublicEventDetails }) {
       src={logoUrl}
       alt={`${event.name} logo`}
       fill
-      sizes="112px"
+      sizes="96px"
       unoptimized
       onError={() => setFailedUrl(logoUrl)}
       className="rounded-full object-cover"
@@ -137,30 +138,34 @@ function XIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true" className=
 function safeSocialUrl(value: string | undefined) { if (!value) return null; try { const url = new URL(value); return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null; } catch { return null; } }
 function safePhoneHref(value: string | undefined) { const phone = value?.trim(); return phone && /^\+?[\d\s().-]{7,20}$/.test(phone) ? `tel:${phone.replace(/[^\d+]/g, '')}` : null; }
 
-export function EventDetailsClient({ event, appearanceOverride, previewDevice, onThemeChange }: { event: PublicEventDetails; appearanceOverride?: unknown; previewDevice?: 'desktop' | 'mobile'; onThemeChange?: (theme: EventTheme | null) => void }) {
+export function EventDetailsClient({ event, appearanceOverride, previewDevice, showPublicHeader = false, onThemeChange }: { event: PublicEventDetails; appearanceOverride?: unknown; previewDevice?: 'desktop' | 'mobile'; showPublicHeader?: boolean; onThemeChange?: (theme: EventTheme | null) => void }) {
   const [bannerTheme, setBannerTheme] = useState<EventTheme | null>(null);
   const handleBannerThemeChange = useCallback((theme: EventTheme | null) => {
     setBannerTheme(theme);
     onThemeChange?.(theme);
   }, [onThemeChange]);
-  const [tab, setTab] = useState<Tab>(() => {
-    const pages = event.content_pages ?? [];
-    const firstVisible = [...pages].filter((page) => page.visible && page.type === 'system').sort((left, right) => left.display_order - right.display_order)[0]
-      ?? [...pages].filter((page) => page.visible).sort((left, right) => left.display_order - right.display_order)[0];
-    if (!firstVisible) return 'details';
-    return firstVisible.id === 'event-details' ? 'details' : firstVisible.id === 'race-mechanics' ? 'mechanics' : firstVisible.id;
-  });
+  const [tab, setTab] = useState<Tab>('details');
   const tabs = useMemo(() => {
     const pages = event.content_pages ?? [];
     const pageById = new Map(pages.map((page) => [page.id, page]));
+    const legacySections = splitContent(event.description);
     const system = [
-      { id: 'details', name: 'Event Details', pageId: 'event-details' },
-      { id: 'mechanics', name: 'Race Mechanics', pageId: 'race-mechanics' },
-      { id: 'faqs', name: 'FAQs', pageId: 'faqs' },
-    ].filter((item) => pageById.get(item.pageId)?.visible !== false);
+      { id: 'details', name: 'Event Details', pageId: 'event-details', legacyContent: '' },
+      { id: 'mechanics', name: 'Race Mechanics', pageId: 'race-mechanics', legacyContent: legacySections.mechanics },
+      { id: 'faqs', name: 'FAQs', pageId: 'faqs', legacyContent: legacySections.faqs },
+    ].filter((item) => {
+      if (item.id === 'details') return pageById.get(item.pageId)?.visible !== false;
+      const page = pageById.get(item.pageId);
+      return page
+        ? page.visible && hasRichContent(page.content)
+        : hasRichContent(item.legacyContent ?? '');
+    });
     const custom = pages.filter((page) => page.type === 'custom' && page.visible).map((page) => ({ id: page.id, name: page.title }));
     return [...system, ...custom];
-  }, [event.content_pages]);
+  }, [event.content_pages, event.description]);
+  useEffect(() => {
+    if (!tabs.some((item) => item.id === tab)) setTab(tabs[0]?.id ?? 'details');
+  }, [tab, tabs]);
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>, currentIndex: number) {
     let nextIndex: number | null = null;
     if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length;
@@ -190,11 +195,12 @@ export function EventDetailsClient({ event, appearanceOverride, previewDevice, o
   const accent = resolveEventAccent(activeAppearance, bannerTheme);
   const previewColumns = previewDevice === 'mobile' ? 'grid-cols-1' : previewDevice === 'desktop' ? 'grid-cols-[330px_minmax(0,1fr)]' : 'lg:grid-cols-[330px_minmax(0,1fr)]';
   return <main className={`${previewDevice ? 'min-h-full' : 'min-h-screen'} px-0 py-0 transition-colors`} style={{ ...eventAccentCssVariables(accent), background: resolveAppearanceBackground(activeAppearance, bannerTheme), color: resolveAppearanceForeground(activeAppearance, bannerTheme) }}>
-    <EventBanner variant={previewDevice ? 'contained' : 'full'} bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={activeAppearance} onThemeChange={handleBannerThemeChange} coverOnMobile={!previewDevice} forceCover={previewDevice === 'mobile'} />
-    <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 sm:py-4"><div className={`grid items-start gap-3 ${previewColumns}`}>
+    {showPublicHeader && <PublicSiteHeader />}
+    <EventBanner variant={previewDevice ? 'contained' : 'full'} bannerUrl={event.banner_url} alt={`${event.name} banner`} fallbackText={event.name} posterFallback={event.poster_fallback} positionX={event.banner_position_x} positionY={event.banner_position_y} zoom={event.banner_zoom} appearanceSettings={activeAppearance} onThemeChange={handleBannerThemeChange} coverOnMobile={!previewDevice} forceCover={previewDevice === 'mobile' || Boolean(event.banner_url)} />
+    <div className="mx-auto w-full max-w-screen-xl px-4 py-3 sm:px-6 sm:py-4 lg:px-8"><div className={`grid items-start gap-3 xl:gap-5 ${previewColumns}`}>
     <aside className="contents lg:sticky lg:top-6 lg:block lg:space-y-3"><div className="order-1 overflow-hidden rounded border border-slate-200 bg-white shadow-sm">
-      <section className="overflow-hidden bg-white"><div className="relative mx-auto mt-3 h-28 w-28 overflow-hidden rounded-full bg-slate-50"><EventLogo event={event} /></div><div className="space-y-2 p-4"><h1 style={{ color: 'var(--event-accent-text)' }} className="text-xl font-bold leading-tight">{event.name}</h1>{event.tagline && event.tagline !== event.name && <p className="line-clamp-3 text-sm leading-5 italic text-slate-600">{event.tagline}</p>}<p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><CalendarDays aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span>{dateFormat(event.event_date)}</span></p><p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span className="line-clamp-2 min-w-0 break-words">{event.venue ?? event.address ?? 'Location to be announced'}</span></p><div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Race Categories</p><div className="mt-2 flex flex-wrap gap-1.5">{event.categories.map((category) => <span key={category.id} style={{ borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' }} className="rounded-full border px-2.5 py-1 text-xs font-bold text-[#071b41]">{category.distance_km !== null ? `${category.distance_km}K` : category.name}</span>)}</div></div>{socialLinks.length > 0 && <div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Contact &amp; Follow</p><div className="mt-2 flex flex-wrap items-center gap-2">{socialLinks.map((item) => <a key={item.key} href={item.href} target={item.key === 'phone' ? undefined : '_blank'} rel={item.key === 'phone' ? undefined : 'noopener noreferrer'} className={`grid h-9 w-9 place-items-center rounded-full text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 ${item.className}`} aria-label={item.label}>{item.icon}</a>)}</div></div>}</div></section>
-      <section className="border-t border-slate-100 bg-white p-2">{eventIsPast ? <Link href={resultsHref} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)]">View Results</Link> : canRegister ? <Link href={registerHref} prefetch onPointerEnter={() => prefetchPublicRegistrationInfo(event.slug)} onFocus={() => prefetchPublicRegistrationInfo(event.slug)} onTouchStart={() => prefetchPublicRegistrationInfo(event.slug)} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--event-accent-focus)]">Register Now</Link> : <><span className="block rounded-lg bg-slate-200 px-4 py-2.5 text-center text-sm font-bold text-slate-500">Registration unavailable</span><p className="mt-2 text-center text-xs leading-5 text-slate-600">{registrationMessage(event)}</p></>}</section>
+      <section className="overflow-hidden bg-white"><div className="relative mx-auto mt-3 h-24 w-24 overflow-hidden rounded-full bg-slate-50"><EventLogo event={event} /></div><div className="space-y-2 p-4"><h1 style={{ color: 'var(--event-accent-text)' }} className="text-xl font-bold leading-tight">{event.name}</h1>{event.tagline && event.tagline !== event.name && <p className="line-clamp-3 text-sm leading-5 italic text-slate-600">{event.tagline}</p>}<p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><CalendarDays aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span>{dateFormat(event.event_date)}</span></p><p className="flex items-start gap-2 text-[13px] leading-5 text-slate-600"><MapPin aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-orange-600" /><span className="line-clamp-2 min-w-0 break-words">{event.venue ?? event.address ?? 'Location to be announced'}</span></p><div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Race Categories</p><div className="mt-2 flex flex-wrap gap-1.5">{event.categories.map((category) => <span key={category.id} style={{ borderColor: 'var(--event-accent)', backgroundColor: 'var(--event-accent-muted)' }} className="rounded-full border px-2.5 py-1 text-xs font-bold text-[#071b41]">{category.distance_km !== null ? `${category.distance_km}K` : category.name}</span>)}</div></div>{socialLinks.length > 0 && <div className="border-t border-slate-100 pt-3"><p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Contact &amp; Follow</p><div className="mt-2 flex flex-wrap items-center gap-2">{socialLinks.map((item) => <a key={item.key} href={item.href} target={item.key === 'phone' ? undefined : '_blank'} rel={item.key === 'phone' ? undefined : 'noopener noreferrer'} className={`grid h-9 w-9 place-items-center rounded-full text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 focus-visible:ring-offset-2 ${item.className}`} aria-label={item.label}>{item.icon}</a>)}</div></div>}</div></section>
+      <section className="border-t border-slate-100 bg-white p-2">{eventIsPast ? (previewDevice ? <span className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)]">View Results</span> : <Link href={resultsHref} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)]">View Results</Link>) : canRegister ? (previewDevice ? <span className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)]">Register Now</span> : <Link href={registerHref} prefetch onPointerEnter={() => prefetchPublicRegistrationInfo(event.slug)} onFocus={() => prefetchPublicRegistrationInfo(event.slug)} onTouchStart={() => prefetchPublicRegistrationInfo(event.slug)} className="block rounded-lg bg-[var(--event-accent)] px-4 py-2.5 text-center text-sm font-bold text-[var(--event-accent-foreground)] transition hover:bg-[var(--event-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--event-accent-focus)]">Register Now</Link>) : <><span className="block rounded-lg bg-slate-200 px-4 py-2.5 text-center text-sm font-bold text-slate-500">Registration unavailable</span><p className="mt-2 text-center text-xs leading-5 text-slate-600">{registrationMessage(event)}</p></>}</section>
       </div>
       {event.e_certificates_available && <section className="order-2 rounded-xl border border-orange-100 bg-white p-4 shadow-sm"><h2 className="text-xs font-bold uppercase tracking-wider text-[#071b41]">E-certificates</h2><p className="mt-1 text-xs leading-5 text-slate-600">Eligible participants may receive a digital certificate after the event. Certificates are not guaranteed for every registration.</p></section>}
       <section aria-labelledby="event-partners-title" className="order-4 rounded border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:order-none">
@@ -210,7 +216,7 @@ export function EventDetailsClient({ event, appearanceOverride, previewDevice, o
               <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{tier}</h3>
               <ul className="grid grid-cols-1 gap-4">
                 {partners.map((partner) => <li key={partner.id} className="flex min-w-0 flex-col items-center justify-center gap-2 text-center">
-                  {partner.logo_url && <img src={partner.logo_url} alt={`${partner.name} sponsor logo`} loading="lazy" className="block h-auto max-h-[44rem] w-full object-contain" />}
+                  {partner.logo_url && <img src={partner.logo_url} alt={`${partner.name} sponsor logo`} loading="lazy" className="block h-16 w-full max-w-[180px] object-contain sm:h-20 sm:max-w-[220px]" />}
                   <span className="max-w-full break-words text-xs font-semibold leading-5 text-slate-700">{partner.name}</span>
                 </li>)}
               </ul>
@@ -218,7 +224,7 @@ export function EventDetailsClient({ event, appearanceOverride, previewDevice, o
           })}
           {event.partners.some((partner) => !partner.partner_type || !['Presented By', 'Official Partners', 'Supported By'].includes(partner.partner_type)) && <ul className="grid grid-cols-1 gap-4">
             {event.partners.filter((partner) => !partner.partner_type || !['Presented By', 'Official Partners', 'Supported By'].includes(partner.partner_type)).map((partner) => <li key={partner.id} className="flex min-w-0 flex-col items-center justify-center gap-2 text-center">
-              {partner.logo_url && <img src={partner.logo_url} alt={`${partner.name} sponsor logo`} loading="lazy" className="block h-auto max-h-[44rem] w-full object-contain" />}
+              {partner.logo_url && <img src={partner.logo_url} alt={`${partner.name} sponsor logo`} loading="lazy" className="block h-16 w-full max-w-[180px] object-contain sm:h-20 sm:max-w-[220px]" />}
               <span className="max-w-full break-words text-xs font-semibold leading-5 text-slate-700">{partner.name}</span>
             </li>)}
           </ul>}
@@ -227,8 +233,8 @@ export function EventDetailsClient({ event, appearanceOverride, previewDevice, o
     </aside>
     <section className="order-3 min-w-0 overflow-hidden rounded border border-slate-200 bg-white shadow-sm lg:order-none">
       <div className="flex flex-col border-b border-slate-200 xl:flex-row xl:items-center xl:justify-between">
-        {!eventIsPast && <div className={`order-1 border-b border-slate-100 px-3 py-3 ${previewDevice === 'mobile' ? '' : 'xl:order-2 xl:w-[360px] xl:shrink-0 xl:border-b-0 xl:px-4'}`}><Countdown eventDate={event.event_date} startTime={event.start_time} /></div>}
-        <nav className={`order-2 flex min-w-0 overflow-x-auto px-2 sm:px-4 ${previewDevice === 'mobile' ? '' : 'xl:order-1 xl:flex-1'}`} aria-label="Event sections" role="tablist">
+        {!eventIsPast && <div className={`order-1 border-b border-slate-100 px-3 py-3 ${previewDevice === 'mobile' ? '' : 'xl:order-2 xl:w-[320px] xl:shrink-0 xl:border-b-0 xl:px-4'}`}><Countdown eventDate={event.event_date} startTime={event.start_time} /></div>}
+        <nav className={`order-2 flex min-w-0 flex-wrap px-2 sm:px-4 ${previewDevice === 'mobile' ? '' : 'xl:order-1 xl:flex-1'}`} aria-label="Event sections" role="tablist">
           {tabs.map((item, index) => <button key={item.id} id={`event-tab-${item.id}`} type="button" role="tab" aria-selected={tab === item.id} aria-controls="event-panel" tabIndex={tab === item.id ? 0 : -1} onKeyDown={(event) => handleTabKeyDown(event, index)} onClick={() => setTab(item.id)} className={`whitespace-nowrap border-b-2 px-3 py-3 text-sm font-semibold ${tab === item.id ? 'border-[var(--event-accent)] text-[#071b41]' : 'border-transparent text-slate-500 hover:text-[#071b41]'}`}>{item.name}</button>)}
         </nav>
       </div>
@@ -239,7 +245,7 @@ export function EventDetailsClient({ event, appearanceOverride, previewDevice, o
 
 function DetailsTab({ event, pageContent }: { event: PublicEventDetails; pageContent?: string }) { const content = splitContent(event.description); const description = content.description || (pageContent && hasRichContent(pageContent) ? pageContent : ''); return <section><div className="bg-white p-5 sm:p-7"><div className="max-w-4xl">{description ? <ContentEditor value={description} onChange={() => undefined} editorLabel="Event description" editable={false} /> : <p className="text-lg leading-8 text-slate-600">Event details will be announced soon.</p>}</div>{event.content_images.length > 0 ? <div className="mt-6 grid grid-cols-1 gap-4">{event.content_images.map((image) => <img key={image.id} src={image.image_url} alt={`${event.name} poster`} className="block w-full rounded-none object-contain" />)}</div> : <p className="mt-6 rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No event posters available yet.</p>}</div></section>; }
 
-function MechanicsTab({ event, pageContent }: { event: PublicEventDetails; pageContent?: string }) { const legacy = splitContent(event.description).mechanics; const mechanics = pageContent && hasRichContent(pageContent) ? pageContent : legacy; return <section className="space-y-7">{mechanics && <section><h2 className="text-2xl font-bold text-[#071b41]">Race Mechanics</h2><div className="mt-3 text-sm leading-6 text-slate-600"><ContentEditor value={mechanics} onChange={() => undefined} editorLabel="Race mechanics" editable={false} /></div></section>}<div><h2 className="text-2xl font-bold text-[#071b41]">Race Categories &amp; Registration</h2><div className="mt-4 overflow-x-auto rounded-xl border border-slate-200"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Category</th><th className="px-4 py-3">Fee</th><th className="px-4 py-3">Availability</th><th className="px-4 py-3">Start / Cut-off</th></tr></thead><tbody>{event.categories.map((category) => <tr key={category.id} className="border-t border-slate-100"><td className="px-4 py-4 font-semibold text-[#071b41]">{category.name}<span className="mt-1 block text-xs font-normal text-slate-500">{category.distance_km !== null ? `${category.distance_km} km` : 'Distance TBA'}</span></td><td className="px-4 py-4 font-semibold">{peso(category.registration_fee)}{category.registration_fee > 0 && <span className="mt-1 block text-xs font-medium text-slate-600">(+ Php {Math.round(event.admin_fee_per_registration_cents / 100)})</span>}</td><td className="px-4 py-4 text-xs text-slate-600">{label(category.registration_availability)}</td><td className="px-4 py-4 text-xs text-slate-600">{category.gun_start_time ?? event.gun_start_time ?? 'TBA'} / {category.cutoff_time ?? event.cutoff_time ?? 'TBA'}</td></tr>)}</tbody></table></div></div>{event.routes.length > 0 && <div><h3 className="text-xl font-bold text-[#071b41]">Route Information</h3><div className="mt-4 grid gap-4 md:grid-cols-2">{event.routes.map((route) => <article key={route.id} className="rounded-xl border border-slate-200 p-4"><p className="font-semibold">{route.category_label ?? 'Event route'}</p>{route.description && <p className="mt-2 text-sm text-slate-600">{route.description}</p>}{route.route_map_url && <a href={route.route_map_url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm font-semibold text-orange-600">View route map</a>}</article>)}</div></div>}</section>; }
+function MechanicsTab({ event, pageContent }: { event: PublicEventDetails; pageContent?: string }) { const legacy = splitContent(event.description).mechanics; const mechanics = pageContent && hasRichContent(pageContent) ? pageContent : legacy; return <section className="space-y-7">{mechanics && <section><h2 className="text-2xl font-bold text-[#071b41]">Race Mechanics</h2><div className="mt-3 text-sm leading-6 text-slate-600"><ContentEditor value={mechanics} onChange={() => undefined} editorLabel="Race mechanics" editable={false} /></div></section>}<div><h2 className="text-2xl font-bold text-[#071b41]">Race Categories &amp; Registration</h2><div className="mt-4 overflow-x-auto rounded-xl border border-slate-200"><table className="min-w-full text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Category</th><th className="px-4 py-3">Fee</th><th className="px-4 py-3">Availability</th><th className="px-4 py-3">Start / Cut-off</th></tr></thead><tbody>{event.categories.map((category) => <tr key={category.id} className="border-t border-slate-100"><td className="px-4 py-4 font-semibold text-[#071b41]">{category.name}<span className="mt-1 block text-xs font-normal text-slate-500">{category.distance_km !== null ? `${category.distance_km} km` : category.name.toLowerCase() === 'general registration' ? 'No distance required' : 'Distance TBA'}</span></td><td className="px-4 py-4 font-semibold">{peso(category.registration_fee)}{category.registration_fee > 0 && <span className="mt-1 block text-xs font-medium text-slate-600">(+ Php {Math.round(event.admin_fee_per_registration_cents / 100)})</span>}</td><td className="px-4 py-4 text-xs text-slate-600">{label(category.registration_availability)}</td><td className="px-4 py-4 text-xs text-slate-600">{category.gun_start_time ?? event.gun_start_time ?? 'TBA'} / {category.cutoff_time ?? event.cutoff_time ?? 'TBA'}</td></tr>)}</tbody></table></div></div>{event.routes.length > 0 && <div><h3 className="text-xl font-bold text-[#071b41]">Route Information</h3><div className="mt-4 grid gap-4 md:grid-cols-2">{event.routes.map((route) => <article key={route.id} className="rounded-xl border border-slate-200 p-4"><p className="font-semibold">{route.category_label ?? 'Event route'}</p>{route.description && <p className="mt-2 text-sm text-slate-600">{route.description}</p>}{route.route_map_url && <a href={route.route_map_url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm font-semibold text-orange-600">View route map</a>}</article>)}</div></div>}</section>; }
 
 function FaqsTab({ event, pageContent }: { event: PublicEventDetails; pageContent?: string }) {
   const legacy = splitContent(event.description).faqs;

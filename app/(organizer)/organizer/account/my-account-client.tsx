@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { ProfileAvatar } from '@/components/profile-avatar';
 import { createClient } from '@/lib/supabase/client';
+import { useUnsavedChangesGuard } from '@/hooks/use-unsaved-changes-guard';
 import { Camera, CheckCircle2, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, Monitor, ShieldCheck, UserRound, X } from 'lucide-react';
 
 type InitialProfile = {
@@ -19,6 +20,10 @@ async function readResponse(response: Response) {
   const result = await response.json().catch(() => ({})) as { error?: string; message?: string; pendingEmail?: string; next?: string | null; profile?: { first_name: string; last_name: string; mobile: string | null }; avatarUrl?: string | null; avatarPath?: string | null };
   if (!response.ok) throw new Error(result.error ?? 'Something went wrong. Please try again.');
   return result;
+}
+
+function publishAccountProfileUpdate(update: { displayName?: string; avatarUrl?: string | null }) {
+  window.dispatchEvent(new CustomEvent('racedeck:account-profile-updated', { detail: update }));
 }
 
 export default function MyAccountClient({ initialProfile }: { initialProfile: InitialProfile }) {
@@ -42,7 +47,6 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const busyRef = useRef(busy);
-  const allowNavigation = useRef(false);
   const supabase = useMemo(() => createClient(), []);
   const dirty = draft.firstName !== profile.firstName || draft.lastName !== profile.lastName || draft.mobile !== profile.mobile;
 
@@ -86,26 +90,16 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
     return () => { document.removeEventListener('keydown', trapFocus); previousFocusRef.current?.focus(); };
   }, [securityDialog, closeSecurityDialog]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const preventLeave = (event: BeforeUnloadEvent) => { if (allowNavigation.current) return; event.preventDefault(); event.returnValue = ''; };
-    const guardOrganizerLinks = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const link = target.closest<HTMLAnchorElement>('a[href]');
-      if (!link || link.target === '_blank' || link.hasAttribute('download')) return;
-      const destination = new URL(link.href, window.location.href);
-      if (destination.origin === window.location.origin && destination.pathname === window.location.pathname) return;
-      if (!window.confirm('You have unsaved profile changes. Leave this page and discard them?')) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      } else allowNavigation.current = true;
-    };
-    window.addEventListener('beforeunload', preventLeave);
-    document.addEventListener('click', guardOrganizerLinks, true);
-    return () => { window.removeEventListener('beforeunload', preventLeave); document.removeEventListener('click', guardOrganizerLinks, true); };
-  }, [dirty]);
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: tab === 'profile' && dirty,
+    isSaving: busy,
+    saveChanges: () => saveProfile(undefined, false),
+    discardChanges: () => {
+      setDraft({ firstName: profile.firstName, lastName: profile.lastName, mobile: profile.mobile });
+      setError('');
+      setMessage('');
+    },
+  });
 
   useEffect(() => {
     setProfile((current) => ({
@@ -120,9 +114,16 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
 
   function changeTab(next: Tab) {
     if (next === tab) return false;
-    if (dirty && !window.confirm('You have unsaved profile changes. Discard them?')) return false;
-    if (dirty) setDraft({ firstName: profile.firstName, lastName: profile.lastName, mobile: profile.mobile });
-    setError(''); setMessage(''); setTab(next);
+    if (tab === 'profile' && dirty) {
+      unsavedGuard.requestNavigation(() => {
+        setDraft({ firstName: profile.firstName, lastName: profile.lastName, mobile: profile.mobile });
+        setError(''); setMessage(''); setTab(next);
+      });
+      return false;
+    }
+    unsavedGuard.requestNavigation(() => {
+      setError(''); setMessage(''); setTab(next);
+    });
     return true;
   }
 
@@ -133,15 +134,18 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
     if (changeTab(next)) document.getElementById(`account-${next}-tab`)?.focus();
   }
 
-  async function saveProfile(event: FormEvent) {
-    event.preventDefault(); setError(''); setMessage(''); setBusy(true);
+  async function saveProfile(event?: FormEvent, navigateToNext = true): Promise<boolean> {
+    event?.preventDefault(); setError(''); setMessage(''); setBusy(true);
     try {
       const response = await fetch('/api/organizer/account/profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ first_name: draft.firstName, last_name: draft.lastName, mobile: draft.mobile }) });
       const result = await readResponse(response);
       const next = { ...profile, firstName: result.profile!.first_name, lastName: result.profile!.last_name, mobile: result.profile!.mobile ?? '' };
-      setProfile(next); setDraft({ firstName: next.firstName, lastName: next.lastName, mobile: next.mobile }); setMessage('Profile saved.'); router.refresh();
-      if (result.next) router.push(result.next);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Profile could not be saved.'); }
+      setProfile(next); setDraft({ firstName: next.firstName, lastName: next.lastName, mobile: next.mobile }); setMessage('Profile saved.');
+      publishAccountProfileUpdate({ displayName: `${next.firstName} ${next.lastName}`.trim() });
+      router.refresh();
+      if (navigateToNext && result.next) router.push(result.next);
+      return true;
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Profile could not be saved.'); return false; }
     finally { setBusy(false); }
   }
 
@@ -153,14 +157,21 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
     try {
       const body = new FormData(); body.set('file', file);
       const result = await readResponse(await fetch('/api/organizer/account/avatar', { method: 'POST', body }));
-      setProfile((current) => ({ ...current, avatarPath: result.avatarPath ?? null, avatarUrl: result.avatarUrl ?? null })); setMessage('Profile photo updated.'); router.refresh();
+      setProfile((current) => ({ ...current, avatarPath: result.avatarPath ?? null, avatarUrl: result.avatarUrl ?? null })); setMessage('Profile photo updated.');
+      publishAccountProfileUpdate({ avatarUrl: result.avatarUrl ?? null });
+      router.refresh();
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Photo could not be uploaded.'); }
     finally { setAvatarBusy(false); if (fileInput.current) fileInput.current.value = ''; }
   }
 
   async function removeAvatar() {
     setError(''); setMessage(''); setAvatarBusy(true);
-    try { await readResponse(await fetch('/api/organizer/account/avatar', { method: 'DELETE' })); setProfile((current) => ({ ...current, avatarPath: null, avatarUrl: null })); setMessage('Profile photo removed.'); router.refresh(); }
+    try {
+      await readResponse(await fetch('/api/organizer/account/avatar', { method: 'DELETE' }));
+      setProfile((current) => ({ ...current, avatarPath: null, avatarUrl: null })); setMessage('Profile photo removed.');
+      publishAccountProfileUpdate({ avatarUrl: null });
+      router.refresh();
+    }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Photo could not be removed.'); }
     finally { setAvatarBusy(false); }
   }
@@ -203,7 +214,7 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
     finally { setBusy(false); }
   }
 
-  const initials = `${profile.firstName[0] ?? ''}${profile.lastName[0] ?? ''}`.toUpperCase() || 'U';
+  const avatarName = `${profile.firstName} ${profile.lastName}`.trim() || profile.email || 'User';
   const passwordFields = profile.hasPassword
     ? [{ key: 'current' as const, label: 'Current password (if you use one)', autocomplete: 'current-password' }, { key: 'next' as const, label: 'New password', autocomplete: 'new-password' }, { key: 'confirm' as const, label: 'Confirm new password', autocomplete: 'new-password' }]
     : [{ key: 'next' as const, label: 'New password', autocomplete: 'new-password' }, { key: 'confirm' as const, label: 'Confirm new password', autocomplete: 'new-password' }];
@@ -218,7 +229,7 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
       {tab === 'profile' ? <div id="account-profile-panel" role="tabpanel" aria-labelledby="account-profile-tab" className="p-5 sm:p-7">
         <form onSubmit={saveProfile}>
           <div className="flex flex-wrap items-center gap-4 border-b border-slate-100 pb-6">
-            {profile.avatarUrl ? <Image src={profile.avatarUrl} alt="Your profile" width={64} height={64} unoptimized className="h-16 w-16 rounded-full border border-slate-200 object-cover" /> : <span aria-label="Profile initials" className="grid h-16 w-16 place-items-center rounded-full bg-orange-50 text-lg font-extrabold text-orange-700">{initials}</span>}
+            <ProfileAvatar src={profile.avatarUrl} name={avatarName} alt="Your profile" size={64} className="h-16 w-16 rounded-full border border-slate-200 object-cover" fallbackClassName="grid h-16 w-16 place-items-center rounded-full bg-orange-50 text-lg font-extrabold text-orange-700" />
             <div><p className="font-bold text-slate-900">Profile photo</p><p className="mt-0.5 text-xs text-slate-500">JPG, PNG, or WebP. Maximum 2 MiB.</p><div className="mt-2 flex gap-2"><button type="button" disabled={avatarBusy} aria-busy={avatarBusy} onClick={() => fileInput.current?.click()} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Camera size={14} />{avatarBusy ? 'Uploading…' : profile.avatarUrl ? 'Replace photo' : 'Upload photo'}</button>{(profile.avatarUrl || profile.avatarPath) && <button type="button" disabled={avatarBusy} onClick={removeAvatar} className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-semibold text-slate-500 hover:text-red-700 disabled:opacity-50">Remove</button>}</div><input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void uploadAvatar(event.target.files?.[0])} /></div>
           </div>
           <div className="mt-6 grid gap-5 sm:grid-cols-2">
@@ -277,6 +288,7 @@ export default function MyAccountClient({ initialProfile }: { initialProfile: In
         </section>
       </div>}
       {securityMessage && <div role="status" aria-live="polite" className="fixed right-4 top-4 z-[130] flex max-w-[calc(100vw-2rem)] items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 shadow-lg sm:right-6 sm:top-6"><CheckCircle2 size={18} className="mt-0.5 shrink-0" />{securityMessage}</div>}
+      {unsavedGuard.dialog}
     </section>
   </main>;
 }

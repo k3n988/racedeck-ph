@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, LoaderCircle, Plus, Search, Trash2, Trophy, X } from 'lucide-react';
 import { EventResultsShowcase } from '@/components/public/event-results-showcase';
+import { useEventWorkspace } from '@/components/organizer/event-workspace-layout';
 import type { PublicWinnerGroup } from '@/lib/public/events';
 
 type Category = { id: string; name: string; category_group_name: string | null; distance_km: number | null };
@@ -22,7 +23,8 @@ function categoryTitle(category: Category | null) { return category ? [category.
 function formatTime(value: string | null) { if (!value) return ''; const match = value.match(/^(\d{1,3}):([0-5]\d):([0-5]\d)/); return match ? `${match[1].padStart(2, '0')}:${match[2]}:${match[3]}` : value.slice(0, 8); }
 
 export default function OrganizerEventResultsPage({ params }: { params: { eventId: string } }) {
-  const [event, setEvent] = useState<EventInfo | null>(null);
+  const { event: workspaceEvent } = useEventWorkspace();
+  const event: EventInfo | null = workspaceEvent ? { id: workspaceEvent.id, name: workspaceEvent.name, event_date: workspaceEvent.event_date, banner_url: workspaceEvent.banner_url ?? null } : null;
   const [state, setState] = useState<State | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -43,16 +45,9 @@ export default function OrganizerEventResultsPage({ params }: { params: { eventI
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [eventResponse, response] = await Promise.all([
-        fetch(`/api/organizer/events/${params.eventId}`, { cache: 'no-store' }),
-        fetch(`/api/organizer/events/${params.eventId}/result-groups`, { cache: 'no-store' }),
-      ]);
+      const response = await fetch(`/api/organizer/events/${params.eventId}/result-groups`, { cache: 'no-store' });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error ?? 'Results could not be loaded.');
-      const eventBody = await eventResponse.json().catch(() => ({}));
-      if (!eventResponse.ok) throw new Error(eventBody.error ?? 'Event details could not be loaded.');
-      const eventData = eventBody.event ?? eventBody;
-      setEvent({ id: params.eventId, name: eventData.name ?? 'Event results', event_date: eventData.event_date ?? '', banner_url: eventData.banner_url ?? null });
       setState(body as State);
     } catch (loadError) { setError(loadError instanceof Error ? loadError.message : 'Results could not be loaded.'); }
     finally { setLoading(false); }
@@ -183,7 +178,7 @@ export default function OrganizerEventResultsPage({ params }: { params: { eventI
 
   const previewGroupData: PublicWinnerGroup | null = event && category ? { id: editing?.id ?? 'preview', title: `${categoryTitle(category)}${division !== 'overall' ? ` ${division[0].toUpperCase()}${division.slice(1)}` : ' Overall/Open'} — Top ${resolvedWinnerCount || 3}`, distance: category.distance_km == null ? null : `${category.distance_km} km`, total: entries.filter((entry) => entry.participant).length, winnerLimit: resolvedWinnerCount || 3, division, winners: entries.flatMap((entry, index) => entry.participant ? [{ rank: index + 1, bib: entry.participant.bib, name: entry.participant.name, finish_time: entry.finish_time }] : []) } : null;
 
-  if (loading) return <main className="min-h-full bg-[#f4f6fa] p-6"><p role="status" className={`${panel} mx-auto max-w-7xl p-5 text-sm text-slate-600`}>Loading race results…</p></main>;
+  if (loading && !state) return <main className="min-h-full bg-[#f4f6fa] p-4 sm:p-6"><div className="mx-auto max-w-7xl"><h1 className="text-2xl font-extrabold text-[#10213d]">Race Results</h1>{event?.name && <p className="mt-1 text-sm text-slate-600">{event.name}</p>}<p role="status" className={`${panel} mt-4 p-5 text-sm text-slate-600`}>Loading result groups…</p></div></main>;
   if (error) return <main className="min-h-full bg-[#f4f6fa] p-6"><div role="alert" className="mx-auto flex max-w-7xl items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{error}<button className={button} onClick={() => void load()}>Try again</button></div></main>;
 
   return <main className="min-h-full bg-[#f4f6fa] px-4 py-6 sm:px-6 lg:px-8">

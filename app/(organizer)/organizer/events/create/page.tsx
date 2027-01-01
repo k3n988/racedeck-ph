@@ -11,7 +11,7 @@ import { OptionalEventLinks } from "@/components/organizer/optional-event-links"
 import { eventPlatformLinkIsValid, type OptionalEventLinkPlatform } from "@/lib/events/event-social-links";
 import { composeEventDescription } from "@/lib/events/event-description";
 import { DEFAULT_PERSONAL_INFORMATION_FIELDS, PERSONAL_INFORMATION_FIELDS as personalInformationFields } from "@/lib/registration-form/personal-information-fields";
-import { Check, X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { BannerFrameEditor, type BannerFrame } from "@/components/organizer/banner-frame-editor";
 import { manilaDateTimeToIso } from "@/lib/events/category-pricing";
 import { variantOptionsPayload } from "@/lib/events/variant-options";
@@ -42,6 +42,21 @@ type Category = {
 type CategoryGroup = { id: string; name: string };
 type UploadValue = { url: string; file: File | null };
 type Sponsor = { name: string; logo: UploadValue };
+
+function configuredPublicSiteOrigin() {
+  const productionFallback = "https://racedeck-ph.vercel.app";
+  const configuredUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (!configuredUrl) return process.env.NODE_ENV === "production" ? productionFallback : "";
+  try {
+    const url = new URL(configuredUrl);
+    if (process.env.NODE_ENV === "production" && (url.protocol !== "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1")) {
+      return productionFallback;
+    }
+    return url.origin;
+  } catch {
+    return process.env.NODE_ENV === "production" ? productionFallback : "";
+  }
+}
 
 type RegistrationQuestion = {
   id: string;
@@ -314,6 +329,8 @@ export default function CreateEventPage() {
   const [saveProgress, setSaveProgress] = useState(0);
   const saveProgressTracker = useRef({ completed: 0, total: 1 });
   const [draftEventId, setDraftEventId] = useState<string | null>(null);
+  const publicSiteOrigin = configuredPublicSiteOrigin();
+  const [eventUrlCopyStatus, setEventUrlCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [organizationSlug, setOrganizationSlug] = useState("");
   const [form, setForm] = useState({
@@ -332,13 +349,25 @@ export default function CreateEventPage() {
     logo: emptyUpload(),
     banner: emptyUpload(),
   });
+  const publicEventPath = form.slug ? `/events/${encodeURIComponent(form.slug)}` : "/events/your-event-name";
+  const publicEventUrl = publicSiteOrigin ? `${publicSiteOrigin}${publicEventPath}` : publicEventPath;
+  const validEventSlug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(form.slug) && form.slug.length <= 180;
+  async function copyPublicEventUrl() {
+    try {
+      await navigator.clipboard.writeText(publicEventUrl);
+      setEventUrlCopyStatus("copied");
+      window.setTimeout(() => setEventUrlCopyStatus("idle"), 2000);
+    } catch {
+      setEventUrlCopyStatus("error");
+    }
+  }
   const [optionalLinks, setOptionalLinks] = useState<Partial<Record<OptionalEventLinkPlatform, string>>>({});
   const [bannerFrame, setBannerFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [logoFrame, setLogoFrame] = useState<BannerFrame>({ x: 50, y: 50, zoom: 1 });
   const [categories, setCategories] = useState<Category[]>([]);
   const [includedProducts, setIncludedProducts] = useState<IncludedProduct[]>([]);
   const [simpleInclusionDrafts, setSimpleInclusionDrafts] = useState<Record<number, SimpleInclusionDraft>>({});
-  const [categoryMode, setCategoryMode] = useState<"groups" | "distances" | null>(null);
+  const [categoryMode, setCategoryMode] = useState<"groups" | "distances" | "general" | null>(null);
   const [categoryGroups, setCategoryGroups] = useState<CategoryGroup[]>([]);
   const [kitClaimingLocations, setKitClaimingLocations] = useState<string[]>([]);
   const [kitClaimingLocationDraft, setKitClaimingLocationDraft] = useState("");
@@ -422,6 +451,7 @@ export default function CreateEventPage() {
   const removeCategory = (index: number) => {
     const remainingIds = categories.filter((_, categoryIndex) => categoryIndex !== index).map((category) => category.id);
     setCategories((current) => current.filter((_, categoryIndex) => categoryIndex !== index));
+    if (categoryMode === "general" && categories.length === 1) setCategoryMode(null);
     setIncludedProducts((current) => current.map((product) => product.appliesTo === "selected" ? { ...product, categoryIds: product.categoryIds.filter((id) => remainingIds.includes(id)) } : product));
   };
   const updateCategoryGroup = (groupId: string, changes: Partial<CategoryGroup>) => {
@@ -451,17 +481,17 @@ export default function CreateEventPage() {
       (!form.eventDate || category.earlyBirdDeadline < `${form.eventDate}T23:59`),
     );
     return Boolean(
-      category.name.trim().length <= 120 && category.distance.trim() && Number.isFinite(Number(category.distance)) && Number(category.distance) > 0 && Number(category.distance) <= 9999.99 &&
+      category.name.trim().length <= 120 && (categoryMode === "general" || (category.distance.trim() && Number.isFinite(Number(category.distance)) && Number(category.distance) > 0 && Number(category.distance) <= 9999.99)) &&
       (!category.capacity.trim() || (Number.isInteger(Number(category.capacity)) && Number(category.capacity) > 0 && Number(category.capacity) <= 2147483647)) &&
       category.fee.trim() && Number.isFinite(Number(category.fee)) && Number(category.fee) >= 0 && Number(category.fee) <= 99999999.99 &&
-      categoryHasRequiredInclusion(category) &&
+      (categoryMode === "general" || categoryHasRequiredInclusion(category)) &&
       earlyBirdPriceValid &&
       earlyBirdWindowValid,
     );
   };
   const hasPhysicalRaceKit = includedProducts.some((item) => Boolean(item.name.trim())) || categories.flatMap((category) => category.kitItems).some((item) => item.kind === "product" && Boolean(item.name.trim())) || merchandise.some((item) => Boolean(item.name.trim()));
   const pickupLocationsReady = !hasPhysicalRaceKit || kitClaimingLocations.length > 0 || raceKitDeliveryEnabled;
-  const categoriesReady = Boolean(categoryMode) && categories.length > 0 && categories.every(categoryIsValid) && (categoryMode !== "groups" || categoryGroups.every((group) => group.name.trim() && categories.some((category) => category.groupId === group.id))) && pickupLocationsReady;
+  const categoriesReady = Boolean(categoryMode) && categories.length > 0 && (categoryMode !== "general" || categories.length === 1) && categories.every(categoryIsValid) && (categoryMode !== "groups" || categoryGroups.every((group) => group.name.trim() && categories.some((category) => category.groupId === group.id))) && pickupLocationsReady;
   const manilaToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
   const registrationWindowValid = Boolean(form.registrationOpen && form.registrationClose && form.registrationOpen < form.registrationClose && form.eventDate && form.registrationClose <= form.eventDate);
   const registrationFieldsValid = (!form.registrationOpen && !form.registrationClose) || registrationWindowValid;
@@ -483,6 +513,7 @@ export default function CreateEventPage() {
     ? categoryGroups.map((group) => ({ group, entries: categoryEntries.filter(({ category }) => category.groupId === group.id) }))
     : [{ group: null, entries: categoryEntries }];
   const categoryErrorName = (category: Category, index: number) => {
+    if (categoryMode === "general") return category.name.trim() || "General registration";
     const groupName = categoryMode === "groups" ? categoryGroups.find((group) => group.id === category.groupId)?.name.trim() : "";
     const distanceName = category.distance.trim() ? `${category.distance}K` : `Distance ${index + 1}`;
     return [groupName, distanceName].filter(Boolean).join(" · ");
@@ -531,7 +562,6 @@ export default function CreateEventPage() {
       if (!form.name.trim()) errors.push("Enter an event name.");
       else if (form.name.trim().length > 160) errors.push("Event name must be 160 characters or fewer.");
       if (!form.slug.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(form.slug) || form.slug.length > 180) errors.push("Public URL slug must use lowercase letters, numbers, and single hyphens (up to 180 characters).");
-      if (!form.tagline.trim()) errors.push("Enter an event tagline.");
       if (!form.facebook.trim()) errors.push("Enter the event Facebook link.");
       else if (!eventPlatformLinkIsValid("facebook", form.facebook)) errors.push("Facebook link must point to Facebook (for example, https://facebook.com/your-page).");
       if (!optionalLinksValid) errors.push("Complete or remove each optional link. The URL must match its selected platform.");
@@ -554,7 +584,8 @@ export default function CreateEventPage() {
     }
     if (stepIndex === 2) {
       const errors: string[] = [];
-      if (!categoryMode) errors.push("Choose whether to organize this event with category groups or by distance only.");
+      if (!categoryMode) errors.push("Choose grouped distances, distances only, or general registration without a distance.");
+      if (categoryMode === "general" && categories.length !== 1) errors.push("Add one general registration option, or remove it to choose another format.");
       if (categoryMode === "groups") categoryGroups.forEach((group, index) => {
         const groupLabel = group.name.trim() || `Group ${index + 1}`;
         if (!group.name.trim()) errors.push(`${groupLabel}: enter a group name.`);
@@ -564,10 +595,10 @@ export default function CreateEventPage() {
       categories.forEach((category, index) => {
         const categoryLabel = categoryErrorName(category, index);
         if (category.name.trim().length > 120) errors.push(`${categoryLabel}: group name must be 120 characters or fewer.`);
-        if (!category.distance.trim() || !Number.isFinite(Number(category.distance)) || Number(category.distance) <= 0 || Number(category.distance) > 9999.99) errors.push(`${categoryLabel}: enter a distance greater than 0 and no more than 9,999.99 km.`);
+        if (categoryMode !== "general" && (!category.distance.trim() || !Number.isFinite(Number(category.distance)) || Number(category.distance) <= 0 || Number(category.distance) > 9999.99)) errors.push(`${categoryLabel}: enter a distance greater than 0 and no more than 9,999.99 km.`);
         if (category.capacity.trim() && (!Number.isInteger(Number(category.capacity)) || Number(category.capacity) <= 0 || Number(category.capacity) > 2147483647)) errors.push(`${categoryLabel}: capacity must be a positive whole number or left blank for unlimited slots.`);
         if (!category.fee.trim() || !Number.isFinite(Number(category.fee)) || Number(category.fee) < 0 || Number(category.fee) > 99999999.99) errors.push(`${categoryLabel}: enter a registration fee from PHP 0 to PHP 99,999,999.99.`);
-        if (!categoryHasRequiredInclusion(category)) errors.push(`${categoryLabel}: add a simple inclusion or apply an included product to this race option.`);
+        if (categoryMode !== "general" && !categoryHasRequiredInclusion(category)) errors.push(`${categoryLabel}: add a simple inclusion or apply an included product to this race option.`);
         if (category.earlyBirdEnabled) {
           if (!category.earlyBirdFee.trim() || !Number.isFinite(Number(category.earlyBirdFee)) || Number(category.earlyBirdFee) < 0 || Number(category.earlyBirdFee) >= Number(category.fee)) errors.push(`${categoryLabel}: Early Bird price must be a valid amount lower than the regular registration fee.`);
           const deadline = manilaDateTimeToIso(category.earlyBirdDeadline);
@@ -1000,7 +1031,7 @@ export default function CreateEventPage() {
             body: JSON.stringify({
               name: category.distance ? `${Number(category.distance)}K` : category.name.trim(),
               category_group_name: categoryGroup?.name.trim() || null,
-              distance_km: Number(category.distance),
+              distance_km: category.distance.trim() ? Number(category.distance) : null,
               registration_fee: Number(category.fee),
               early_bird_fee: category.earlyBirdEnabled ? Number(category.earlyBirdFee) : null,
               early_bird_deadline: category.earlyBirdEnabled ? manilaDateTimeToIso(category.earlyBirdDeadline) : null,
@@ -1021,7 +1052,9 @@ export default function CreateEventPage() {
           .filter((product) => product.name.trim() && productAppliesToCategory(product, category.id))
           .map(({ kind, name, description, quantity, variants, variantSlots, productImages, referenceImage }) => ({ kind, name, description, quantity, variants, variantSlots, productImages, referenceImage }));
         const items = [...category.kitItems, ...sharedProducts].filter((item) => item.name.trim());
-        if (items.length) await saveKit(eventId, categoryBody.id, `${categoryGroup?.name.trim() ? `${categoryGroup.name.trim()} · ` : ""}${Number(category.distance)}K Race Kit`, items, uploadedKitAssets);
+        const categoryLabel = category.distance.trim() ? `${Number(category.distance)}K` : category.name.trim();
+        const kitName = [categoryGroup?.name.trim(), categoryLabel].filter(Boolean).join(" · ");
+        if (items.length) await saveKit(eventId, categoryBody.id, `${kitName} Race Kit`, items, uploadedKitAssets);
       }
       for (let index = 0; index < activeRegistrationQuestions.length; index += 1) {
         const question = activeRegistrationQuestions[index];
@@ -1138,7 +1171,7 @@ export default function CreateEventPage() {
       {message && (
         <ToastFeedback message={String(message)} tone="info"><p
           role="status"
-          className="rounded-lg bg-orange-50 p-3 text-sm text-orange-800"
+          className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700"
         >
           {message}
         </p></ToastFeedback>
@@ -1204,18 +1237,29 @@ export default function CreateEventPage() {
                   onBlur={() => touchField("eventSlug")}
                   error={shouldShowFieldError("eventSlug", 0) && (!form.slug.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(form.slug) || form.slug.length > 180) ? "Use lowercase letters, numbers, and single hyphens (up to 180 characters)." : undefined}
                 />
-                <div className="-mt-3 flex min-w-0 items-center gap-3 text-xs text-slate-500 sm:col-span-2">
-                  <span className="shrink-0">Participant registration URL</span>
-                  <p className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-lg bg-slate-50 px-3 py-2 font-medium text-slate-700">/register/{organizationSlug || "your-organization"}/{form.slug || "your-event-name"}</p>
+                <div className="-mt-3 min-w-0 space-y-2 text-xs text-slate-500 sm:col-span-2">
+                  <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">Public event details URL</span>
+                      <button type="button" onClick={copyPublicEventUrl} disabled={!validEventSlug || !publicSiteOrigin} className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 font-semibold text-slate-700 transition hover:border-orange-400 hover:text-orange-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 disabled:cursor-not-allowed disabled:opacity-50" aria-label="Copy public event URL">
+                        {eventUrlCopyStatus === "copied" ? <Check aria-hidden="true" className="h-3.5 w-3.5" /> : <Copy aria-hidden="true" className="h-3.5 w-3.5" />}
+                        {eventUrlCopyStatus === "copied" ? "Copied" : "Copy link"}
+                      </button>
+                    </div>
+                    <p className="mt-2 min-w-0 overflow-x-auto whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-[#071b41]" aria-label="Public event URL preview">{publicEventUrl}</p>
+                    <p className="mt-1 text-slate-500">The public page becomes available after the event is published.</p>
+                    <p aria-live="polite" className={eventUrlCopyStatus === "error" ? "mt-1 text-red-700" : "sr-only"}>{eventUrlCopyStatus === "error" ? "Could not copy the link. Select and copy the URL above." : ""}</p>
+                  </div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="shrink-0">Participant registration URL</span>
+                    <p className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-lg bg-slate-50 px-3 py-2 font-medium text-slate-700">{publicSiteOrigin}/register/{organizationSlug || "your-organization"}/{form.slug || "your-event-name"}</p>
+                  </div>
                 </div>
                 <TextField
-                  label="Tagline"
+                  label="Tagline (optional)"
                   value={form.tagline}
                   onChange={(value) => update("tagline", value)}
                   maxLength={180}
-                  required
-                  onBlur={() => touchField("tagline")}
-                  error={shouldShowFieldError("tagline", 0) && !form.tagline.trim() ? "Event tagline is required." : undefined}
                 />
                 <TextField
                   label="Facebook link"
@@ -1340,7 +1384,7 @@ export default function CreateEventPage() {
             <div className="mt-6 flex-1 space-y-5">
               <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                 <fieldset className="border-b border-slate-200 pb-4">
-                  <legend className="text-base font-semibold text-slate-800">How should participants choose their race option? <span className="text-orange-600">*</span></legend>
+                  <legend className="text-base font-semibold text-slate-800">Registration format</legend>
                   <div className="mt-3 space-y-3">
                     <label className={`flex w-fit items-center gap-3 text-base text-slate-700 ${categories.length > 0 || categoryGroups.length > 0 ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                       <input type="radio" name="category-mode" value="groups" checked={categoryMode === "groups"} disabled={categories.length > 0 || categoryGroups.length > 0} onChange={() => setCategoryMode("groups")} className="h-5 w-5 shrink-0 accent-orange-600" />
@@ -1350,17 +1394,37 @@ export default function CreateEventPage() {
                       <input type="radio" name="category-mode" value="distances" checked={categoryMode === "distances"} disabled={categories.length > 0 || categoryGroups.length > 0} onChange={() => setCategoryMode("distances")} className="h-5 w-5 shrink-0 accent-orange-600" />
                       <span>Distances only</span>
                     </label>
+                    <label className={`flex w-fit items-center gap-3 text-base text-slate-700 ${categories.length > 0 || categoryGroups.length > 0 ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
+                      <input type="radio" name="category-mode" value="general" checked={categoryMode === "general"} disabled={categories.length > 0 || categoryGroups.length > 0} onChange={() => { setCategoryMode("general"); setCategoryGroups([]); setCategories([emptyCategory(null, "General registration")]); }} className="h-5 w-5 shrink-0 accent-orange-600" />
+                      <span>No distance (general registration)</span>
+                    </label>
                   </div>
-                  {(categories.length > 0 || categoryGroups.length > 0) && <p className="mt-2 text-xs text-slate-500">The format is locked after you add a group or distance. Remove all options to change it.</p>}
+                  {(categories.length > 0 || categoryGroups.length > 0) && <p className="mt-2 text-xs text-slate-500">The format is locked after you add an option. Remove the option to change it.</p>}
                 </fieldset>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-orange-600">Race options</p>
-                    <p className="mt-1 max-w-3xl text-sm text-slate-600">Choose whether to organize options into named groups or list each race distance on its own.</p>
+                    <p className="text-xs font-bold uppercase tracking-wider text-orange-600">Registration options</p>
+                    <p className="mt-1 max-w-3xl text-sm text-slate-600">Choose grouped race distances, individual distances, or one general registration option with no distance.</p>
                   </div>
                 </div>
               {!categoryMode && <div className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-7 text-center"><p className="font-bold text-[#071b41]">Choose a format to begin</p><p className="mt-1 text-sm text-slate-600">Your race option fields will appear after you choose a format above.</p></div>}
-              {categorySections.map(({ group, entries }) => (
+              {categoryMode === "general" ? categories.map((category, index) => <section key={category.id} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wider text-slate-500">General registration</p><h3 className="mt-1 font-bold text-[#071b41]">No distance required</h3><p className="mt-1 max-w-2xl text-sm text-slate-600">Participants are automatically assigned this single registration option, so they won’t need to choose a race category.</p></div><button type="button" onClick={() => removeCategory(index)} className="text-sm font-bold text-red-600 hover:text-red-700">Remove option</button></div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <TextField label="Registration fee (PHP)" type="number" min="0" max="99999999.99" step="0.01" value={category.fee} onBlur={() => touchField(`category-${index}-fee`)} error={shouldShowFieldError(`category-${index}-fee`, 2) && (!category.fee.trim() || !Number.isFinite(Number(category.fee)) || Number(category.fee) < 0 || Number(category.fee) > 99999999.99) ? "Enter a fee from PHP 0 to PHP 99,999,999.99." : undefined} onChange={(value) => setCategories((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, fee: value } : item))} required />
+                  <TextField label="Capacity (optional)" type="number" min="1" max="2147483647" step="1" value={category.capacity} onBlur={() => touchField(`category-${index}-capacity`)} error={shouldShowFieldError(`category-${index}-capacity`, 2) && Boolean(category.capacity.trim()) && (!Number.isInteger(Number(category.capacity)) || Number(category.capacity) <= 0 || Number(category.capacity) > 2147483647) ? "Use a positive whole number, or leave blank for unlimited slots." : undefined} onChange={(value) => setCategories((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, capacity: value } : item))} />
+                  <p className="text-xs text-slate-500 sm:col-span-2">Set the fee to PHP 0.00 for free registration. Leave capacity blank for unlimited slots.</p>
+                </div>
+                <div className="mt-4 border-t border-slate-200 pt-4">
+                  <h4 className="text-sm font-bold text-[#071b41]">Simple inclusions <span className="font-normal text-slate-500">(optional)</span></h4>
+                  <p className="mt-1 text-xs text-slate-500">Add items covered by the general registration fee, such as an e-certificate or event materials.</p>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                    <label className="block text-sm font-semibold text-slate-700">Inclusion name<input value={simpleInclusionDrafts[index]?.name ?? ""} onChange={(event) => setSimpleInclusionDrafts((current) => ({ ...current, [index]: { ...(current[index] ?? { name: "", description: "", editingIndex: null }), name: event.target.value } }))} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); saveSimpleInclusion(index); } }} placeholder="e.g. E-certificate" maxLength={160} className={`${input} mt-1`} /></label>
+                    <div className="flex gap-2"><button type="button" disabled={!simpleInclusionDrafts[index]?.name.trim()} onClick={() => saveSimpleInclusion(index)} className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">{simpleInclusionDrafts[index]?.editingIndex !== null && simpleInclusionDrafts[index]?.editingIndex !== undefined ? "Save" : "+ Add inclusion"}</button>{simpleInclusionDrafts[index]?.editingIndex !== null && simpleInclusionDrafts[index]?.editingIndex !== undefined && <button type="button" onClick={() => setSimpleInclusionDrafts((current) => ({ ...current, [index]: { name: "", description: "", editingIndex: null } }))} className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-600">Cancel</button>}</div>
+                  </div>
+                  {category.kitItems.some((item) => item.kind === "inclusion") ? <div className="mt-3 flex flex-wrap gap-2" aria-label="Added general registration inclusions">{category.kitItems.map((item, itemIndex) => item.kind === "inclusion" ? <span key={`general-inclusion-${itemIndex}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-white py-1 pl-3 pr-1 text-sm text-slate-700"><span className="max-w-64 truncate">{item.name || "Unnamed inclusion"}</span><button type="button" onClick={() => setSimpleInclusionDrafts((current) => ({ ...current, [index]: { name: item.name, description: item.description, editingIndex: itemIndex } }))} aria-label={`Edit ${item.name || "inclusion"}`} className="rounded-full px-2 py-1 text-xs font-semibold text-[#0b2b5b] hover:bg-slate-100">Edit</button><button type="button" onClick={() => setCategories((current) => current.map((entry, categoryIndex) => categoryIndex === index ? { ...entry, kitItems: entry.kitItems.filter((_, kitIndex) => kitIndex !== itemIndex) } : entry))} aria-label={`Remove ${item.name || "inclusion"}`} className="grid h-7 w-7 place-items-center rounded-full text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={14} aria-hidden="true" /></button></span> : null)}</div> : <p className="mt-3 text-xs text-slate-500">No inclusions added.</p>}
+                </div>
+              </section>) : categorySections.map(({ group, entries }) => (
                 <div key={group?.id ?? "distance-options"} className={group ? "space-y-4 rounded-xl border border-slate-200 bg-white p-4" : "space-y-4"}>
                   {group && <div className="rounded-lg border border-slate-200 bg-white p-4">
                     <div className="flex flex-wrap items-end gap-3">
@@ -1514,12 +1578,12 @@ export default function CreateEventPage() {
               </button>}
               </section>
 
-              {categoryMode && categories.length > 0 && <section className="rounded-2xl border border-orange-200 bg-orange-50/30 p-4 shadow-sm sm:p-5">
+              {categoryMode && categories.length > 0 && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div><h3 className="font-bold text-[#071b41]">Included products with choices</h3><p className="mt-1 max-w-2xl text-sm text-slate-600">Add each product once, then choose all race options or only the distances that include it. Use this for a finisher shirt or singlet with participant-selected sizes.</p></div>
                   <button type="button" onClick={() => setIncludedProducts((current) => [...current, emptyIncludedProduct()])} className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-bold text-white hover:bg-orange-700">+ Add included product</button>
                 </div>
-                {includedProducts.length === 0 ? <p className="mt-4 rounded-xl border border-dashed border-orange-200 bg-white p-4 text-sm text-slate-500">No shared products yet. Add a product once to apply it across one or more race options.</p> : <div className="mt-4 space-y-4">{includedProducts.map((product) => <div key={product.id} className="rounded-xl border border-orange-200 bg-white p-3 sm:p-4">
+                {includedProducts.length === 0 ? <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-sm text-slate-500">No shared products yet. Add a product once to apply it across one or more race options.</p> : <div className="mt-4 space-y-4">{includedProducts.map((product) => <div key={product.id} className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
                   <div className="grid gap-3 sm:grid-cols-[minmax(0,16rem)_1fr] sm:items-end">
                     <label className="block text-sm font-semibold text-slate-700">Applies to<select value={product.appliesTo} onChange={(event) => setIncludedProducts((current) => current.map((item) => item.id === product.id ? { ...item, appliesTo: event.target.value as IncludedProduct["appliesTo"] } : item))} className={input}><option value="all">All race options</option><option value="selected">Selected race options</option></select></label>
                     <p className="text-xs text-slate-500">Included in the registration fee. Participants choose a size or option during registration.</p>
@@ -1536,7 +1600,7 @@ export default function CreateEventPage() {
                   <button type="button" disabled={!kitClaimingLocationDraft.trim() || kitClaimingLocationDraft.trim().toLowerCase() === RACE_KIT_DELIVERY_OPTION.toLowerCase() || kitClaimingLocations.length >= 40 || kitClaimingLocations.some((location) => location.toLowerCase() === kitClaimingLocationDraft.trim().toLowerCase())} onClick={() => { const next = kitClaimingLocationDraft.trim(); if (!next || next.toLowerCase() === RACE_KIT_DELIVERY_OPTION.toLowerCase() || kitClaimingLocations.some((location) => location.toLowerCase() === next.toLowerCase())) return; setKitClaimingLocations((current) => [...current, next]); setKitClaimingLocationDraft(""); }} className="min-h-11 rounded-lg border border-orange-300 bg-white px-4 text-sm font-bold text-orange-700 disabled:cursor-not-allowed disabled:opacity-50">+ Add location</button>
                   <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-800"><input type="checkbox" checked={raceKitDeliveryEnabled} onChange={(event) => { const enabled = event.target.checked; setRaceKitDeliveryEnabled(enabled); if (enabled && raceKitDeliveryRates.length === 0) setRaceKitDeliveryRates([{ id: crypto.randomUUID(), name: "", description: "", price: "" }]); }} className="h-4 w-4 shrink-0 accent-orange-600" /><span>Enable Race Kit Delivery</span></label>
                 </div>
-                {raceKitDeliveryEnabled && <div className="mt-4 space-y-3 rounded-xl border border-orange-100 bg-orange-50/40 p-3 sm:p-4">
+                {raceKitDeliveryEnabled && <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2"><div><h4 className="text-sm font-bold text-[#071b41]">Delivery areas and fees</h4><p className="mt-1 text-xs leading-5 text-slate-600">Participants choosing delivery will select an area. Its fee is added to their checkout total.</p></div><button type="button" disabled={raceKitDeliveryRates.length >= 30} onClick={() => setRaceKitDeliveryRates((current) => [...current, { id: crypto.randomUUID(), name: "", description: "", price: "" }])} className="min-h-9 rounded-lg border border-orange-300 bg-white px-3 text-xs font-bold text-orange-800 disabled:opacity-50">+ Add delivery area</button></div>
                   {raceKitDeliveryRates.map((rate, rateIndex) => <div key={rate.id} className="grid gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_10rem_auto] sm:items-end">
                     <label className="block text-xs font-semibold text-slate-700">Area or rate name<input value={rate.name} maxLength={100} onChange={(event) => setRaceKitDeliveryRates((current) => current.map((item) => item.id === rate.id ? { ...item, name: event.target.value } : item))} placeholder="e.g. Around Luzon" className={input} /></label>
@@ -1791,12 +1855,12 @@ export default function CreateEventPage() {
               >
                 {busy ? "Creating..." : "Create Draft Event"}
               </button>
-              {busy && <section aria-label="Event creation progress" aria-live="polite" className="mt-4 max-w-2xl rounded-xl border border-orange-200 bg-orange-50 p-4">
+              {busy && <section aria-label="Event creation progress" aria-live="polite" className="mt-4 max-w-2xl rounded-xl border border-slate-200 bg-white p-4">
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-sm font-semibold text-slate-800">{message || "Creating your event draft..."}</p>
                   <span className="shrink-0 text-sm font-bold tabular-nums text-orange-700">{saveProgress}%</span>
                 </div>
-                <div role="progressbar" aria-label="Event creation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={saveProgress} className="mt-3 h-2.5 overflow-hidden rounded-full bg-orange-100">
+                <div role="progressbar" aria-label="Event creation progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={saveProgress} className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-100">
                   <div className="h-full rounded-full bg-orange-600 transition-[width] duration-300 ease-out" style={{ width: `${saveProgress}%` }} />
                 </div>
                 <p className="mt-2 text-xs text-slate-600">Keep this page open while RaceDeck saves your event and uploads its images.</p>
